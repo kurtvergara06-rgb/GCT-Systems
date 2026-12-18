@@ -1,0 +1,778 @@
+/* =========================================================
+   PURCHASE — INVENTORY RESTOCK PAGE
+   Matches the Purchase Orders page design
+========================================================= */
+
+/* =========================================================
+   TABLE CARDS
+========================================================= */
+
+.restock-card {
+  width: 100%;
+  padding: 16px;
+  margin-bottom: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 8px 22px rgba(12, 35, 68, 0.06);
+}
+
+/* =========================================================
+   SECTION HEADER
+========================================================= */
+
+.restock-card .section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.restock-card .section-header h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.restock-card .section-header p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* =========================================================
+   TOOLBAR
+========================================================= */
+
+.restock-toolbar {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: #ffffff;
+}
+
+.restock-toolbar .search-box {
+  position: relative;
+  flex: 1;
+  min-width: 280px;
+}
+
+.restock-toolbar .search-box i {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  z-index: 1;
+  transform: translateY(-50%);
+  color: #0b40b5;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.restock-toolbar .search-box input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px 0 40px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: 0.2s ease;
+}
+
+.restock-toolbar .search-box input::placeholder {
+  color: #94a3b8;
+}
+
+.restock-toolbar .search-box input:focus {
+  border-color: #0b40b5;
+  box-shadow: 0 0 0 3px rgba(11, 64, 181, 0.1);
+}
+
+/* =========================================================
+   STATUS FILTER
+========================================================= */
+
+.restock-toolbar .filter-group {
+  width: 145px;
+  flex: 0 0 145px;
+  display: block;
+}
+
+.restock-toolbar .filter-group label {
+  display: block;
+  margin: 0 0 5px 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.restock-toolbar .filter-group select {
+  width: 100%;
+  height: 40px;
+  padding: 0 30px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.restock-toolbar .filter-group select:focus {
+  border-color: #0b40b5;
+  box-shadow: 0 0 0 3px rgba(11, 64, 181, 0.1);
+}
+
+/* =========================================================
+   TABLE WRAPPER
+========================================================= */
+
+.restock-card .table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: none;
+  border-radius: 0;
+}
+
+/* =========================================================
+   RESTOCK TABLE
+========================================================= */
+
+.restock-table {
+  width: 100%;
+  min-width: 1050px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.restock-table thead {
+  background: #f5f8fc;
+}
+
+.restock-table th {
+  height: auto;
+  padding: 13px 12px;
+  border-bottom: 1px solid var(--border);
+  color: #334155;
+  font-size: 10px;
+  font-weight: 900;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.restock-table td {
+  height: auto;
+  padding: 13px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  vertical-align: middle;
+}
+
+.restock-table tbody tr {
+  background: #ffffff;
+  transition: background 0.15s ease;
+}
+
+.restock-table tbody tr:nth-child(even) {
+  background: #f8fbff;
+}
+
+.restock-table tbody tr:hover {
+  background: #f3f7fd;
+}
+
+.restock-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* =========================================================
+   COLUMN WIDTHS
+========================================================= */
+
+.restock-table th:nth-child(1),
+.restock-table td:nth-child(1) {
+  width: 15%;
+}
+
+.restock-table th:nth-child(2),
+.restock-table td:nth-child(2) {
+  width: 14%;
+}
+
+.restock-table th:nth-child(3),
+.restock-table td:nth-child(3) {
+  width: 21%;
+}
+
+.restock-table th:nth-child(4),
+.restock-table td:nth-child(4) {
+  width: 12%;
+  text-align: center;
+}
+
+.restock-table th:nth-child(5),
+.restock-table td:nth-child(5) {
+  width: 14%;
+  text-align: center;
+}
+
+.restock-table th:nth-child(6),
+.restock-table td:nth-child(6) {
+  width: 16%;
+  text-align: center;
+}
+
+.restock-table th:nth-child(7),
+.restock-table td:nth-child(7) {
+  width: 8%;
+  text-align: center;
+}
+
+/* =========================================================
+   TABLE TEXT
+========================================================= */
+
+.restock-no {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.restock-table td:nth-child(3) {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.restock-table td:nth-child(4) {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.restock-table td:nth-child(6) {
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.center-text {
+  text-align: center !important;
+}
+
+/* =========================================================
+   SOURCE BADGE
+========================================================= */
+
+.source-badge {
+  min-width: 102px;
+  min-height: 28px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fef3c7;
+  color: #a16207;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* =========================================================
+   STATUS BADGES
+========================================================= */
+
+.restock-table .status-badge,
+.restock-table [class*="status-badge"] {
+  min-width: 116px;
+  min-height: 30px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Fallback styles */
+.restock-status-badge {
+  min-width: 116px;
+  min-height: 30px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.restock-status-badge.for-purchase {
+  background: #dbeafe;
+  color: #0b40b5;
+}
+
+.restock-status-badge.ordered {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.restock-status-badge.for-pick-up {
+  background: #fef3c7;
+  color: #a16207;
+}
+
+.restock-status-badge.for-delivery {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.restock-status-badge.delivered {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.restock-status-badge.picked-up {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.restock-status-badge.issued {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+/* =========================================================
+   ACTIONS
+========================================================= */
+
+.restock-card .actions {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.restock-card .action-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: none;
+  transition: 0.2s ease;
+}
+
+.restock-card .action-btn.view {
+  border-color: #d7e5fa;
+  background: #eaf2ff;
+  color: #0b40b5;
+}
+
+.restock-card .action-btn.view:hover {
+  background: #dbe9ff;
+  color: #0b40b5;
+  transform: translateY(-1px);
+}
+
+.restock-card .action-btn.create-po {
+  border-color: #f8dd82;
+  background: #fff4c7;
+  color: #9a6700;
+}
+
+.restock-card .action-btn.create-po:hover {
+  background: var(--yellow);
+  color: #061f3d;
+  transform: translateY(-1px);
+}
+
+/* =========================================================
+   TABLE FOOTER
+========================================================= */
+
+.restock-card .table-footer {
+  margin-top: 14px;
+  font-size: 11px;
+}
+
+.restock-card .pagination {
+  font-size: 11px;
+}
+
+.restock-card .pagination svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+.restock-card .pagination p {
+  display: none;
+}
+
+/* =========================================================
+   RESTOCK HISTORY
+========================================================= */
+
+.restock-history-card {
+  margin-top: 20px;
+}
+
+.restock-history-card .section-header {
+  padding-bottom: 10px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.restock-history-card .table-wrap {
+  margin-top: 0;
+}
+
+/* =========================================================
+   MODAL OVERLAY
+========================================================= */
+
+.restock-view-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.restock-view-overlay.show,
+.restock-view-overlay.active {
+  display: flex;
+}
+
+/* =========================================================
+   VIEW MODAL
+========================================================= */
+
+.restock-view-modal {
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  padding: 28px 32px;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+}
+
+.restock-view-modal::-webkit-scrollbar {
+  width: 8px;
+}
+
+.restock-view-modal::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #cbd5e1;
+}
+
+/* =========================================================
+   MODAL HEADER
+========================================================= */
+
+.restock-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.restock-modal-header h2 {
+  margin: 0 0 5px;
+  color: #061f3d;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.restock-modal-header h3 {
+  margin: 0 0 4px;
+  color: #0b40b5;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.restock-modal-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.restock-close-btn {
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  color: #061f3d;
+  font-size: 15px;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.restock-close-btn:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+/* =========================================================
+   MODAL FORM GRID
+========================================================= */
+
+.restock-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 15px;
+}
+
+.restock-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.restock-field.restock-full {
+  grid-column: 1 / -1;
+}
+
+.restock-field label {
+  color: #061f3d;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.restock-field input,
+.restock-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #f8fafc;
+  color: #475569;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+
+.restock-field input {
+  height: 42px;
+  padding: 0 13px;
+}
+
+.restock-field textarea {
+  min-height: 80px;
+  padding: 12px 13px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.restock-field input[readonly],
+.restock-field textarea[readonly] {
+  background: #f8fafc;
+  color: #475569;
+  cursor: default;
+}
+
+/* =========================================================
+   ITEM BREAKDOWN
+========================================================= */
+
+.restock-breakdown-box {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: #ffffff;
+}
+
+.restock-breakdown-head,
+.restock-breakdown-row {
+  display: grid;
+  grid-template-columns: 1fr 110px 110px;
+  align-items: center;
+}
+
+.restock-breakdown-head {
+  border-bottom: 1px solid var(--border);
+  background: #f5f8fc;
+}
+
+.restock-breakdown-head span {
+  padding: 11px 13px;
+  color: #334155;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.restock-breakdown-row {
+  border-bottom: 1px solid var(--border);
+}
+
+.restock-breakdown-row:last-child {
+  border-bottom: none;
+}
+
+.restock-breakdown-row span {
+  padding: 12px 13px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.restock-breakdown-row span:nth-child(2),
+.restock-breakdown-row span:nth-child(3),
+.restock-breakdown-head span:nth-child(2),
+.restock-breakdown-head span:nth-child(3) {
+  text-align: center;
+}
+
+/* =========================================================
+   MODAL FOOTER
+========================================================= */
+
+.restock-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.restock-close-bottom {
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+  color: #061f3d;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.restock-close-bottom:hover {
+  border-color: #0b40b5;
+  background: #f5f8ff;
+  color: #0b40b5;
+}
+
+/* =========================================================
+   RESPONSIVE
+========================================================= */
+
+@media (max-width: 1200px) {
+  .restock-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .restock-toolbar .search-box {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  .restock-card {
+    padding: 14px;
+  }
+
+  .restock-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .restock-toolbar .search-box,
+  .restock-toolbar .filter-group {
+    width: 100%;
+    min-width: 0;
+    flex-basis: auto;
+  }
+
+  .restock-table {
+    min-width: 900px;
+  }
+
+  .restock-view-modal {
+    padding: 22px;
+  }
+
+  .restock-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .restock-field.restock-full {
+    grid-column: auto;
+  }
+
+  .restock-breakdown-head,
+  .restock-breakdown-row {
+    grid-template-columns: 1fr 80px 80px;
+  }
+
+  .restock-modal-footer {
+    display: block;
+  }
+
+  .restock-close-bottom {
+    width: 100%;
+  }
+}

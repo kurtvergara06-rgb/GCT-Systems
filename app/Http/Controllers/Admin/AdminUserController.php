@@ -7,6 +7,7 @@ use App\Models\Admin\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\Auth;
 
 class AdminUserController extends Controller
 {
@@ -80,7 +81,7 @@ class AdminUserController extends Controller
         $roles = $this->roles;
         $statuses = $this->statuses;
 
-        return view('Admin.users', compact(
+        return view('Admin.User_Management.users', compact(
             'users',
             'totalUsers',
             'activeUsers',
@@ -185,7 +186,7 @@ class AdminUserController extends Controller
 
     public function destroy(User $user)
     {
-        if (auth()->id() === $user->id) {
+        if (Auth::id() === $user->id) {
             return redirect()
                 ->route('admin.users')
                 ->with('error', 'You cannot delete your own account.');

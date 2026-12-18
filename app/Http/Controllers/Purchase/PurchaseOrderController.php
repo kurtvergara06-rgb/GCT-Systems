@@ -483,8 +483,10 @@ class PurchaseOrderController extends Controller
         return $code;
     }
 
-    private function syncRelatedMaintenanceRequestsAndJobOrders(PurchaseOrder $purchaseOrder, string $status): void
-    {
+    private function syncRelatedMaintenanceRequestsAndJobOrders(
+        PurchaseOrder $purchaseOrder,
+        string $status
+    ): void {
         $maintenanceRequests = collect();
 
         $purchaseOrder->refresh();
@@ -494,7 +496,7 @@ class PurchaseOrderController extends Controller
         }
 
         foreach ($purchaseOrder->items ?? [] as $item) {
-            $prNo = $item['pr_no'] ?? null;
+            $prNo = $this->normalizePrNo($item['pr_no'] ?? null);
 
             if (! $prNo) {
                 continue;
@@ -518,7 +520,10 @@ class PurchaseOrderController extends Controller
                     'status' => $status,
                 ]);
 
-                $this->updateRelatedJobOrderPartStatus($maintenanceRequest, $status);
+                $this->updateRelatedJobOrderPartStatus(
+                    $maintenanceRequest,
+                    $status
+                );
             });
     }
 
@@ -542,7 +547,7 @@ class PurchaseOrderController extends Controller
     private function findFirstMaintenanceRequest(array $items): ?MaintenanceRequest
     {
         foreach ($items as $item) {
-            $prNo = $item['pr_no'] ?? null;
+            $prNo = $this->normalizePrNo($item['pr_no'] ?? null);
 
             if (! $prNo) {
                 continue;
@@ -556,6 +561,17 @@ class PurchaseOrderController extends Controller
         }
 
         return null;
+    }
+
+    private function normalizePrNo(?string $prNo): ?string
+    {
+        $prNo = trim((string) $prNo);
+
+        if ($prNo === '') {
+            return null;
+        }
+
+        return preg_replace('/-P$/i', '', $prNo);
     }
 
     private function cleanItems(?array $items): array

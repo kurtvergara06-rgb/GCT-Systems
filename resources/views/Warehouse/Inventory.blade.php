@@ -9,17 +9,38 @@
 
   <div class="app">
 
-    <x-layout.sidebar
-      department="Warehouse"
-      subtitle="Department Module"
-      icon="fa-warehouse"
-      user-name="W. Admin"
-      user-role="Warehouse Admin"
-      :items="[
-        ['label' => 'Inventory', 'route' => 'inventory', 'icon' => 'fa-boxes-stacked'],
-        ['label' => 'Part Requests', 'route' => 'part-requests', 'icon' => 'fa-clipboard-list'],
-      ]"
-    />
+  <x-layout.sidebar
+    department="Warehouse"
+    subtitle="Warehouse Module"
+    icon="fa-warehouse"
+    :items="[
+        [
+            'label' => 'Dashboard',
+            'route' => 'dashboard-warehouse',
+            'icon' => 'fa-table-cells-large'
+        ],
+        [
+            'label' => 'Inventory',
+            'route' => 'inventory',
+            'icon' => 'fa-boxes-stacked'
+        ],
+        [
+            'label' => 'Part Requests',
+            'route' => 'part-requests',
+            'icon' => 'fa-clipboard-list'
+        ],
+        [
+            'label' => 'Incoming Deliveries',
+            'route' => 'incoming-deliveries',
+            'icon' => 'fa-truck-ramp-box'
+        ],
+        [
+            'label' => 'Stock Movements',
+            'route' => 'stock-movements',
+            'icon' => 'fa-right-left'
+        ],
+    ]"
+/>
 
     <main class="main">
 
@@ -46,20 +67,7 @@
         </div>
       </header>
 
-      {{-- ALERTS --}}
-      @if(session('success'))
-        <div class="alert success-alert">
-          {{ session('success') }}
-        </div>
-      @endif
-
-      @if($errors->any())
-        <div class="alert error-alert">
-          {{ $errors->first() }}
-        </div>
-      @endif
-
-          {{-- SUMMARY CARDS --}}
+      {{-- SUMMARY CARDS --}}
           <section class="stats-grid inventory-stats">
 
             <x-ui.summary-card
@@ -118,7 +126,7 @@
           </div>
 
           <div class="filter-group">
-            <label>Category</label>
+            
             <select name="category" onchange="this.form.submit()">
               <option value="All Categories" {{ request('category') == 'All Categories' ? 'selected' : '' }}>
                 All Categories
@@ -201,7 +209,7 @@
 
                       <button
                         type="button"
-                        class="edit openEditModal"
+                        class="action-btn edit openEditModal"
                         title="Edit Item"
                         data-action="{{ route('inventory.update', $item->id) }}"
                         data-code="{{ $item->item_code }}"
@@ -216,15 +224,22 @@
                         <i class="fa-solid fa-pen-to-square"></i>
                       </button>
 
-                      <form action="{{ route('inventory.destroy', $item->id) }}" method="POST">
+                      <form
+                        action="{{ route('inventory.destroy', $item->id) }}"
+                        method="POST"
+                        data-confirm-form
+                        data-confirm-title="Delete Inventory Item?"
+                        data-confirm-message="Are you sure you want to delete {{ $item->item_name }}? This action cannot be undone."
+                        data-confirm-button="Yes, Delete"
+                        data-confirm-type="delete"
+                      >
                         @csrf
                         @method('DELETE')
 
                         <button
                           type="submit"
-                          class="delete"
+                          class="action-btn delete"
                           title="Delete Item"
-                          onclick="return confirm('Delete this inventory item?')"
                         >
                           <i class="fa-solid fa-trash"></i>
                         </button>
@@ -234,11 +249,10 @@
                   </td>
                 </tr>
               @empty
-                <tr>
-                  <td colspan="11" style="text-align:center; padding: 30px;">
-                    No inventory items found.
-                  </td>
-                </tr>
+                <x-ui.empty-row
+                  colspan="11"
+                  message="No inventory items found."
+                />
               @endforelse
             </tbody>
           </table>
@@ -284,7 +298,15 @@
         <button type="button" class="close-btn closeModal">&times;</button>
       </div>
 
-      <form action="{{ route('inventory.store') }}" method="POST">
+      <form
+        action="{{ route('inventory.store') }}"
+        method="POST"
+        data-confirm-form
+        data-confirm-title="Add Inventory Item?"
+        data-confirm-message="Are you sure you want to add this inventory item?"
+        data-confirm-button="Yes, Add Item"
+        data-confirm-type="create"
+      >
         @csrf
 
         <div class="form-grid">
@@ -332,7 +354,7 @@
         </div>
 
         <div class="modal-actions full-width">
-          <button type="button" class="cancel-btn closeModal">Cancel</button>
+          <button type="button" class="secondary-btn cancel-btn closeModal">Cancel</button>
           <button type="submit" class="primary-btn">Save Item</button>
         </div>
 
@@ -350,7 +372,15 @@
         <button type="button" class="close-btn closeModal">&times;</button>
       </div>
 
-      <form id="editForm" method="POST">
+      <form
+        id="editForm"
+        method="POST"
+        data-confirm-form
+        data-confirm-title="Update Inventory Item?"
+        data-confirm-message="Are you sure you want to update this inventory item?"
+        data-confirm-button="Yes, Update Item"
+        data-confirm-type="update"
+      >
         @csrf
         @method('PUT')
 
@@ -399,7 +429,7 @@
         </div>
 
         <div class="modal-actions full-width">
-          <button type="button" class="cancel-btn closeModal">Cancel</button>
+          <button type="button" class="secondary-btn cancel-btn closeModal">Cancel</button>
           <button type="submit" class="primary-btn">Update Item</button>
         </div>
 
@@ -472,7 +502,7 @@
       </div>
 
       <div class="modal-actions full-width">
-        <button type="button" class="cancel-btn closeModal">Close</button>
+        <button type="button" class="secondary-btn cancel-btn closeModal">Close</button>
       </div>
 
     </div>
@@ -487,20 +517,35 @@
         <button type="button" class="close-btn closeModal">&times;</button>
       </div>
 
-      <form action="{{ route('inventory.import') }}" method="POST" enctype="multipart/form-data">
+      <form
+        action="{{ route('inventory.import') }}"
+        method="POST"
+        enctype="multipart/form-data"
+        data-confirm-form
+        data-confirm-title="Import Inventory Data?"
+        data-confirm-message="Are you sure you want to import this inventory data file?"
+        data-confirm-button="Yes, Import Data"
+        data-confirm-type="warning"
+      >
         @csrf
 
         <div class="form-group full-width">
           <label>Upload CSV File</label>
-          <input type="file" name="import_file" accept=".csv,.txt" required>
+          <input
+            type="file"
+            name="inventory_file"
+            id="inventoryFile"
+            accept=".csv,.txt"
+            required
+          >
 
           <small>
-            CSV format: item_code, item_name, category, quantity_available, unit, reorder_level, supplier, storage_location
+            CSV format: item_code, parts_name, category, on_hand, unit, reorder_level, supplier, storage_location
           </small>
         </div>
 
         <div class="modal-actions full-width">
-          <button type="button" class="cancel-btn closeModal">Cancel</button>
+          <button type="button" class="secondary-btn cancel-btn closeModal">Cancel</button>
           <button type="submit" class="primary-btn">Import Data</button>
         </div>
 

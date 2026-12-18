@@ -8,32 +8,40 @@
   ]"
 >
 
-  <x-ui.action-buttom-modal
-    mode="feedback"
-    feedback-type="success"
-    :message="session('success')"
-  />
-
-  <x-ui.action-buttom-modal
-    mode="feedback"
-    feedback-type="error"
-    :message="session('error')"
-  />
-
   <div class="app">
 
-    <x-layout.sidebar
-      department="Warehouse"
-      subtitle="Department Module"
-      icon="fa-warehouse"
-      user-name="W. Admin"
-      user-role="Warehouse Admin"
-      :items="[
-        ['label' => 'Inventory', 'route' => 'inventory', 'icon' => 'fa-boxes-stacked'],
-        ['label' => 'Part Requests', 'route' => 'part-requests', 'icon' => 'fa-clipboard-list'],
-      ]"
-    />
-
+  <x-layout.sidebar
+    department="Warehouse"
+    subtitle="Warehouse Module"
+    icon="fa-warehouse"
+    :items="[
+        [
+            'label' => 'Dashboard',
+            'route' => 'dashboard-warehouse',
+            'icon' => 'fa-table-cells-large'
+        ],
+        [
+            'label' => 'Inventory',
+            'route' => 'inventory',
+            'icon' => 'fa-boxes-stacked'
+        ],
+        [
+            'label' => 'Part Requests',
+            'route' => 'part-requests',
+            'icon' => 'fa-clipboard-list'
+        ],
+        [
+            'label' => 'Incoming Deliveries',
+            'route' => 'incoming-deliveries',
+            'icon' => 'fa-truck-ramp-box'
+        ],
+        [
+            'label' => 'Stock Movements',
+            'route' => 'stock-movements',
+            'icon' => 'fa-right-left'
+        ],
+    ]"
+/>
     <main class="main">
 
       <x-layout.topbar
@@ -111,7 +119,7 @@
               name="status"
               id="warehouseStatusFilter"
               class="warehouse-status-select"
-              onchange="this.form.submit()"
+              onchange="this.form.requestSubmit()"
             >
               <option value="All Statuses" {{ request('status', 'All Statuses') == 'All Statuses' ? 'selected' : '' }}>
                 All Statuses
@@ -239,6 +247,11 @@
                           action="{{ route('part-requests.send-to-purchase', $partRequest->id) }}"
                           method="POST"
                           class="inline-action-form"
+                          data-confirm-form
+                          data-confirm-title="Send Missing Parts to Purchase?"
+                          data-confirm-message="Are you sure you want to send the missing parts for {{ $partRequest->pr_no }} to Purchase?"
+                          data-confirm-button="Yes, Send to Purchase"
+                          data-confirm-type="warning"
                         >
                           @csrf
 
@@ -273,6 +286,11 @@
                           action="{{ route('part-requests.issue', $partRequest->id) }}"
                           method="POST"
                           class="inline-action-form"
+                          data-confirm-form
+                          data-confirm-title="Issue Parts?"
+                          data-confirm-message="Are you sure you want to release these parts from inventory?"
+                          data-confirm-button="Yes, Issue Parts"
+                          data-confirm-type="issue"
                         >
                           @csrf
 

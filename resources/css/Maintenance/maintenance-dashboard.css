@@ -1,0 +1,745 @@
+/* =========================================================
+   MAINTENANCE DASHBOARD
+   Consistent with Job Order styling
+========================================================= */
+
+.maintenance-dashboard-page {
+  --md-blue: #0b40b5;
+  --md-navy: #061f3d;
+  --md-yellow: #ffc400;
+  --md-text: #0f172a;
+  --md-muted: #64748b;
+  --md-border: #dce5f2;
+  --md-card: #ffffff;
+  --md-shadow: 0 4px 16px rgba(6, 31, 61, 0.07);
+}
+
+
+/* =========================================================
+   TOPBAR
+========================================================= */
+
+.maintenance-dashboard-main .topbar {
+  margin-bottom: 20px;
+}
+
+
+/* =========================================================
+   SUMMARY
+========================================================= */
+
+.maintenance-stats-grid {
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.maintenance-stats-grid .stat-card,
+.maintenance-stats-grid .stat-card-link {
+  min-height: 112px;
+  padding: 18px 20px;
+
+  border: 1px solid var(--md-border);
+  border-radius: 16px;
+
+  background: #ffffff;
+  box-shadow: var(--md-shadow);
+
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.maintenance-stats-grid .stat-icon {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+
+  border-radius: 14px;
+  font-size: 18px;
+}
+
+
+/* =========================================================
+   DASHBOARD GRID
+========================================================= */
+
+.maintenance-dashboard-grid {
+  display: grid;
+
+  grid-template-columns:
+    minmax(0, 1.7fr)
+    minmax(300px, 0.8fr);
+
+  gap: 16px;
+
+  margin-bottom: 16px;
+}
+
+.maintenance-bottom-grid {
+  display: grid;
+
+  grid-template-columns:
+    repeat(3, minmax(0, 1fr));
+
+  gap: 16px;
+}
+
+
+/* =========================================================
+   CARDS
+========================================================= */
+
+.maintenance-dashboard-card {
+  min-width: 0;
+
+  padding: 18px;
+
+  border: 1px solid var(--md-border);
+  border-radius: 16px;
+
+  background: var(--md-card);
+
+  box-shadow: var(--md-shadow);
+}
+
+
+/* =========================================================
+   CARD HEADER
+========================================================= */
+
+.dashboard-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+
+  gap: 16px;
+
+  margin-bottom: 16px;
+}
+
+.dashboard-eyebrow {
+  display: block;
+
+  margin-bottom: 4px;
+
+  color: var(--md-blue);
+
+  font-size: 10px;
+  font-weight: 800;
+
+  letter-spacing: 0.12em;
+}
+
+.dashboard-card-header h2 {
+  margin: 0;
+
+  color: var(--md-navy);
+
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.dashboard-card-header p {
+  margin: 4px 0 0;
+
+  color: var(--md-muted);
+
+  font-size: 12px;
+}
+
+
+/* =========================================================
+   VIEW LINK
+========================================================= */
+
+.dashboard-view-link {
+  min-height: 34px;
+
+  padding: 0 11px;
+
+  border: 1px solid var(--md-border);
+  border-radius: 8px;
+
+  background: #ffffff;
+
+  color: var(--md-blue);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  gap: 7px;
+
+  font-size: 11px;
+  font-weight: 700;
+
+  text-decoration: none;
+
+  white-space: nowrap;
+}
+
+.dashboard-view-link:hover {
+  background: #f5f8ff;
+  border-color: var(--md-blue);
+}
+
+
+/* =========================================================
+   RECENT JOB ORDERS
+========================================================= */
+
+.recent-job-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.recent-job-item {
+  display: grid;
+
+  grid-template-columns:
+    44px minmax(0, 1fr);
+
+  gap: 12px;
+
+  padding: 14px 0;
+
+  border-bottom: 1px solid #e7edf5;
+}
+
+.recent-job-item:last-child {
+  border-bottom: none;
+}
+
+.recent-job-icon {
+  width: 44px;
+  height: 44px;
+
+  border-radius: 12px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.recent-job-icon.completed {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.recent-job-icon.ongoing {
+  background: #e0ecff;
+  color: var(--md-blue);
+}
+
+.recent-job-icon.urgent {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.recent-job-icon.hold {
+  background: #fff3cd;
+  color: #9a6700;
+}
+
+.recent-job-icon.default {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.recent-job-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+
+  gap: 10px;
+}
+
+.recent-job-heading h3 {
+  margin: 0;
+
+  color: var(--md-navy);
+
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.recent-job-heading p {
+  margin: 3px 0 0;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+.recent-job-description {
+  margin-top: 7px;
+
+  color: var(--md-text);
+
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.recent-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+
+  gap: 14px;
+
+  margin-top: 8px;
+}
+
+.recent-job-meta span {
+  display: inline-flex;
+  align-items: center;
+
+  gap: 6px;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+
+/* =========================================================
+   STATUS BADGE
+========================================================= */
+
+.dashboard-status {
+  min-width: 82px;
+  min-height: 25px;
+
+  padding: 0 10px;
+
+  border-radius: 999px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dashboard-status.completed {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.dashboard-status.ongoing {
+  background: #e0ecff;
+  color: var(--md-blue);
+}
+
+.dashboard-status.urgent {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.dashboard-status.hold {
+  background: #fff3cd;
+  color: #9a6700;
+}
+
+
+/* =========================================================
+   STATUS LIST
+========================================================= */
+
+.dashboard-status-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.dashboard-status-row {
+  min-height: 74px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 14px;
+
+  padding: 12px 0;
+
+  border-bottom: 1px solid #e7edf5;
+}
+
+.dashboard-status-row:last-child {
+  border-bottom: none;
+}
+
+.dashboard-status-info {
+  display: flex;
+  align-items: center;
+
+  gap: 12px;
+}
+
+.dashboard-status-icon {
+  width: 42px;
+  height: 42px;
+
+  flex: 0 0 42px;
+
+  border-radius: 12px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-status-icon.available {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.dashboard-status-icon.duty {
+  background: #e0ecff;
+  color: var(--md-blue);
+}
+
+.dashboard-status-icon.leave {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.dashboard-status-info h3 {
+  margin: 0;
+
+  color: var(--md-navy);
+
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.dashboard-status-info p {
+  margin: 3px 0 0;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+.dashboard-status-row > strong {
+  color: var(--md-navy);
+
+  font-size: 20px;
+  font-weight: 800;
+}
+
+
+/* =========================================================
+   MINI CARDS
+========================================================= */
+
+.dashboard-mini-grid {
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 10px;
+}
+
+.dashboard-mini-card {
+  min-height: 90px;
+
+  padding: 12px;
+
+  border: 1px solid var(--md-border);
+  border-radius: 12px;
+
+  background: #f8fbff;
+
+  display: flex;
+  align-items: center;
+
+  gap: 11px;
+}
+
+.dashboard-mini-icon {
+  width: 40px;
+  height: 40px;
+
+  flex: 0 0 40px;
+
+  border-radius: 11px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-mini-icon.blue {
+  background: #e0ecff;
+  color: var(--md-blue);
+}
+
+.dashboard-mini-icon.red {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.dashboard-mini-card span {
+  display: block;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+.dashboard-mini-card strong {
+  display: block;
+
+  margin: 2px 0;
+
+  color: var(--md-navy);
+
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.dashboard-mini-card p {
+  margin: 0;
+
+  color: var(--md-muted);
+
+  font-size: 10px;
+}
+
+
+/* =========================================================
+   PURCHASE SUMMARY
+========================================================= */
+
+.purchase-summary-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.purchase-summary-row {
+  min-height: 54px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 0 4px;
+
+  border-bottom: 1px solid #e7edf5;
+}
+
+.purchase-summary-row:last-child {
+  border-bottom: none;
+}
+
+.purchase-summary-row > div {
+  display: flex;
+  align-items: center;
+
+  gap: 9px;
+
+  color: var(--md-text);
+
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.purchase-summary-row strong {
+  color: var(--md-navy);
+
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.purchase-dot {
+  width: 9px;
+  height: 9px;
+
+  border-radius: 50%;
+}
+
+.purchase-dot.submitted {
+  background: #f59e0b;
+}
+
+.purchase-dot.approved {
+  background: #7c3aed;
+}
+
+.purchase-dot.purchase {
+  background: var(--md-blue);
+}
+
+
+/* =========================================================
+   QUICK ACTIONS
+========================================================= */
+
+.maintenance-quick-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+.maintenance-quick-item {
+  min-height: 64px;
+
+  display: grid;
+
+  grid-template-columns:
+    40px minmax(0, 1fr) 14px;
+
+  align-items: center;
+
+  gap: 11px;
+
+  padding: 10px 4px;
+
+  border-bottom: 1px solid #e7edf5;
+
+  color: var(--md-text);
+
+  text-decoration: none;
+}
+
+.maintenance-quick-item:last-child {
+  border-bottom: none;
+}
+
+.maintenance-quick-item:hover {
+  background: #f8fbff;
+}
+
+.maintenance-quick-icon {
+  width: 40px;
+  height: 40px;
+
+  border-radius: 11px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.maintenance-quick-icon.blue {
+  background: #e0ecff;
+  color: var(--md-blue);
+}
+
+.maintenance-quick-icon.yellow {
+  background: #fff3cd;
+  color: #9a6700;
+}
+
+.maintenance-quick-icon.green {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.maintenance-quick-item h3 {
+  margin: 0;
+
+  color: var(--md-navy);
+
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.maintenance-quick-item p {
+  margin: 3px 0 0;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+.maintenance-quick-item > i {
+  color: #94a3b8;
+
+  font-size: 10px;
+}
+
+
+/* =========================================================
+   EMPTY STATE
+========================================================= */
+
+.dashboard-empty-state {
+  padding: 36px 20px;
+
+  text-align: center;
+}
+
+.dashboard-empty-icon {
+  width: 48px;
+  height: 48px;
+
+  margin: 0 auto 12px;
+
+  border-radius: 14px;
+
+  background: #e0ecff;
+  color: var(--md-blue);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-empty-state h3 {
+  margin: 0;
+
+  color: var(--md-navy);
+
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.dashboard-empty-state p {
+  margin: 5px 0 0;
+
+  color: var(--md-muted);
+
+  font-size: 11px;
+}
+
+
+/* =========================================================
+   RESPONSIVE
+========================================================= */
+
+@media (max-width: 1200px) {
+
+  .maintenance-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .maintenance-bottom-grid {
+    grid-template-columns:
+      repeat(2, 1fr);
+  }
+
+}
+
+
+@media (max-width: 768px) {
+
+  .maintenance-stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .maintenance-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-card-header {
+    flex-direction: column;
+  }
+
+  .dashboard-mini-grid {
+    grid-template-columns: 1fr;
+  }
+
+}

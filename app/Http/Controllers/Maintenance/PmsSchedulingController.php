@@ -6,28 +6,24 @@ use App\Http\Controllers\Controller;
 use App\Models\Admin\GpsTripRecord;
 use App\Models\Maintenance\Bus;
 use App\Models\Maintenance\PmsSchedule;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Validation\Rule;
 
 class PmsSchedulingController extends Controller
 {
     private const WARNING_RANGE_KM = 500;
     private const PER_PAGE = 20;
+    private const DEFAULT_AVERAGE_DAILY_KM = 250;
 
     public function index(Request $request)
     {
-        /*
-        |--------------------------------------------------------------------------
-        | Sync Bus Master List to PMS Scheduling
-        |--------------------------------------------------------------------------
-        | Every bus in Bus Master List automatically gets one PMS schedule.
-        | The Bus Master List remains the source of Last PMS / Next PMS values.
-        |--------------------------------------------------------------------------
-        */
         $this->syncSchedulesFromBuses();
 
         $schedules = PmsSchedule::query()
             ->orderBy('bus_no')
+            ->orderBy('maintenance_type')
             ->get();
 
         $gpsByBus = $this->getLatestProcessedGpsByBus();
@@ -43,27 +39,21 @@ class PmsSchedulingController extends Controller
             ->sortBy('bus_no')
             ->values();
 
-        $allRows = $schedules->map(function (PmsSchedule $schedule) use ($gpsByBus) {
+        $allTasks = $schedules->map(function (PmsSchedule $schedule) use ($gpsByBus) {
             $gps = $gpsByBus->get(strtoupper(trim($schedule->bus_no)));
 
             $currentKm = $gps['current_km'] ?? null;
             $kmTraveled = $gps['km_traveled'] ?? 0;
             $gpsReportDate = $gps['gps_report_date'] ?? null;
 
-            $status = 'Upcoming';
-            $remainingKm = null;
+            $status = $this->getPmsStatus(
+                $currentKm,
+                (float) $schedule->next_pms_km
+            );
 
-            if ($currentKm !== null) {
-                $remainingKm = (float) $schedule->next_pms_km - $currentKm;
-
-                if ($currentKm >= (float) $schedule->next_pms_km) {
-                    $status = 'Overdue';
-                } elseif (
-                    $currentKm >= ((float) $schedule->next_pms_km - self::WARNING_RANGE_KM)
-                ) {
-                    $status = 'Due Soon';
-                }
-            }
+            $remainingKm = $currentKm !== null
+                ? (float) $schedule->next_pms_km - $currentKm
+                : null;
 
             return (object) [
                 'schedule' => $schedule,
@@ -75,51 +65,73 @@ class PmsSchedulingController extends Controller
                 'next_pms_km' => (float) $schedule->next_pms_km,
                 'pms_interval_km' => (float) $schedule->pms_interval_km,
                 'maintenance_type' => $schedule->maintenance_type,
-                'recommended_date' => $schedule->recommended_date,
+                'recommended_date' => $this->getRecommendedDate(
+                    $currentKm,
+                    (float) $schedule->next_pms_km,
+                    $gpsReportDate
+                ),
                 'remaining_km' => $remainingKm,
                 'status' => $status,
             ];
         });
 
-        /*
-        |--------------------------------------------------------------------------
-        | Dashboard counts use all PMS records, before table search/filter.
-        |--------------------------------------------------------------------------
-        */
-        $upcomingCount = $allRows->where('status', 'Upcoming')->count();
-        $dueSoonCount = $allRows->where('status', 'Due Soon')->count();
-        $overdueCount = $allRows->where('status', 'Overdue')->count();
+        $upcomingCount = $allTasks->where('status', 'Upcoming')->count();
+        $dueSoonCount = $allTasks->where('status', 'Due Soon')->count();
+        $overdueCount = $allTasks->where('status', 'Overdue')->count();
 
-        $filteredRows = $allRows;
+        $groups = $allTasks
+            ->groupBy('bus_no')
+            ->map(function ($tasks, string $busNo) {
+                $firstTask = $tasks->first();
+
+                return (object) [
+                    'bus_no' => $busNo,
+                    'gps_report_date' => $firstTask->gps_report_date,
+                    'current_km' => $firstTask->current_km,
+                    'km_traveled' => $firstTask->km_traveled,
+                    'tasks' => $tasks->values(),
+                    'due_pms_count' => $tasks
+                        ->filter(fn ($task) => in_array(
+                            $task->status,
+                            ['Due Soon', 'Overdue'],
+                            true
+                        ))
+                        ->count(),
+                    'overall_status' => $this->getOverallStatus($tasks),
+                ];
+            })
+            ->values();
 
         if ($request->filled('search')) {
             $search = strtolower(trim($request->search));
 
-            $filteredRows = $filteredRows->filter(function ($row) use ($search) {
-                return str_contains(strtolower($row->bus_no), $search)
-                    || str_contains(strtolower($row->status), $search)
-                    || str_contains(strtolower($row->maintenance_type), $search);
-            });
+            $groups = $groups->filter(function ($group) use ($search) {
+                return str_contains(strtolower($group->bus_no), $search)
+                    || str_contains(strtolower($group->overall_status), $search)
+                    || $group->tasks->contains(function ($task) use ($search) {
+                        return str_contains(strtolower($task->maintenance_type), $search)
+                            || str_contains(strtolower($task->status), $search);
+                    });
+            })->values();
         }
 
-        if ($request->filled('status') && $request->status !== 'All Status') {
-            $filteredRows = $filteredRows->where('status', $request->status);
+        if (
+            $request->filled('status')
+            && $request->status !== 'All Status'
+        ) {
+            $groups = $groups->filter(function ($group) use ($request) {
+                return $group->overall_status === $request->status
+                    || $group->tasks->contains(
+                        fn ($task) => $task->status === $request->status
+                    );
+            })->values();
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Table pagination: 20 PMS records per page
-        |--------------------------------------------------------------------------
-        */
         $currentPage = LengthAwarePaginator::resolveCurrentPage();
-        $totalRows = $filteredRows->count();
 
         $rows = new LengthAwarePaginator(
-            $filteredRows
-                ->values()
-                ->forPage($currentPage, self::PER_PAGE)
-                ->values(),
-            $totalRows,
+            $groups->forPage($currentPage, self::PER_PAGE)->values(),
+            $groups->count(),
             self::PER_PAGE,
             $currentPage,
             [
@@ -135,7 +147,7 @@ class PmsSchedulingController extends Controller
             ->whereDate('created_at', today())
             ->count();
 
-        return view('Maintenance.PMS-Scheduling', compact(
+        return view('Maintenance.pms-scheduling', compact(
             'rows',
             'processedBuses',
             'gpsRecordsToday',
@@ -153,29 +165,42 @@ class PmsSchedulingController extends Controller
                 'string',
                 'max:255',
                 'exists:buses,bus_no',
-                'unique:pms_schedules,bus_no',
             ],
             'last_pms_km' => ['required', 'numeric', 'min:0'],
             'pms_interval_km' => ['required', 'numeric', 'min:1'],
-            'maintenance_type' => ['required', 'string', 'max:255'],
-            'recommended_date' => ['nullable', 'date'],
+            'maintenance_type' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('pms_schedules', 'maintenance_type')
+                    ->where(fn ($query) => $query->where(
+                        'bus_no',
+                        $request->bus_no
+                    )),
+            ],
         ]);
 
         $validated['next_pms_km'] =
             (float) $validated['last_pms_km']
             + (float) $validated['pms_interval_km'];
 
-        PmsSchedule::create($validated);
+        $latestGps = $this->getLatestProcessedGpsForBus(
+            $validated['bus_no']
+        );
 
-        Bus::where('bus_no', $validated['bus_no'])->update([
-            'last_pms_km' => $validated['last_pms_km'],
-            'pms_interval_km' => $validated['pms_interval_km'],
-            'next_pms_km' => $validated['next_pms_km'],
-        ]);
+        $validated['recommended_date'] = $this->getRecommendedDate(
+            $latestGps ? (float) $latestGps->mileage_km : null,
+            (float) $validated['next_pms_km'],
+            $latestGps
+                ? ($latestGps->beginning_at ?? $latestGps->created_at)
+                : null
+        );
+
+        PmsSchedule::create($validated);
 
         return redirect()
             ->route('PMS-Scheduling')
-            ->with('success', 'PMS schedule created successfully.');
+            ->with('success', 'PMS task created successfully.');
     }
 
     public function update(Request $request, PmsSchedule $pmsSchedule)
@@ -186,67 +211,95 @@ class PmsSchedulingController extends Controller
                 'string',
                 'max:255',
                 'exists:buses,bus_no',
-                'unique:pms_schedules,bus_no,' . $pmsSchedule->id,
             ],
             'last_pms_km' => ['required', 'numeric', 'min:0'],
             'pms_interval_km' => ['required', 'numeric', 'min:1'],
-            'maintenance_type' => ['required', 'string', 'max:255'],
-            'recommended_date' => ['nullable', 'date'],
+            'maintenance_type' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('pms_schedules', 'maintenance_type')
+                    ->where(fn ($query) => $query->where(
+                        'bus_no',
+                        $request->bus_no
+                    ))
+                    ->ignore($pmsSchedule->id),
+            ],
         ]);
 
         $validated['next_pms_km'] =
             (float) $validated['last_pms_km']
             + (float) $validated['pms_interval_km'];
 
-        $pmsSchedule->update($validated);
+        $latestGps = $this->getLatestProcessedGpsForBus(
+            $validated['bus_no']
+        );
 
-        Bus::where('bus_no', $validated['bus_no'])->update([
-            'last_pms_km' => $validated['last_pms_km'],
-            'pms_interval_km' => $validated['pms_interval_km'],
-            'next_pms_km' => $validated['next_pms_km'],
-        ]);
+        $validated['recommended_date'] = $this->getRecommendedDate(
+            $latestGps ? (float) $latestGps->mileage_km : null,
+            (float) $validated['next_pms_km'],
+            $latestGps
+                ? ($latestGps->beginning_at ?? $latestGps->created_at)
+                : null
+        );
+
+        $pmsSchedule->update($validated);
 
         return redirect()
             ->route('PMS-Scheduling')
-            ->with('success', 'PMS schedule updated successfully.');
+            ->with('success', 'PMS task updated successfully.');
     }
 
     public function destroy(PmsSchedule $pmsSchedule)
     {
+        $hasActiveJobOrder = $pmsSchedule->jobOrders()
+            ->where('status', '!=', 'Completed')
+            ->exists();
+
+        if ($hasActiveJobOrder) {
+            return redirect()
+                ->route('PMS-Scheduling')
+                ->with(
+                    'error',
+                    'This PMS task cannot be deleted while it has an active Job Order.'
+                );
+        }
+
         $pmsSchedule->delete();
 
         return redirect()
             ->route('PMS-Scheduling')
-            ->with('success', 'PMS schedule deleted successfully.');
+            ->with('success', 'PMS task deleted successfully.');
     }
 
     public function createJobOrder(PmsSchedule $pmsSchedule)
     {
-        $latestGps = GpsTripRecord::query()
-            ->whereRaw(
-                'UPPER(TRIM(bus_no)) = ?',
-                [strtoupper(trim($pmsSchedule->bus_no))]
-            )
-            ->whereNotNull('mileage_km')
-            ->whereHas('batchUpload', function ($query) {
-                $query->where('status', 'Processed');
-            })
-            ->orderByDesc('beginning_at')
-            ->orderByDesc('id')
-            ->first();
+        $latestGps = $this->getLatestProcessedGpsForBus(
+            $pmsSchedule->bus_no
+        );
 
         if (! $latestGps) {
             return redirect()
                 ->route('PMS-Scheduling')
-                ->with('error', 'No processed GPS mileage record was found for this bus.');
+                ->with(
+                    'error',
+                    'No processed GPS mileage record was found for this bus.'
+                );
         }
 
         $currentKm = (float) $latestGps->mileage_km;
 
-        if ($currentKm < (float) $pmsSchedule->next_pms_km - self::WARNING_RANGE_KM) {
+        if (
+            $currentKm
+            < (float) $pmsSchedule->next_pms_km
+                - self::WARNING_RANGE_KM
+        ) {
             return redirect()
                 ->route('PMS-Scheduling')
-                ->with('error', 'This PMS schedule is still Upcoming and cannot create a Job Order yet.');
+                ->with(
+                    'error',
+                    'This PMS task is still Upcoming and cannot create a Job Order yet.'
+                );
         }
 
         $statusText = $currentKm >= (float) $pmsSchedule->next_pms_km
@@ -272,28 +325,107 @@ class PmsSchedulingController extends Controller
 
     private function syncSchedulesFromBuses(): void
     {
+        $defaultTasks = [
+            ['maintenance_type' => 'Change Oil', 'interval' => 5000],
+            ['maintenance_type' => 'Oil Filter', 'interval' => 5000],
+            ['maintenance_type' => 'Brake Check', 'interval' => 10000],
+            ['maintenance_type' => 'Air Filter', 'interval' => 10000],
+        ];
+
         Bus::query()
             ->orderBy('bus_no')
             ->get()
-            ->each(function (Bus $bus) {
+            ->each(function (Bus $bus) use ($defaultTasks) {
                 $lastPmsKm = (float) ($bus->last_pms_km ?? 0);
-                $intervalKm = (float) ($bus->pms_interval_km ?? 5000);
 
-                if ($intervalKm <= 0) {
-                    $intervalKm = 5000;
+                foreach ($defaultTasks as $task) {
+                    PmsSchedule::firstOrCreate(
+                        [
+                            'bus_no' => $bus->bus_no,
+                            'maintenance_type' => $task['maintenance_type'],
+                        ],
+                        [
+                            'last_pms_km' => $lastPmsKm,
+                            'pms_interval_km' => $task['interval'],
+                            'next_pms_km' => $lastPmsKm + $task['interval'],
+                            'recommended_date' => null,
+                        ]
+                    );
                 }
-
-                PmsSchedule::updateOrCreate(
-                    ['bus_no' => $bus->bus_no],
-                    [
-                        'last_pms_km' => $lastPmsKm,
-                        'pms_interval_km' => $intervalKm,
-                        'next_pms_km' => $lastPmsKm + $intervalKm,
-                        'maintenance_type' => 'Preventive Maintenance',
-                        'recommended_date' => null,
-                    ]
-                );
             });
+    }
+
+    private function getPmsStatus(
+        ?float $currentKm,
+        float $nextPmsKm
+    ): string {
+        if ($currentKm === null) {
+            return 'Upcoming';
+        }
+
+        if ($currentKm >= $nextPmsKm) {
+            return 'Overdue';
+        }
+
+        if ($currentKm >= ($nextPmsKm - self::WARNING_RANGE_KM)) {
+            return 'Due Soon';
+        }
+
+        return 'Upcoming';
+    }
+
+    private function getOverallStatus($tasks): string
+    {
+        if ($tasks->contains(fn ($task) => $task->status === 'Overdue')) {
+            return 'Overdue';
+        }
+
+        if ($tasks->contains(fn ($task) => $task->status === 'Due Soon')) {
+            return 'Due Soon';
+        }
+
+        return 'Upcoming';
+    }
+
+    private function getRecommendedDate(
+        ?float $currentKm,
+        float $nextPmsKm,
+        $gpsReportDate
+    ): ?string {
+        if ($currentKm === null || ! $gpsReportDate) {
+            return null;
+        }
+
+        $remainingKm = $nextPmsKm - $currentKm;
+
+        if ($remainingKm <= 0) {
+            return Carbon::parse($gpsReportDate)->toDateString();
+        }
+
+        $daysUntilPms = (int) ceil(
+            $remainingKm / self::DEFAULT_AVERAGE_DAILY_KM
+        );
+
+        return Carbon::parse($gpsReportDate)
+            ->addDays(max(1, $daysUntilPms))
+            ->toDateString();
+    }
+
+    private function getLatestProcessedGpsForBus(
+        string $busNo
+    ): ?GpsTripRecord {
+        return GpsTripRecord::query()
+            ->whereRaw(
+                'UPPER(TRIM(bus_no)) = ?',
+                [strtoupper(trim($busNo))]
+            )
+            ->whereNotNull('mileage_km')
+            ->whereHas('batchUpload', function ($query) {
+                $query->where('status', 'Processed');
+            })
+            ->orderByDesc('beginning_at')
+            ->orderByDesc('id')
+            ->first();
     }
 
     private function getLatestProcessedGpsByBus()
