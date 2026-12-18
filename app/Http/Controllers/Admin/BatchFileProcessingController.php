@@ -387,14 +387,15 @@ class BatchFileProcessingController extends Controller
         } catch (\Throwable $exception) {
             report($exception);
 
+            $message = $exception instanceof \Illuminate\Database\QueryException
+                ? 'The GPS import could not be processed due to a database error. Please contact the system administrator.'
+                : 'The GPS import could not be processed. Please check the file or contact the system administrator.';
+
             if ($batch) {
                 try {
                     $batch->update([
                         'status' => 'Failed',
-                        'error_message' => Str::limit(
-                            $exception->getMessage(),
-                            1000
-                        ),
+                        'error_message' => $message,
                     ]);
                 } catch (\Throwable $updateException) {
                     report($updateException);
@@ -411,7 +412,7 @@ class BatchFileProcessingController extends Controller
                 ->to(route('batch-file-processing', [], false))
                 ->with(
                     'error',
-                    'Upload failed: ' . $exception->getMessage()
+                    'Upload failed: ' . $message
                 );
         }
     }

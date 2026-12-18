@@ -8,6 +8,8 @@ use App\Models\Admin\User;
 use App\Services\AdminDashboardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AdminDashboardTest extends TestCase
@@ -54,7 +56,7 @@ class AdminDashboardTest extends TestCase
             'user_agent' => 'PHPUnit Browser',
         ]);
 
-        Cache::put('admin-dashboard:ai-model-health:v2', [], 120);
+        Cache::put('admin-dashboard:ai-model-health:v4', [], 120);
 
         $response = $this->actingAs($admin)
             ->get(route('admin.dashboard'));
@@ -98,13 +100,19 @@ class AdminDashboardTest extends TestCase
         ]);
 
         $statuses = collect([
-            ['key' => 'eta', 'state' => 'Development Only', 'tone' => 'warning', 'sample_count' => 362],
-            ['key' => 'fuel', 'state' => 'Ready', 'tone' => 'ready', 'sample_count' => 156],
-            ['key' => 'delay', 'state' => 'Development Only', 'tone' => 'warning', 'sample_count' => 500],
-            ['key' => 'inventory', 'state' => 'Development Only', 'tone' => 'warning', 'sample_count' => 47872],
-            ['key' => 'scheduling', 'state' => 'Partial ML', 'tone' => 'partial', 'sample_count' => 373],
+            ['key' => 'eta', 'reported_sample_count' => 362],
+            ['key' => 'fuel', 'reported_sample_count' => 156],
+            ['key' => 'delay', 'reported_sample_count' => 500],
+            ['key' => 'inventory', 'reported_sample_count' => 47872],
+            ['key' => 'scheduling', 'reported_sample_count' => null],
         ])->map(fn (array $entry) => (object) array_merge([
-            'data_source' => 'Genuine Data',
+            'state' => 'Provenance Not Verified',
+            'tone' => 'not-ready',
+            'sample_count' => 0,
+            'count_label' => 'Verification Pending',
+            'availability' => 'Service reachable',
+            'reachable' => true,
+            'data_source' => 'Source Not Verified',
             'dataset_type' => 'GCT operational records',
             'model_version' => '1.0.0',
             'reason' => 'Status verified by model endpoint.',
@@ -113,7 +121,7 @@ class AdminDashboardTest extends TestCase
 
         // Simulate the real cache payload: plain PHP arrays, never objects.
         Cache::put(
-            'admin-dashboard:ai-model-health:v2',
+            'admin-dashboard:ai-model-health:v4',
             array_map(fn (object $status): array => (array) $status, $statuses),
             120
         );
@@ -127,11 +135,53 @@ class AdminDashboardTest extends TestCase
             ->assertSee('Delay Prediction')
             ->assertSee('Inventory Forecast')
             ->assertSee('Auto Scheduling')
-            ->assertSee('Partial ML')
-            ->assertSee('47,872 training samples')
+            ->assertSee('Verification Pending')
+            ->assertSee('Awaiting data')
+            ->assertSee('No operational data yet')
+            ->assertSee('Waiting for new records')
+            ->assertSee('Service reachable')
+            ->assertSee('Source Not Verified')
+            ->assertDontSee('373 verified records')
+            ->assertDontSee('47,872 verified records')
             ->assertSee('data-ml-details', false)
             ->assertSee('adminMlDetailsDialog', false)
             ->assertDontSee('65%');
+    }
+
+    public function test_empty_database_is_distinguished_from_an_unconfirmed_ml_service(): void
+    {
+        $admin = User::factory()->create(['department' => 'Admin', 'role' => 'Head', 'status' => 'Active']);
+        Http::preventStrayRequests();
+        Http::fake(['*' => Http::response([], 503)]);
+
+        $response = $this->actingAs($admin)->get(route('admin.dashboard'));
+
+        $response->assertOk()
+            ->assertSee('Awaiting data')
+            ->assertSee('No operational data yet')
+            ->assertSee('ML service status not confirmed')
+            ->assertDontSee('Service Unavailable')
+            ->assertDontSee('Data unavailable')
+            ->assertDontSee('Service reachable');
+        $this->assertSame(5, substr_count($response->getContent(), '>No operational data yet</p>'));
+    }
+
+    public function test_new_records_update_the_empty_state_even_when_model_status_is_cached(): void
+    {
+        $admin = User::factory()->create(['department' => 'Admin', 'role' => 'Head', 'status' => 'Active']);
+        Cache::put('admin-dashboard:ai-model-health:v4', [], 120);
+        $this->actingAs($admin)->get(route('admin.dashboard'))->assertSee('Awaiting data');
+
+        $batchId = DB::table('batch_uploads')->insertGetId([
+            'file_name' => 'qa.csv', 'stored_name' => 'qa.csv', 'file_path' => 'qa.csv',
+            'file_type' => 'csv', 'module' => 'Operation', 'data_type' => 'GPS Trip Records',
+            'status' => 'processed', 'uploaded_by' => $admin->id,
+        ]);
+        DB::table('gps_trip_records')->insert(['batch_upload_id' => $batchId, 'bus_no' => 'QA-ONLY']);
+
+        $response = $this->actingAs($admin)->get(route('admin.dashboard'));
+        $response->assertOk()->assertSee('ML service status not confirmed')->assertDontSee('Service reachable');
+        $this->assertSame(1, substr_count($response->getContent(), '>No operational data yet</p>'));
     }
 
     public function test_admin_dashboard_service_returns_expected_data_structure(): void

@@ -2,7 +2,6 @@
 
 namespace App\Providers;
 
-use App\Http\Controllers\Admin\ActivityLogController;
 use App\Http\Controllers\Admin\FuelAnalyticsController;
 use App\Http\Controllers\Admin\NotificationCenterController;
 use App\Http\Controllers\Purchase\PurchaseDashboardController;
@@ -48,7 +47,7 @@ class AppServiceProvider extends ServiceProvider
                 // __PHP_Incomplete_Class under the configured cache driver.
                 // A new key also invalidates the existing object-based snapshot.
                 $snapshot = Cache::remember(
-                    'admin-dashboard:ai-model-health:v2',
+                    'admin-dashboard:ai-model-health:v4',
                     now()->addSeconds(120),
                     fn (): array => json_decode(
                         json_encode(app(AiModelStatusService::class)->all(), JSON_THROW_ON_ERROR),
@@ -73,16 +72,15 @@ class AppServiceProvider extends ServiceProvider
             }
 
             $view->with('mlModelStatuses', $modelStatuses);
+            // Read current records outside the model-status cache so a cleanup
+            // or new upload is reflected independently of old training metadata.
+            $view->with('mlOperationalRecords', app(AiModelStatusService::class)->operationalRecordsPresent());
         });
 
         View::composer('Admin.User_Management.permissions', function ($view): void {
             $view->with(
                 app(RolePermissionService::class)->data(request()->query('role'))
             );
-        });
-
-        View::composer('Admin.System_Monitoring.activity-logs', function ($view): void {
-            $view->with(app(ActivityLogController::class)->data(request()));
         });
 
         View::composer('Admin.System_Monitoring.notifications', function ($view): void {
