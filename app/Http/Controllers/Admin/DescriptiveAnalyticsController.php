@@ -26,24 +26,35 @@ class DescriptiveAnalyticsController extends Controller
             : 'all';
 
         [$start, $end, $periodLabel] = $this->periodBounds($period);
+        [$comparisonStart, $comparisonEnd, $comparisonLabel] = $this->comparisonBounds($period, $start, $end);
 
-        $records = GpsTripRecord::query()
-            ->whereBetween('beginning_at', [$start, $end])
-            ->whereHas('batchUpload', fn ($query) => $query->where('status', 'Processed'))
-            ->when($selectedBus !== '' && $selectedBus !== 'ALL', fn ($query) => $query->whereRaw('UPPER(TRIM(bus_no)) = ?', [$selectedBus]))
+        $records = $this->tripQuery($selectedBus, $start, $end)
+            ->orderBy('beginning_at')
+            ->get();
+        $previousRecords = $this->tripQuery($selectedBus, $comparisonStart, $comparisonEnd)
             ->orderBy('beginning_at')
             ->get();
 
-        $tripCount = $records->count();
-        $totalDistance = (float) $records->sum('mileage_km');
-        $totalIdleMinutes = (float) $records->sum('idling_minutes');
-        $totalMotionMinutes = (float) $records->sum('in_motion_minutes');
-        $durations = $records
-            ->map(fn (GpsTripRecord $record) => $this->durationMinutes($record))
-            ->filter(fn (float $minutes) => $minutes > 0);
-        $averageTripDuration = $durations->isNotEmpty() ? (float) $durations->average() : 0.0;
-        $speedMinutes = $totalMotionMinutes > 0 ? $totalMotionMinutes : (float) $durations->sum();
-        $averageSpeed = $speedMinutes > 0 ? $totalDistance / ($speedMinutes / 60) : 0.0;
+        $currentMetrics = $this->tripMetrics($records);
+        $previousMetrics = $this->tripMetrics($previousRecords);
+
+        $tripCount = $currentMetrics['tripCount'];
+        $totalDistance = $currentMetrics['totalDistance'];
+        $totalIdleMinutes = $currentMetrics['totalIdleMinutes'];
+        $averageTripDuration = $currentMetrics['averageTripDuration'];
+        $averageSpeed = $currentMetrics['averageSpeed'];
+
+        $comparison = [
+            'label' => $comparisonLabel,
+            'trips' => $this->percentChange($tripCount, $previousMetrics['tripCount']),
+            'distance' => $this->percentChange($totalDistance, $previousMetrics['totalDistance']),
+            'idle' => $this->percentChange($totalIdleMinutes, $previousMetrics['totalIdleMinutes']),
+            'duration' => $this->percentChange($averageTripDuration, $previousMetrics['averageTripDuration']),
+            'speed' => $this->percentChange($averageSpeed, $previousMetrics['averageSpeed']),
+            'previousTrips' => $previousMetrics['tripCount'],
+            'previousDistance' => $previousMetrics['totalDistance'],
+            'previousIdleMinutes' => $previousMetrics['totalIdleMinutes'],
+        ];
 
         $buses = Bus::query()->orderBy('bus_no')->get();
         $totalBuses = $buses->count();
@@ -64,9 +75,37 @@ class DescriptiveAnalyticsController extends Controller
         $inventoryCritical = InventoryItem::query()->where('on_hand', '<=', 0)->count();
         $inventoryHealthy = max(0, $inventoryTotal - $inventoryLow - $inventoryCritical);
 
-        $fuel = app(FuelAnalyticsController::class)->data($request);
+        $inventoryAtRiskItems = InventoryItem::query()
+            ->whereColumn('on_hand', '<=', 'reorder_level')
+            ->orderBy('on_hand', 'asc')
+            ->orderBy('reorder_level', 'desc')
+            ->get();
 
-        return view('Admin.Analytics.descriptive', compact(
+        $inventoryCategoryBreakdown = InventoryItem::query()
+            ->selectRaw('category, count(*) as total, sum(case when on_hand <= reorder_level then 1 else 0 end) as at_risk, sum(case when on_hand > reorder_level then 1 else 0 end) as healthy, sum(on_hand) as total_units')
+            ->groupBy('category')
+            ->orderByDesc('total')
+            ->get()
+            ->map(function ($cat) {
+                $total = (int) $cat->total;
+                $healthy = (int) $cat->healthy;
+                $atRisk = (int) $cat->at_risk;
+                $healthPct = $total > 0 ? round(($healthy / $total) * 100, 1) : 0;
+                return (object) [
+                    'category' => $cat->category ?: 'General Supplies',
+                    'total' => $total,
+                    'healthy' => $healthy,
+                    'at_risk' => $atRisk,
+                    'total_units' => (int) $cat->total_units,
+                    'health_pct' => $healthPct,
+                ];
+            });
+
+        $fuel = app(FuelAnalyticsController::class)->data($request);
+        $notificationData = app(NotificationCenterController::class)->data($request);
+        $recentAlerts = collect($notificationData['notifications']->items())->take(4)->values();
+
+        return view('Admin.Analytics.descriptive.layout', compact(
             'period',
             'periodLabel',
             'selectedBus',
@@ -77,6 +116,7 @@ class DescriptiveAnalyticsController extends Controller
             'totalIdleMinutes',
             'averageTripDuration',
             'averageSpeed',
+            'comparison',
             'totalBuses',
             'activeBuses',
             'underMaintenance',
@@ -89,8 +129,53 @@ class DescriptiveAnalyticsController extends Controller
             'inventoryHealthy',
             'inventoryLow',
             'inventoryCritical',
-            'fuel'
+            'inventoryAtRiskItems',
+            'inventoryCategoryBreakdown',
+            'fuel',
+            'recentAlerts'
         ));
+    }
+
+    private function tripQuery(string $selectedBus, Carbon $start, Carbon $end)
+    {
+        return GpsTripRecord::query()
+            ->whereBetween('beginning_at', [$start, $end])
+            ->whereHas('batchUpload', fn ($query) => $query->where('status', 'Processed'))
+            ->when(
+                $selectedBus !== '' && $selectedBus !== 'ALL',
+                fn ($query) => $query->whereRaw('UPPER(TRIM(bus_no)) = ?', [$selectedBus])
+            );
+    }
+
+    private function tripMetrics(Collection $records): array
+    {
+        $tripCount = $records->count();
+        $totalDistance = (float) $records->sum('mileage_km');
+        $totalIdleMinutes = (float) $records->sum('idling_minutes');
+        $totalMotionMinutes = (float) $records->sum('in_motion_minutes');
+        $durations = $records
+            ->map(fn (GpsTripRecord $record) => $this->durationMinutes($record))
+            ->filter(fn (float $minutes) => $minutes > 0);
+        $averageTripDuration = $durations->isNotEmpty() ? (float) $durations->average() : 0.0;
+        $speedMinutes = $totalMotionMinutes > 0 ? $totalMotionMinutes : (float) $durations->sum();
+        $averageSpeed = $speedMinutes > 0 ? $totalDistance / ($speedMinutes / 60) : 0.0;
+
+        return compact(
+            'tripCount',
+            'totalDistance',
+            'totalIdleMinutes',
+            'averageTripDuration',
+            'averageSpeed'
+        );
+    }
+
+    private function percentChange(float|int $current, float|int $previous): ?float
+    {
+        if ((float) $previous === 0.0) {
+            return (float) $current === 0.0 ? 0.0 : null;
+        }
+
+        return (((float) $current - (float) $previous) / abs((float) $previous)) * 100;
     }
 
     private function periodBounds(string $period): array
@@ -103,6 +188,34 @@ class DescriptiveAnalyticsController extends Controller
             'this-year' => [$now->copy()->startOfYear(), $now->copy()->endOfDay(), 'This Year'],
             default => [$now->copy()->startOfMonth(), $now->copy()->endOfDay(), 'This Month'],
         };
+    }
+
+    private function comparisonBounds(string $period, Carbon $start, Carbon $end): array
+    {
+        if ($period === 'this-month') {
+            $previousStart = $start->copy()->subMonthNoOverflow()->startOfMonth();
+            $elapsedDays = max(0, $start->copy()->startOfDay()->diffInDays($end->copy()->startOfDay()));
+            $previousEnd = $previousStart->copy()->addDays($elapsedDays)->endOfDay();
+            if ($previousEnd->month !== $previousStart->month) {
+                $previousEnd = $previousStart->copy()->endOfMonth();
+            }
+
+            return [$previousStart, $previousEnd, 'vs last month'];
+        }
+
+        if ($period === 'this-year') {
+            return [
+                $start->copy()->subYear()->startOfYear(),
+                $end->copy()->subYear()->endOfDay(),
+                'vs last year',
+            ];
+        }
+
+        $days = max(1, $start->copy()->startOfDay()->diffInDays($end->copy()->startOfDay()) + 1);
+        $previousEnd = $start->copy()->subSecond();
+        $previousStart = $previousEnd->copy()->subDays($days - 1)->startOfDay();
+
+        return [$previousStart, $previousEnd, 'vs previous period'];
     }
 
     private function durationMinutes(GpsTripRecord $record): float
@@ -152,7 +265,10 @@ class DescriptiveAnalyticsController extends Controller
                 $bucketEnd = $end->copy();
             }
 
-            $count = $records->filter(fn (GpsTripRecord $record) => $record->beginning_at && $record->beginning_at->betweenIncluded($bucketStart, $bucketEnd))->count();
+            $count = $records->filter(
+                fn (GpsTripRecord $record) => $record->beginning_at
+                    && $record->beginning_at->betweenIncluded($bucketStart, $bucketEnd)
+            )->count();
             $trend->push((object) ['label' => $bucketStart->format('M j'), 'count' => $count]);
         }
 
@@ -165,7 +281,10 @@ class DescriptiveAnalyticsController extends Controller
         $routes = $records
             ->groupBy(fn (GpsTripRecord $record) => $this->routeLabel($record))
             ->map(function (Collection $rows, string $label) use ($totalTrips): object {
-                $durations = $rows->map(fn (GpsTripRecord $record) => $this->durationMinutes($record))->filter(fn (float $minutes) => $minutes > 0);
+                $durations = $rows
+                    ->map(fn (GpsTripRecord $record) => $this->durationMinutes($record))
+                    ->filter(fn (float $minutes) => $minutes > 0);
+
                 return (object) [
                     'label' => $label,
                     'trips' => $rows->count(),
@@ -174,10 +293,11 @@ class DescriptiveAnalyticsController extends Controller
                 ];
             })
             ->sortByDesc('trips')
-            ->take(4)
+            ->take(5)
             ->values();
 
         $maxTrips = max(1, (int) ($routes->max('trips') ?? 0));
+
         return $routes->map(function ($route) use ($maxTrips) {
             $route->progress = ($route->trips / $maxTrips) * 100;
             return $route;
@@ -203,6 +323,7 @@ class DescriptiveAnalyticsController extends Controller
             ->values();
 
         $maxTrips = max(1, (int) ($activity->max('trips') ?? 0));
+
         return $activity->map(function ($bus) use ($maxTrips) {
             $bus->progress = ($bus->trips / $maxTrips) * 100;
             return $bus;

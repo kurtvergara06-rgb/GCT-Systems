@@ -11,7 +11,6 @@ export default defineConfig({
                 // MAIN APPLICATION
                 // ======================================================
 
-                'resources/css/app.css',
                 'resources/js/app.js',
 
                 // ======================================================
@@ -29,6 +28,7 @@ export default defineConfig({
                 'resources/js/Main-js/sidebar.js',
                 'resources/js/Main-js/confirmation-modal.js',
                 'resources/js/Main-js/system-toast.js',
+                'resources/js/Account/account.js',
 
                 // ======================================================
                 // LOGIN
@@ -63,6 +63,7 @@ export default defineConfig({
                 'resources/css/Admin/Data_Management/uploading-data.css',
 
                 'resources/js/Admin/Data_Management/batch-file-processing.js',
+                'resources/js/Admin/Data_Management/data-history.js',
 
                 // ======================================================
                 // ADMIN — SYSTEM MONITORING
@@ -70,7 +71,9 @@ export default defineConfig({
 
                 'resources/css/Admin/System_Monitoring/activity-logs.css',
                 'resources/css/Admin/System_Monitoring/notifications.css',
+                'resources/css/Admin/System_Monitoring/notifications-components.css',
                 'resources/js/Admin/System_Monitoring/activity-logs.js',
+                'resources/js/Admin/System_Monitoring/notifications.js',
 
                 // ======================================================
                 // ADMIN — SETTINGS
@@ -79,17 +82,42 @@ export default defineConfig({
                 'resources/css/Admin/Settings/general-settings.css',
                 'resources/css/Admin/Settings/notification-settings.css',
                 'resources/css/Admin/Settings/security-settings.css',
+                'resources/js/Admin/Settings/notification-settings.js',
 
                 // ======================================================
                 // ADMIN — ANALYTICS
                 // ======================================================
 
-                'resources/css/Admin/Analytics/overview.css',
-                'resources/css/Admin/Analytics/analytics-stage-hub.css',
-                'resources/css/Admin/Analytics/fleet-trip.css',
-                'resources/css/Admin/Analytics/fleet-trip-tabs.css',
-                'resources/css/Admin/Analytics/fleet-trip-redesign.css',
-                'resources/css/Admin/Analytics/fleet-trip-rankings.css',
+                'resources/css/Admin/Analytics/overview/overview.css',
+                'resources/css/Admin/Analytics/overview/analytics-stage-hub.css',
+                'resources/css/Admin/Analytics/overview/fleet-trip.css',
+                'resources/css/Admin/Analytics/overview/fleet-trip-redesign.css',
+                'resources/css/Admin/Analytics/overview/fleet-trip-rankings.css',
+                'resources/css/Admin/Analytics/descriptive/all.css',
+                'resources/css/Admin/Analytics/descriptive/fleet-trip.css',
+                'resources/css/Admin/Analytics/descriptive/fuel.css',
+                'resources/css/Admin/Analytics/descriptive/bus-health.css',
+                'resources/css/Admin/Analytics/descriptive/inventory.css',
+                'resources/css/Admin/Analytics/diagnostic/all.css',
+                'resources/css/Admin/Analytics/diagnostic/fleet-trip.css',
+                'resources/css/Admin/Analytics/diagnostic/fuel.css',
+                'resources/css/Admin/Analytics/diagnostic/bus-health.css',
+                'resources/css/Admin/Analytics/diagnostic/inventory.css',
+                'resources/css/Admin/Analytics/predictive/all.css',
+                'resources/css/Admin/Analytics/predictive/fleet-trip.css',
+                'resources/css/Admin/Analytics/predictive/fuel.css',
+                'resources/css/Admin/Analytics/predictive/bus-health.css',
+                'resources/css/Admin/Analytics/predictive/inventory.css',
+                'resources/css/Admin/Analytics/prescriptive/all.css',
+                'resources/css/Admin/Analytics/prescriptive/fleet-trip.css',
+                'resources/css/Admin/Analytics/prescriptive/fuel.css',
+                'resources/css/Admin/Analytics/prescriptive/bus-health.css',
+                'resources/css/Admin/Analytics/prescriptive/inventory.css',
+                'resources/css/Admin/Analytics/design-system.css',
+
+                'resources/js/Admin/Analytics/predictive/charts.js',
+                'resources/js/Admin/Analytics/predictive/fleet.js',
+                'resources/js/Admin/Analytics/prescriptive/charts.js',
 
                 // ======================================================
                 // MAINTENANCE
@@ -99,13 +127,12 @@ export default defineConfig({
                 'resources/css/Maintenance/fuel-reports.css',
                 'resources/css/Maintenance/job-order.css',
                 'resources/css/Maintenance/mechanic-list.css',
+                'resources/css/Maintenance/mechanic-availability-enhancement.css',
                 'resources/css/Maintenance/pms-scheduling.css',
                 'resources/css/Maintenance/purchase-requests.css',
 
                 'resources/js/Maintenance/fuel-reports.js',
                 'resources/js/Maintenance/job-order.js',
-                'resources/js/Maintenance/mechanic-attendance.js',
-                'resources/js/Maintenance/mechanic-list.js',
                 'resources/js/Maintenance/pms-scheduling.js',
                 'resources/js/Maintenance/purchase-requests.js',
 
@@ -121,9 +148,11 @@ export default defineConfig({
 
                 'resources/css/Operation/Attendance/driver-attendance.css',
                 'resources/css/Operation/Attendance/available-mechanics.css',
+                'resources/css/Operation/Attendance/personnel-master.css',
 
                 'resources/js/Operation/Attendance/driver-attendance.js',
                 'resources/js/Operation/Attendance/mechanic-attendance.js',
+                'resources/js/Operation/Attendance/personnel-master-modal.js',
 
                 // ======================================================
                 // OPERATION — ROUTES AND STOPS
@@ -150,7 +179,6 @@ export default defineConfig({
                 'resources/js/Operation/Scheduling_And_Dispatch/auto-scheduling.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/driver-bus-assignment.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/trip-schedule.js',
-                                
 
                 // ======================================================
                 // OPERATION — TRIP RECORDS

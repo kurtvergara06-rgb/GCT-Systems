@@ -1,7 +1,8 @@
 <x-layout.app
     title="FROMS - Analytics Overview"
     :assets="[
-        'resources/css/Admin/Analytics/overview.css',
+        'resources/css/Admin/Analytics/overview/overview.css',
+        'resources/css/Admin/Analytics/design-system.css',
     ]"
 >
     <div class="app">
@@ -13,6 +14,8 @@
                 subtitle="Executive summary of descriptive, diagnostic, predictive, and prescriptive analytics across FROMS"
                 notification-count="6"
             />
+
+            <x-analytics.insight-toast stage="overview" domain="all" />
 
             {{-- =====================================================
                 EXECUTIVE SNAPSHOT
@@ -86,38 +89,40 @@
             {{-- =====================================================
                 5.1 DESCRIPTIVE ANALYTICS
             ====================================================== --}}
-            <section data-ajax-region="summary" class="stats-grid analytics-kpi-grid">
-                <x-ui.summary-card
+            <section data-ajax-region="summary" class="analytics-kpi-strip">
+
+                <x-analytics.kpi
+                    icon="fa-road"
                     label="Distance Traveled"
                     value="26,126 km"
-                    small="Recorded fleet trip distance"
-                    icon="fa-road"
-                    color="blue"
+                    description="Recorded fleet trip distance"
+                    icon-variant="blue"
                 />
 
-                <x-ui.summary-card
+                <x-analytics.kpi
+                    icon="fa-gas-pump"
                     label="Fuel Used"
                     value="3,842 L"
-                    small="Recorded fleet fuel usage"
-                    icon="fa-gas-pump"
-                    color="yellow"
+                    description="Recorded fleet fuel usage"
+                    icon-variant="yellow"
                 />
 
-                <x-ui.summary-card
+                <x-analytics.kpi
+                    icon="fa-screwdriver-wrench"
                     label="PMS Attention"
                     value="2"
-                    small="Priority buses nearing next PMS"
-                    icon="fa-screwdriver-wrench"
-                    color="red"
+                    description="Priority buses nearing next PMS"
+                    icon-variant="red"
                 />
 
-                <x-ui.summary-card
+                <x-analytics.kpi
+                    icon="fa-box-open"
                     label="Stock Threshold Alerts"
                     value="20"
-                    small="Items at or below reorder threshold"
-                    icon="fa-box-open"
-                    color="red"
+                    description="Items at or below reorder threshold"
+                    icon-variant="red"
                 />
+
             </section>
 
             {{-- =====================================================
@@ -211,7 +216,7 @@
                     </div>
 
                     <div class="analytics-lens-list">
-                        <div class="lens-item descriptive">
+                        <a href="{{ url('/analytics/descriptive') }}" class="lens-item descriptive">
                             <div class="lens-index">01</div>
                             <div class="lens-icon"><i class="fa-solid fa-chart-column"></i></div>
                             <div class="lens-content">
@@ -219,9 +224,10 @@
                                 <strong>What happened?</strong>
                                 <p>Distance, fuel used, speed, idle time, trip duration, and stock status.</p>
                             </div>
-                        </div>
+                            <span class="lens-arrow"><i class="fa-solid fa-chevron-right"></i></span>
+                        </a>
 
-                        <div class="lens-item diagnostic">
+                        <a href="{{ url('/analytics/diagnostic') }}" class="lens-item diagnostic">
                             <div class="lens-index">02</div>
                             <div class="lens-icon"><i class="fa-solid fa-magnifying-glass-chart"></i></div>
                             <div class="lens-content">
@@ -229,9 +235,10 @@
                                 <strong>Why might it be happening?</strong>
                                 <p>Delay, route-deviation, congestion, fuel-wastage, and recurring maintenance patterns.</p>
                             </div>
-                        </div>
+                            <span class="lens-arrow"><i class="fa-solid fa-chevron-right"></i></span>
+                        </a>
 
-                        <div class="lens-item predictive">
+                        <a href="{{ url('/analytics/predictive') }}" class="lens-item predictive">
                             <div class="lens-index">03</div>
                             <div class="lens-icon"><i class="fa-solid fa-chart-line"></i></div>
                             <div class="lens-content">
@@ -239,9 +246,10 @@
                                 <strong>What is likely next?</strong>
                                 <p>ETA, delay risk, peak periods, fuel use, PMS timing, and stock runway forecasts.</p>
                             </div>
-                        </div>
+                            <span class="lens-arrow"><i class="fa-solid fa-chevron-right"></i></span>
+                        </a>
 
-                        <div class="lens-item prescriptive">
+                        <a href="{{ url('/analytics/prescriptive') }}" class="lens-item prescriptive">
                             <div class="lens-index">04</div>
                             <div class="lens-icon"><i class="fa-solid fa-lightbulb"></i></div>
                             <div class="lens-content">
@@ -249,7 +257,8 @@
                                 <strong>What should be considered?</strong>
                                 <p>Assignment, route, schedule, PMS, maintenance-alert, and restocking actions.</p>
                             </div>
-                        </div>
+                            <span class="lens-arrow"><i class="fa-solid fa-chevron-right"></i></span>
+                        </a>
                     </div>
                 </article>
             </section>
@@ -307,41 +316,37 @@
                     </div>
 
                     <div class="performance-metrics">
-                        <div class="performance-metric">
-                            <div class="metric-icon fleet"><i class="fa-solid fa-clock"></i></div>
-                            <div>
-                                <span>Avg. Trip Duration</span>
-                                <strong>54 min</strong>
-                            </div>
-                            <small class="metric-change warning">12 Review</small>
-                        </div>
+                        <x-analytics.kpi
+                            label="Avg. Trip Duration"
+                            value="54 min"
+                            description="12 Routes Active"
+                            icon="fa-clock"
+                            icon-variant="blue"
+                        />
 
-                        <div class="performance-metric">
-                            <div class="metric-icon fuel"><i class="fa-solid fa-chart-line"></i></div>
-                            <div>
-                                <span>Fuel Forecast</span>
-                                <strong>Next-period outlook</strong>
-                            </div>
-                            <small class="metric-change warning">Predictive</small>
-                        </div>
+                        <x-analytics.kpi
+                            label="Projected Fuel Burn"
+                            value="3,980 L"
+                            description="+3.6% est. outlook"
+                            icon="fa-gas-pump"
+                            icon-variant="yellow"
+                        />
 
-                        <div class="performance-metric">
-                            <div class="metric-icon maintenance"><i class="fa-solid fa-gauge-high"></i></div>
-                            <div>
-                                <span>Next PMS Alert</span>
-                                <strong>1,580 km</strong>
-                            </div>
-                            <small class="metric-change critical">Early Alert</small>
-                        </div>
+                        <x-analytics.kpi
+                            label="Next PMS Milestone"
+                            value="1,580 km"
+                            description="Bus #015 runway"
+                            icon="fa-screwdriver-wrench"
+                            icon-variant="red"
+                        />
 
-                        <div class="performance-metric">
-                            <div class="metric-icon inventory"><i class="fa-solid fa-box-open"></i></div>
-                            <div>
-                                <span>Stock Runway</span>
-                                <strong>Usage-based forecast</strong>
-                            </div>
-                            <small class="metric-change critical">Threshold</small>
-                        </div>
+                        <x-analytics.kpi
+                            label="Parts Requiring Restock"
+                            value="10 Items"
+                            description="Below buffer threshold"
+                            icon="fa-box-open"
+                            icon-variant="red"
+                        />
                     </div>
                 </div>
             </section>

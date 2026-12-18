@@ -40,12 +40,15 @@ import './Operation/Attendance/batch-attendance.js';
 
 /* Page-only controls are lazy-loaded only when their page root exists. */
 document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('.descriptive-overview-kpi em, .descriptive-insight-card strong').forEach((node) => {
+        if (node.textContent.trim() === 'New') {
+            node.textContent = 'No prior data';
+            node.classList.add('no-prior-data');
+        }
+    });
+
     if (document.getElementById('routeModal')) {
         import('./Operation/Routes/route-pin-controls.js');
-    }
-
-    if (document.getElementById('gpsUploadForm')) {
-        import('./Admin/Data_Management/batch-profile-selector.js');
     }
 
     if (document.getElementById('importModule') && document.getElementById('exportModule')) {
