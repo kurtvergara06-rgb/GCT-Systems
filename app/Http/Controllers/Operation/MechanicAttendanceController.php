@@ -3,39 +3,15 @@
 namespace App\Http\Controllers\Operation;
 
 use App\Http\Controllers\Controller;
-use App\Models\Maintenance\JobOrder;
-use App\Models\Operation\Mechanic;
+
 use App\Models\Operation\MechanicAttendance;
-use App\Support\TableSort;
-use App\Traits\SystemDataUpdateBroadcaster;
-use Carbon\Carbon;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
-use Throwable;
 
 class MechanicAttendanceController extends Controller
 {
-    use SystemDataUpdateBroadcaster;
-
     public function index(Request $request)
     {
-        $user = $request->user();
-        $module = $this->moduleFor($request);
-
-        abort_unless(in_array(strtolower(trim((string) $user?->department)), ['maintenance', 'admin'], true), 403);
-        abort_unless(
-            $user?->hasSystemPermission($module, 'view'),
-            403,
-            "Your role does not have permission to view {$module} records."
-        );
-
-        $showVoided = $request->query('records') === 'voided';
-        $query = $showVoided
-            ? MechanicAttendance::onlyTrashed()->with('voidedBy:id,name')
-            : MechanicAttendance::query();
+        $query = MechanicAttendance::query();
 
         if ($request->filled('search')) {
             $search = trim($request->search);
@@ -53,530 +29,191 @@ class MechanicAttendanceController extends Controller
             $query->where('status', $request->status);
         }
 
-        // Keep the attendance record list in sync with the selected KPI date.
-        $request->validate(['attendance_date' => ['sometimes', 'required', 'date_format:Y-m-d']]);
-        $summaryDate = $request->input('attendance_date')
-            ?: now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
-        $query->whereDate('attendance_date', $summaryDate);
-
-        TableSort::apply($query, $request, ['mechanic_name' => 'mechanic_name', 'mechanic_id' => 'mechanic_id', 'shift' => 'shift', 'status' => 'status', 'time_in' => 'time_in'], 'mechanic_name');
         $mechanicAttendances = $query
+            ->latest()
             ->paginate(8)
             ->withQueryString();
 
-        // Attendance history retains its original job reference. For today's
-        // records, show the live On Going Job Order assigned in Maintenance.
-        $activeJobsByMechanic = collect();
-        if ($summaryDate === now(config('app.business_timezone', 'Asia/Manila'))->toDateString()) {
-            $names = $mechanicAttendances->getCollection()
-                ->pluck('mechanic_name')
-                ->map(fn ($name) => trim((string) $name))
-                ->filter()
-                ->unique()
-                ->values();
+        $present = MechanicAttendance::where('status', 'Present')->count();
+        $absent = MechanicAttendance::where('status', 'Absent')->count();
+        $late = MechanicAttendance::where('status', 'Late')->count();
+        $onDuty = MechanicAttendance::where('status', 'On Duty')->count();
 
-            if ($names->isNotEmpty()) {
-                $activeJobsByMechanic = JobOrder::query()->with('mechanicAssignments')
-                    ->where('status', 'On Going')
-                    ->where('review_status', 'Approved')
-                    ->orderByDesc('id')
-                    ->get()
-                    ->flatMap(function (JobOrder $jobOrder) use ($names) {
-                        $assignedNames = $jobOrder->mechanicAssignments->pluck('mechanic_name');
-                        if ($assignedNames->isEmpty()) {
-                            $assignedNames = collect(preg_split('/\s*,\s*/', (string) $jobOrder->assigned_mechanic) ?: []);
-                        }
+        $nextMechanicId = $this->generateMechanicId();
 
-                        return $assignedNames->filter(fn ($name) => $names->contains($name))->map(fn ($name) => (object) [
-                            'mechanic_name' => $name,
-                            'job_order_no' => $jobOrder->job_order_no,
-                        ]);
-                    })->groupBy(fn ($job) => mb_strtolower(trim((string) $job->mechanic_name)));
-            }
-        }
-
-        $mechanicAttendances->getCollection()->each(function (MechanicAttendance $attendance) use ($activeJobsByMechanic): void {
-            $jobs = $activeJobsByMechanic->get(mb_strtolower(trim((string) $attendance->mechanic_name)));
-            $attendance->display_assigned_job = $jobs && $jobs->isNotEmpty()
-                ? $jobs->pluck('job_order_no')->filter()->unique()->implode(', ')
-                : (trim((string) $attendance->assigned_job) ?: 'Unassigned');
-        });
-
-        // Preload active JO names for permission-aware Edit buttons.
-        $mechanicNames = $mechanicAttendances->getCollection()->pluck('mechanic_name')->filter()->unique();
-        $busyMechanicNames = $activeJobsByMechanic->keys();
-        $mechanicAttendances->getCollection()->each(function (MechanicAttendance $attendance) use ($busyMechanicNames): void {
-            $attendance->has_active_job = $busyMechanicNames->contains(mb_strtolower(trim((string) $attendance->mechanic_name)));
-        });
-
-        $summaryQuery = MechanicAttendance::query()
-            ->whereDate('attendance_date', $summaryDate);
-
-        $present = (clone $summaryQuery)->where('status', 'Present')->count();
-        $absent = (clone $summaryQuery)->where('status', 'Absent')->count();
-        $late = (clone $summaryQuery)->where('status', 'Late')->count();
-        $onDuty = (clone $summaryQuery)->where('status', 'On Duty')->count();
-
-        $nextMechanicId = 'From Mechanic Master List';
-
-        return view('Operation.Attendance.mechanic-attendance', compact(
+        return view('Operation.mechanic-attendance', compact(
             'mechanicAttendances',
             'present',
             'absent',
             'late',
             'onDuty',
-            'nextMechanicId',
-            'summaryDate',
-            'showVoided'
+            'nextMechanicId'
         ));
     }
 
-    private function normalizeAttendanceTimes(Request $request): void
+    public function store(Request $request)
     {
-        $normalized = [];
-        foreach (['time_in', 'time_out'] as $field) {
-            $raw = $request->input($field);
-            if (! is_string($raw) || trim($raw) === '') {
-                continue;
-            }
-            $value = trim($raw);
-            foreach (['H:i', 'H:i:s', 'h:i A', 'g:i A', 'h:i:s A', 'g:i:s A'] as $format) {
-                try {
-                    $parsed = Carbon::createFromFormat('!'.$format, strtoupper($value));
-                    if ($parsed && $parsed->format($format) === strtoupper($value)) {
-                        $normalized[$field] = $parsed->format('H:i');
-                        break;
-                    }
-                } catch (Throwable) {
-                    // Keep the invalid input unchanged for standard validation.
-                }
-            }
-        }
-        if ($normalized !== []) {
-            $request->merge($normalized);
-        }
-    }
-
-    public function store(Request $request): JsonResponse|RedirectResponse
-    {
-        $this->authorizeModuleAction($request, 'edit');
-        $this->normalizeAttendanceTimes($request);
         $validated = $request->validate([
             'mechanic_name' => 'required|string|max:255',
-            'shift' => 'required|string|in:Morning',
-            'attendance_date' => 'required|date_format:Y-m-d',
-            'time_in' => ['nullable', 'date_format:H:i'],
-            'time_out' => ['nullable', 'date_format:H:i'],
+            'shift' => 'required|string|max:255',
+            'assigned_job' => 'nullable|string|max:255',
+            'attendance_date' => 'required|date',
+            'time_in' => 'nullable',
+            'time_out' => 'nullable',
             'status' => 'required|string|in:Present,Late,Absent,On Leave,On Duty',
         ]);
 
-        // Prefer the stable master-list ID when supplied. A name-only request
-        // is accepted only when it uniquely identifies one mechanic.
-        $mechanicId = trim((string) $request->input('mechanic_id', ''));
-        $matches = Mechanic::query()
-            ->when(
-                $mechanicId !== '',
-                fn ($query) => $query->where('mechanic_id', $mechanicId),
-                fn ($query) => $query->whereRaw(
-                    'LOWER(TRIM(mechanic_name)) = ?',
-                    [mb_strtolower(trim((string) $validated['mechanic_name']))]
-                )
-            )
-            ->limit(2)
-            ->get();
-        if ($matches->count() > 1) {
-            throw ValidationException::withMessages([
-                'mechanic_name' => 'Multiple mechanics have this name. Select the mechanic using their unique ID.',
-            ]);
-        }
-        $mechanic = $matches->first();
+        $validated['mechanic_id'] = $this->generateMechanicId();
 
-        if (! $mechanic) {
-            if ($request->ajax() || $request->expectsJson()) {
-                return response()->json([
-                    'message' => 'Select an existing mechanic from the Mechanic Master List.',
-                    'errors' => [
-                        'mechanic_name' => ['Select an existing mechanic from the Mechanic Master List.'],
-                    ],
-                ], 422);
-            }
+        MechanicAttendance::create($validated);
 
-            return back()->withInput()->with('error', 'Select an existing mechanic from the Mechanic Master List.');
-        }
-
-        if ($mechanic->employment_status !== 'Active') {
-            throw ValidationException::withMessages([
-                'mechanic_name' => 'Only active mechanics can receive new attendance records.',
-            ]);
-        }
-
-        if (! in_array($mechanic->shift, ['Morning'], true)) {
-            throw ValidationException::withMessages([
-                'mechanic_name' => 'New mechanic attendance requires a Morning master-list shift.',
-            ]);
-        }
-
-        $validated['mechanic_id'] = $mechanic->mechanic_id;
-        $validated['mechanic_name'] = $mechanic->mechanic_name;
-        $validated['shift'] = $validated['shift'];
-
-        // Serialize attendance writes per master-list employee to protect the
-        // model's duplicate-date check against simultaneous requests.
-        $attendance = DB::transaction(function () use ($validated) {
-            Mechanic::query()->where('mechanic_id', $validated['mechanic_id'])->lockForUpdate()->firstOrFail();
-
-            return MechanicAttendance::create($validated);
-        });
-
-        $this->broadcastSystemDataUpdated(
-            $this->moduleName($request),
-            'Attendance',
-            'created',
-            $attendance->id,
-            'A mechanic attendance record was created.'
-        );
-
-        if ($request->ajax() || $request->expectsJson()) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Mechanic attendance record created successfully.',
-                'attendance' => $attendance,
-            ]);
-        }
-
-        return redirect()->route('mechanic-attendance')
+        return redirect()
+            ->route('mechanic-attendance')
             ->with('success', 'Mechanic attendance record created successfully.');
     }
 
-    public function update(Request $request, MechanicAttendance $mechanicAttendance): JsonResponse|RedirectResponse
+    public function update(Request $request, MechanicAttendance $mechanicAttendance)
     {
-        $this->authorizeModuleAction($request, 'edit');
-        $this->normalizeAttendanceTimes($request);
-        if (JobOrder::query()->assignedToMechanic($mechanicAttendance->mechanic_name, $mechanicAttendance->mechanic_id)
-            ->where('status', 'On Going')->where('review_status', 'Approved')->exists()) {
-            throw ValidationException::withMessages([
-                'attendance' => 'Attendance is locked while this employee has an active assignment. Update assignments through their owning module.',
-            ]);
-        }
-
         $validated = $request->validate([
-            'shift' => 'required|string|in:Morning',
-            'attendance_date' => 'required|date_format:Y-m-d',
-            'time_in' => ['nullable', 'date_format:H:i'],
-            'time_out' => ['nullable', 'date_format:H:i'],
+            'mechanic_name' => 'required|string|max:255',
+            'shift' => 'required|string|max:255',
+            'assigned_job' => 'nullable|string|max:255',
+            'attendance_date' => 'required|date',
+            'time_in' => 'nullable',
+            'time_out' => 'nullable',
             'status' => 'required|string|in:Present,Late,Absent,On Leave,On Duty',
         ]);
 
-        // Never allow an attendance edit to reassign the record to another person.
-        $mechanic = Mechanic::query()
-            ->where('mechanic_id', $mechanicAttendance->mechanic_id)
-            ->first();
+        $mechanicAttendance->update($validated);
 
-        if (! $mechanic) {
-            if ($request->ajax() || $request->expectsJson()) {
-                return response()->json([
-                    'message' => 'Select an existing mechanic from the Mechanic Master List.',
-                    'errors' => [
-                        'mechanic_name' => ['Select an existing mechanic from the Mechanic Master List.'],
-                    ],
-                ], 422);
-            }
-
-            return back()->withInput()->with('error', 'Select an existing mechanic from the Mechanic Master List.');
-        }
-
-        $validated['mechanic_id'] = $mechanic->mechanic_id;
-        $validated['mechanic_name'] = $mechanic->mechanic_name;
-        $validated['shift'] = $validated['shift'];
-
-        // Prevent an ongoing Maintenance Job Order from being made unavailable
-        // or moved to a different attendance day.
-        if (JobOrder::query()
-            ->assignedToMechanic($mechanicAttendance->mechanic_name, $mechanicAttendance->mechanic_id)
-            ->where('status', 'On Going')
-            ->where('review_status', 'Approved')
-            ->exists()
-            && ($mechanicAttendance->attendance_date?->toDateString() !== $validated['attendance_date']
-                || in_array($validated['status'], ['Absent', 'On Leave'], true))) {
-            throw ValidationException::withMessages([
-                'status' => 'A mechanic with an ongoing Job Order cannot be marked unavailable or moved to another date.',
-            ]);
-        }
-
-        DB::transaction(function () use ($mechanicAttendance, $validated) {
-            Mechanic::query()->where('mechanic_id', $mechanicAttendance->mechanic_id)->lockForUpdate()->firstOrFail();
-            $mechanicAttendance->update($validated);
-        });
-
-        $this->broadcastSystemDataUpdated(
-            $this->moduleName($request),
-            'Attendance',
-            'updated',
-            $mechanicAttendance->id,
-            'A mechanic attendance record was updated.'
-        );
-
-        if ($request->ajax() || $request->expectsJson()) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Mechanic attendance record updated successfully.',
-                'attendance' => $mechanicAttendance,
-            ]);
-        }
-
-        return redirect()->route('mechanic-attendance')
+        return redirect()
+            ->route('mechanic-attendance')
             ->with('success', 'Mechanic attendance record updated successfully.');
     }
 
-    /**
-     * Controlled Void Attendance action. Preserve the original attendance
-     * and its timestamps for audit, instead of permanently deleting it.
-     */
-    public function destroy(Request $request, MechanicAttendance $mechanicAttendance): JsonResponse|RedirectResponse
+    public function destroy(MechanicAttendance $mechanicAttendance)
     {
-        // Mechanic Attendance belongs to Maintenance. Only its Head (or
-        // an Admin Head) may void a historical record; a generic edit grant
-        // and Operation department approvals are insufficient.
-        $department = strtolower(trim((string) $request->user()?->department));
-        $role = strtolower(trim((string) $request->user()?->role));
-        abort_unless(
-            in_array($department, ['maintenance', 'admin'], true) && $role === 'head',
-            403,
-            'Only the Maintenance Head or Admin Head can void mechanic attendance.'
-        );
-        $this->authorizeModuleAction($request, 'approve');
+        $mechanicAttendance->delete();
 
-        $validated = $request->validate([
-            'void_reason' => ['required', 'string', 'min:10', 'max:1000'],
-        ]);
-
-        $voided = DB::transaction(function () use ($mechanicAttendance, $validated, $request): bool {
-            // Serialize against attendance edits and batch writes.
-            Mechanic::query()
-                ->where('mechanic_id', $mechanicAttendance->mechanic_id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $locked = MechanicAttendance::query()
-                ->lockForUpdate()
-                ->findOrFail($mechanicAttendance->id);
-
-            if (JobOrder::query()
-                ->assignedToMechanic($locked->mechanic_name, $locked->mechanic_id)
-                ->where('status', 'On Going')
-                ->where('review_status', 'Approved')
-                ->exists()) {
-                return false;
-            }
-
-            $locked->void_reason = trim($validated['void_reason']);
-            $locked->voided_by = $request->user()->getAuthIdentifier();
-            $locked->save();
-            $locked->delete();
-
-            return true;
-        }, 5);
-
-        if (! $voided) {
-            $message = 'This mechanic has an active Job Order. Attendance cannot be voided.';
-            if ($request->ajax() || $request->expectsJson()) {
-                return response()->json(['message' => $message], 422);
-            }
-
-            return redirect()->route('mechanic-attendance')->with('error', $message);
-        }
-
-        $this->broadcastSystemDataUpdated(
-            $this->moduleName($request), 'Attendance', 'voided', $mechanicAttendance->id,
-            'Mechanic attendance record voided by an authorized approver.'
-        );
-
-        $message = 'Mechanic attendance record voided. The original is preserved in Voided History.';
-        if ($request->ajax() || $request->expectsJson()) {
-            return response()->json(['success' => true, 'message' => $message]);
-        }
-
-        return redirect()->route('mechanic-attendance')->with('success', $message);
+        return redirect()
+            ->route('mechanic-attendance')
+            ->with('success', 'Mechanic attendance record deleted successfully.');
     }
 
-    public function import(Request $request): RedirectResponse
+    public function import(Request $request)
     {
-        $this->authorizeModuleAction($request, 'edit');
         $request->validate([
             'import_file' => 'required|file|mimes:csv,txt',
         ]);
 
-        $handle = fopen($request->file('import_file')->getRealPath(), 'r');
+        $file = $request->file('import_file');
+        $handle = fopen($file->getRealPath(), 'r');
 
         if (! $handle) {
-            return redirect()->route('mechanic-attendance')
-                ->with('error', 'Unable to read the uploaded CSV file.');
+            return redirect()
+                ->route('mechanic-attendance')
+                ->with('error', 'Unable to read the uploaded file.');
         }
 
-        try {
-            $header = fgetcsv($handle);
+        $header = fgetcsv($handle);
 
-            if (! $header) {
-                return redirect()->route('mechanic-attendance')->with('error', 'CSV file is empty.');
-            }
+        if (! $header) {
+            fclose($handle);
 
-            $header = array_map(function ($value) {
-                $value = preg_replace('/^\xEF\xBB\xBF/', '', trim((string) $value));
+            return redirect()
+                ->route('mechanic-attendance')
+                ->with('error', 'CSV file is empty.');
+        }
 
-                return strtolower($value);
-            }, $header);
+        $header = array_map(function ($value) {
+            return strtolower(trim($value));
+        }, $header);
 
-            $requiredColumns = [
-                'mechanic_name', 'shift', 'assigned_job', 'attendance_date', 'time_in', 'time_out', 'status',
-            ];
+        $requiredColumns = [
+            'mechanic_name',
+            'shift',
+            'assigned_job',
+            'attendance_date',
+            'time_in',
+            'time_out',
+            'status',
+        ];
 
-            foreach ($requiredColumns as $column) {
-                if (! in_array($column, $header, true)) {
-                    return redirect()->route('mechanic-attendance')
-                        ->with('error', "Invalid CSV format. Missing required column: {$column}");
-                }
-            }
-
-            $imported = 0;
-            $skipped = 0;
-
-            while (($row = fgetcsv($handle)) !== false) {
-                if (count($row) !== count($header)) {
-                    $skipped++;
-
-                    continue;
-                }
-
-                $data = array_combine($header, $row);
-                $name = trim($data['mechanic_name'] ?? '');
-
-                if ($name === '') {
-                    $skipped++;
-
-                    continue;
-                }
-
-                // Legacy CSV rows have no stable ID: never guess among
-                // multiple employees who happen to share a name.
-                $matches = Mechanic::query()
-                    ->whereRaw('LOWER(TRIM(mechanic_name)) = ?', [mb_strtolower($name)])
-                    ->limit(2)
-                    ->get();
-                $mechanic = $matches->count() === 1 ? $matches->first() : null;
-
-                if (! $mechanic) {
-                    $skipped++;
-
-                    continue;
-                }
-
-                try {
-                    $status = trim($data['status'] ?? 'Present');
-                    if (! in_array($status, ['Present', 'Absent', 'On Leave', 'On Duty'], true)) {
-                        $status = 'Present';
-                    }
-
-                    MechanicAttendance::updateOrCreate(
-                        [
-                            'mechanic_id' => $mechanic->mechanic_id,
-                            'attendance_date' => $this->parseCsvDate($data['attendance_date'] ?? null),
-                        ],
-                        [
-                            'mechanic_name' => $mechanic->mechanic_name,
-                            'shift' => $mechanic->shift ?: trim($data['shift'] ?? 'Morning'),
-                            'time_in' => $this->parseCsvTime($data['time_in'] ?? null),
-                            'time_out' => $this->parseCsvTime($data['time_out'] ?? null),
-                            'status' => $status,
-                        ]
-                    );
-                    $imported++;
-                } catch (Throwable) {
-                    $skipped++;
-                }
-            }
-
-            if ($imported === 0) {
-                return redirect()->route('mechanic-attendance')
-                    ->with('error', 'No mechanic attendance records were imported. Check that mechanic names exist in the Mechanic Master List.');
-            }
-
-            $this->broadcastSystemDataUpdated(
-                $this->moduleName($request),
-                'Attendance',
-                'updated',
-                null,
-                "{$imported} mechanic attendance record(s) imported successfully."
-            );
-
-            $message = "{$imported} mechanic attendance record(s) imported successfully.";
-            if ($skipped > 0) {
-                $message .= " {$skipped} row(s) were skipped.";
-            }
-
-            return redirect()->route('mechanic-attendance')->with('success', $message);
-        } finally {
-            if (is_resource($handle)) {
+        foreach ($requiredColumns as $column) {
+            if (! in_array($column, $header)) {
                 fclose($handle);
-            }
-        }
-    }
 
-    private function moduleFor(Request $request): string
-    {
-        $department = strtolower(trim((string) $request->user()?->department));
-
-        // Mechanic Attendance is owned by Maintenance regardless of URL.
-        return 'maintenance';
-    }
-
-    private function moduleName(Request $request): string
-    {
-        return ucfirst($this->moduleFor($request));
-    }
-
-    private function authorizeModuleAction(Request $request, string $action): void
-    {
-        $module = $this->moduleFor($request);
-        abort_unless(in_array(strtolower(trim((string) $request->user()?->department)), ['maintenance', 'admin'], true), 403);
-
-        abort_unless(
-            $request->user()?->hasSystemPermission($module, $action),
-            403,
-            'Your role does not have permission for this action.'
-        );
-    }
-
-    private function parseCsvDate(?string $date): string
-    {
-        $date = trim($date ?? '');
-        if ($date === '') {
-            return now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
-        }
-
-        foreach (['Y-m-d', 'm/d/Y', 'm/d/y', 'd/m/Y'] as $format) {
-            try {
-                return Carbon::createFromFormat($format, $date)->toDateString();
-            } catch (Throwable) {
+                return redirect()
+                    ->route('mechanic-attendance')
+                    ->with('error', "Missing CSV column: {$column}");
             }
         }
 
-        throw new \InvalidArgumentException('Invalid attendance date.');
+        $imported = 0;
+
+        while (($row = fgetcsv($handle)) !== false) {
+            if (count(array_filter($row)) === 0) {
+                continue;
+            }
+
+            $data = array_combine($header, $row);
+
+            if (! $data || empty($data['mechanic_name'])) {
+                continue;
+            }
+
+            $status = trim($data['status'] ?? 'Present');
+
+            if (! in_array($status, ['Present', 'Late', 'Absent', 'On Leave', 'On Duty'])) {
+                $status = 'Present';
+            }
+
+            MechanicAttendance::create([
+                'mechanic_id' => $this->generateMechanicId(),
+                'mechanic_name' => trim($data['mechanic_name']),
+                'shift' => trim($data['shift'] ?? 'Morning'),
+                'assigned_job' => trim($data['assigned_job'] ?? ''),
+                'attendance_date' => trim($data['attendance_date'] ?? now()->format('Y-m-d')),
+                'time_in' => ! empty($data['time_in']) ? trim($data['time_in']) : null,
+                'time_out' => ! empty($data['time_out']) ? trim($data['time_out']) : null,
+                'status' => $status,
+            ]);
+
+            $imported++;
+        }
+
+        fclose($handle);
+
+        return redirect()
+            ->route('mechanic-attendance')
+            ->with('success', "{$imported} mechanic attendance records imported successfully.");
     }
 
-    private function parseCsvTime(?string $time): ?string
+    private function generateMechanicId(): string
     {
-        $time = trim($time ?? '');
-        if ($time === '') {
-            return null;
+        $year = now()->format('Y');
+
+        $lastMechanicAttendance = MechanicAttendance::where('mechanic_id', 'like', "M-{$year}-%")
+            ->orderByDesc('id')
+            ->first();
+
+        if (! $lastMechanicAttendance) {
+            return "M-{$year}-0001";
         }
 
-        foreach (['H:i:s', 'H:i', 'h:i A', 'h:i:s A'] as $format) {
-            try {
-                return Carbon::createFromFormat($format, $time)->format('H:i:s');
-            } catch (Throwable) {
-            }
+        preg_match('/M-' . $year . '-(\d+)/', $lastMechanicAttendance->mechanic_id, $matches);
+
+        $lastNumber = isset($matches[1]) ? (int) $matches[1] : 0;
+        $nextNumber = $lastNumber + 1;
+
+        $newMechanicId = 'M-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+        while (MechanicAttendance::where('mechanic_id', $newMechanicId)->exists()) {
+            $nextNumber++;
+            $newMechanicId = 'M-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
         }
 
-        throw new \InvalidArgumentException('Invalid time format.');
+        return $newMechanicId;
     }
 }
+

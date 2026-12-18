@@ -27,7 +27,6 @@ class PartParser
                 'name' => $name,
                 'quantity' => $quantity > 0 ? $quantity : 1,
                 'unit' => $unit,
-                'inventory_item_id' => isset($part['inventory_item_id']) && (int) $part['inventory_item_id'] > 0 ? (int) $part['inventory_item_id'] : null,
             ];
         }
 
@@ -48,8 +47,6 @@ class PartParser
             $name = trim($part['name'] ?? '');
             $quantity = (int) ($part['quantity'] ?? 1);
             $unit = trim($part['unit'] ?? '');
-            $id = (int) ($part['inventory_item_id'] ?? 0);
-            if ($id > 0) $name .= ' [item:'.$id.']';
 
             if ($name === '') {
                 continue;
@@ -144,46 +141,8 @@ class PartParser
                 ];
             })
             ->filter(fn ($item) => is_array($item) && $item['name'] !== '')
-            ->map(function (array $part): array {
-                if (preg_match('/^(.*?)\\s*\\[item:(\\d+)\\]$/i', $part['name'], $match)) {
-                    $part['name'] = trim($match[1]);
-                    $part['inventory_item_id'] = (int) $match[2];
-                } elseif (preg_match('/^(.*?)\\s*\\[([^\\]]+)\\]$/', $part['name'], $match)) {
-                    // Older JO rows embedded the Warehouse item code directly
-                    // in the readable label. Keep it as an exact recovery key,
-                    // but never expose it as part of the human-readable name.
-                    $part['name'] = trim($match[1]);
-                    $part['inventory_item_code'] = trim($match[2]);
-                }
-                return $part;
-            })
             ->values()
             ->toArray();
-    }
-
-    /**
-     * Bare legacy part names parse as one unit for compatibility, but that
-     * default is not sufficient evidence to authorize physical issuance.
-     * Explicitly quantified JO parts have a reliable fulfillment denominator.
-     */
-    public function hasExplicitQuantities(?string $text): bool
-    {
-        if (! filled($text)) {
-            return false;
-        }
-
-        $parts = array_filter(array_map('trim', explode(',', (string) $text)));
-        if ($parts === []) {
-            return false;
-        }
-
-        foreach ($parts as $part) {
-            if (! preg_match('/(?:-\\s*qty:\\s*[1-9]\\d*|\\([1-9]\\d*\\s*[^)]*\\)\\s*$|\\s+[1-9]\\d*\\s*(?:liter|liters|litre|litres|ltr|ltrs|pcs|pc|piece|pieces|set|sets|bottle|bottles|box|boxes|pack|packs|pair|pairs|gallon|gallons|kg|meter|meters)\\s*$)/i', $part)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**

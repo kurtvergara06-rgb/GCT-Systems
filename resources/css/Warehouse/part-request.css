@@ -1,0 +1,807 @@
+/* INVENTORY / WAREHOUSE PAGE ONLY */
+
+/* SUMMARY CARDS */
+.inventory-stats {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.inventory-stats .stat-card {
+  min-height: 135px;
+  gap: 16px;
+}
+
+.inventory-stats .stat-content {
+  flex: 1;
+}
+
+.inventory-stats .stat-content p {
+  line-height: 1.25;
+  max-width: 140px;
+}
+
+.inventory-stats .stat-content h2 {
+  margin: 4px 0;
+}
+
+.inventory-stats .stat-content small {
+  line-height: 1.35;
+  max-width: 140px;
+  display: block;
+}
+
+/* CARD */
+.inventory-card,
+.warehouse-part-card {
+  overflow: hidden;
+}
+
+/* SECTION HEADER */
+.section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.section-header h2 {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.section-header p {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+/* TOOLBAR */
+.inventory-toolbar,
+.warehouse-part-toolbar {
+  width: 100%;
+  padding: 12px 16px;
+  gap: 12px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+}
+
+.inventory-toolbar .search-box input,
+.warehouse-part-toolbar .search-box input {
+  height: 38px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+.inventory-toolbar .search-box i,
+.warehouse-part-toolbar .search-box i {
+  font-size: 13px;
+  left: 14px;
+}
+
+.inventory-toolbar .filter-group,
+.warehouse-part-toolbar .filter-group {
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.inventory-toolbar .filter-group label,
+.warehouse-part-toolbar .filter-group label {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.inventory-toolbar .filter-group select,
+.warehouse-part-toolbar .filter-group select,
+.warehouse-status-select {
+  height: 38px;
+  min-width: 130px;
+  max-width: 180px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+/* IMPORT / SECONDARY BUTTON */
+.secondary-btn {
+  border: 1px solid #d8e2f0;
+  background: #ffffff;
+  color: #0b2a4a;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.secondary-btn:hover {
+  background: #f1f5f9;
+}
+
+/* TABLE */
+.inventory-table,
+.warehouse-part-table {
+  min-width: 1250px;
+}
+
+/*
+  WAREHOUSE PART REQUEST COLUMNS:
+  1 PR #
+  2 Item
+  3 Quantity
+  4 On Hand
+  5 Inventory
+  6 Status
+  7 Date
+  8 Actions
+*/
+
+/* CENTER WAREHOUSE ROW DATA + HEADER SAME AS INVENTORY STYLE */
+.warehouse-part-table th:nth-child(3),
+.warehouse-part-table td:nth-child(3),
+.warehouse-part-table th:nth-child(4),
+.warehouse-part-table td:nth-child(4),
+.warehouse-part-table th:nth-child(5),
+.warehouse-part-table td:nth-child(5),
+.warehouse-part-table th:nth-child(6),
+.warehouse-part-table td:nth-child(6),
+.warehouse-part-table th:nth-child(8),
+.warehouse-part-table td:nth-child(8) {
+  text-align: center !important;
+}
+
+/* ITEM COLUMN CLEAN */
+.warehouse-part-table .item-col {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* REMOVE FULL ROW HIGHLIGHTING */
+.warning-row,
+.danger-row {
+  background: transparent !important;
+}
+
+.warning-row:hover,
+.danger-row:hover {
+  background: #f7faff !important;
+}
+
+/* INVENTORY BADGES */
+.badge.in-stock,
+.inventory-badge.available,
+.on-hand-pill.enough,
+.mini-inventory-badge.available {
+  background: #ddf8e7;
+  color: #16a34a;
+}
+
+.badge.low-stock {
+  background: #fff3cd;
+  color: #b77900;
+}
+
+.badge.critical,
+.inventory-badge.not-available,
+.on-hand-pill.low,
+.mini-inventory-badge.not-available {
+  background: #ffe2e2;
+  color: #dc2626;
+}
+
+/* WAREHOUSE PILLS / BADGES */
+.on-hand-pill,
+.inventory-badge,
+.warehouse-status-badge,
+.mini-inventory-badge {
+  border-radius: 999px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.on-hand-pill {
+  min-width: 70px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.inventory-badge {
+  min-width: 105px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.warehouse-status-badge {
+  min-width: 95px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.mini-inventory-badge {
+  min-width: 96px;
+  padding: 7px 10px;
+  font-size: 11px;
+}
+
+/* STATUS BADGE COLORS */
+.warehouse-status-badge.approved {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.warehouse-status-badge.for-purchase {
+  background: #dbeafe;
+  color: #0057f8;
+}
+
+.warehouse-status-badge.ordered {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
+.warehouse-status-badge.for-pick-up {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.warehouse-status-badge.for-delivery {
+  background: #ffedd5;
+  color: #ea580c;
+}
+
+.warehouse-status-badge.delivered {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.warehouse-status-badge.picked-up {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.warehouse-status-badge.issued {
+  background: #bbf7d0;
+  color: #15803d;
+}
+
+/* STATUS SELECT COLORS */
+.warehouse-status-select.approved {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.warehouse-status-select.for-purchase {
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.warehouse-status-select.ordered {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
+.warehouse-status-select.for-pick-up {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.warehouse-status-select.for-delivery {
+  background: #ffedd5;
+  color: #ea580c;
+}
+
+.warehouse-status-select.delivered {
+  background: #dcfce7;
+  color: #16a34a;
+}
+
+.warehouse-status-select.picked-up {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.warehouse-status-select.issued {
+  background: #bbf7d0;
+  color: #15803d;
+}
+
+/* ACTION BUTTONS */
+.actions,
+.warehouse-actions {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.inline-action-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.actions .edit,
+.view-btn,
+.actions .view-btn {
+  background: #eaf2ff;
+  color: #0b2a4a;
+}
+
+.actions .delete {
+  background: #ffe8e8;
+  color: #dc2626;
+}
+
+.view-btn,
+.send-purchase-btn,
+.issue-part-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border: none;
+  border-radius: 9px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.view-btn:hover {
+  background: #dbeafe;
+  color: #0057f8;
+  transform: translateY(-1px);
+}
+
+.send-purchase-btn {
+  background: #dbeafe;
+  color: #0057f8;
+}
+
+.send-purchase-btn:hover {
+  background: #0057f8;
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.issue-part-btn {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.issue-part-btn:hover {
+  background: #16a34a;
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+/* ICON ONLY */
+.send-purchase-btn span,
+.issue-part-btn span,
+.no-action {
+  display: none !important;
+}
+
+/* ALERTS */
+.alert {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.success-alert {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.error-alert {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+/* CUSTOM PAGINATION */
+.custom-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.page-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.page-btn:hover {
+  background: #f1f5f9;
+}
+
+.page-btn.disabled {
+  color: #94a3b8;
+  background: #f8fafc;
+  cursor: not-allowed;
+}
+
+.page-number {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* MODAL ACTIVE FIX */
+.modal-overlay.active,
+.warehouse-view-overlay.active {
+  display: flex;
+}
+
+/* VIEW MODAL */
+.warehouse-view-overlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 9999;
+}
+
+.warehouse-view-overlay.show,
+.warehouse-view-overlay.active {
+  display: flex;
+}
+
+.warehouse-edit-style-modal,
+.pr-jo-style-modal {
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 18px;
+  padding: 30px 34px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+}
+
+.warehouse-edit-header,
+.pr-jo-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.warehouse-edit-header h2,
+.pr-jo-modal-header h2 {
+  font-size: 24px;
+  font-weight: 900;
+  color: #0b2344;
+  margin: 0 0 6px;
+}
+
+.warehouse-edit-header h3 {
+  font-size: 17px;
+  font-weight: 900;
+  color: #0b2344;
+  margin: 0 0 5px;
+}
+
+.warehouse-edit-header p,
+.pr-jo-modal-header p {
+  font-size: 13px;
+  color: #64748b;
+  margin: 0;
+}
+
+.warehouse-edit-close,
+.pr-jo-close-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #0b2344;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.warehouse-edit-close:hover,
+.pr-jo-close-btn:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+/* FORM GRID FOR MODALS */
+.form-grid,
+.details-grid,
+.warehouse-edit-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.warehouse-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.warehouse-field.full {
+  grid-column: 1 / -1;
+}
+
+.warehouse-field label,
+.pr-jo-form-group label {
+  font-size: 12px;
+  font-weight: 900;
+  color: #0b2344;
+}
+
+.warehouse-field input,
+.pr-jo-form-group input,
+.pr-jo-form-group select,
+.pr-jo-form-group textarea {
+  width: 100%;
+  height: 46px;
+  border: 1px solid #dce5f2;
+  border-radius: 10px;
+  padding: 0 14px;
+  font-size: 14px;
+  color: #0f172a;
+  background: #ffffff;
+  outline: none;
+}
+
+.warehouse-field input[readonly],
+.pr-jo-form-group input[readonly],
+.pr-jo-form-group select:disabled,
+.pr-jo-form-group textarea[readonly] {
+  background: #f8fafc;
+  color: #475569;
+}
+
+.pr-jo-form-group input:focus,
+.pr-jo-form-group select:focus,
+.pr-jo-form-group textarea:focus {
+  border-color: #0057f8;
+  box-shadow: 0 0 0 3px rgba(0, 87, 248, 0.12);
+}
+
+.warehouse-edit-footer {
+  margin-top: 26px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.warehouse-cancel-btn {
+  height: 44px;
+  border: none;
+  border-radius: 10px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+  background: #f1f5f9;
+  color: #0b2344;
+}
+
+.warehouse-cancel-btn:hover {
+  background: #e2e8f0;
+}
+
+/* VIEW MODAL PARTS BREAKDOWN */
+.parts-breakdown-box {
+  width: 100%;
+  border: 1px solid #dce5f2;
+  border-radius: 12px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.parts-breakdown-table {
+  width: 100%;
+}
+
+.parts-breakdown-head,
+.parts-breakdown-row {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr 0.8fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.parts-breakdown-head {
+  background: #f0f5fc;
+  padding: 12px 14px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #0b2344;
+  text-transform: uppercase;
+}
+
+.parts-breakdown-row {
+  padding: 13px 14px;
+  border-top: 1px solid #e5eaf2;
+  font-size: 13px;
+  color: #0f172a;
+}
+
+.parts-breakdown-row .part-name {
+  font-weight: 800;
+}
+
+.parts-breakdown-empty {
+  padding: 16px;
+  font-size: 13px;
+  color: #64748b;
+  text-align: center;
+  font-weight: 700;
+}
+
+/* PAGINATION */
+.pagination svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+.pagination p {
+  display: none;
+}
+
+/* RESPONSIVE */
+@media (max-width: 1200px) {
+  .inventory-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .section-header {
+    flex-direction: column;
+  }
+
+  .inventory-toolbar,
+  .warehouse-part-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .inventory-toolbar .search-box,
+  .warehouse-part-toolbar .search-box {
+    min-width: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  .inventory-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .inventory-toolbar,
+  .warehouse-part-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .inventory-toolbar .filter-group,
+  .warehouse-part-toolbar .filter-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .inventory-toolbar .filter-group select,
+  .warehouse-part-toolbar .filter-group select {
+    flex: 1;
+    max-width: none;
+  }
+
+  .inventory-toolbar .primary-btn,
+  .inventory-toolbar .secondary-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .table-footer {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .custom-pagination {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .form-grid,
+  .details-grid,
+  .warehouse-edit-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .warehouse-field.full {
+    grid-column: auto;
+  }
+
+  .parts-breakdown-head {
+    display: none;
+  }
+
+  .parts-breakdown-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+.inventory-badge.not-fully-available {
+  background: #fff3cd;
+  color: #b77900;
+}
+
+/* MODAL PARTS BREAKDOWN - REMOVE STATUS COLUMN */
+.parts-breakdown-table.no-status {
+  width: 100%;
+}
+
+.parts-breakdown-head.no-status,
+.parts-breakdown-row.no-status {
+  display: grid;
+  grid-template-columns: 1fr 130px 130px;
+  align-items: center;
+}
+
+.parts-breakdown-head.no-status {
+  background: #f0f5fc;
+  border-bottom: 1px solid #dce5f2;
+}
+
+.parts-breakdown-head.no-status span {
+  padding: 12px 14px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #0b2344;
+  text-transform: uppercase;
+}
+
+.parts-breakdown-row.no-status {
+  border-bottom: 1px solid #e5eaf2;
+}
+
+.parts-breakdown-row.no-status:last-child {
+  border-bottom: none;
+}
+
+.parts-breakdown-row.no-status span {
+  padding: 13px 14px;
+  font-size: 14px;
+  color: #475569;
+  font-weight: 500;
+}
+
+.parts-breakdown-head.no-status span:nth-child(2),
+.parts-breakdown-head.no-status span:nth-child(3),
+.parts-breakdown-row.no-status span:nth-child(2),
+.parts-breakdown-row.no-status span:nth-child(3) {
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .parts-breakdown-head.no-status,
+  .parts-breakdown-row.no-status {
+    grid-template-columns: 1fr 90px 90px;
+  }
+}

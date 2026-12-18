@@ -1,125 +1,286 @@
 <?php
 
 use App\Http\Controllers\Auth\LoginController;
-use App\Http\Controllers\Auth\PasswordResetController;
-use App\Http\Controllers\Auth\GoogleAuthController;
-use App\Http\Controllers\Auth\RegistrationController;
-use App\Http\Controllers\Auth\EmailOtpController;
-use App\Http\Controllers\Auth\AccountEmailChangeController;
-use App\Http\Controllers\TopbarController;
+use App\Http\Controllers\Admin\AdminUserController;
+use App\Http\Controllers\Maintenance\JobOrderController;
+use App\Http\Controllers\Maintenance\PurchaseRequestController;
+use App\Http\Controllers\Warehouse\InventoryController;
+use App\Http\Controllers\Warehouse\WarehousePartRequestController;
+use App\Http\Controllers\Purchase\PurchaseOrderController;
+use App\Http\Controllers\Purchase\MaintenanceRequestController;
+use App\Http\Controllers\Purchase\InventoryRestockController;
+use App\Http\Controllers\Operation\MechanicAttendanceController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', [LoginController::class, 'show'])->name('login');
+/*
+|--------------------------------------------------------------------------
+| Authentication Pages
+|--------------------------------------------------------------------------
+*/
 
-// The login page triggers this best-effort request in the background.
-// One wake attempt per ten minutes across workers; never hold up sign-in.
-Route::get('/python/wake', function () {
-    $baseUrl = rtrim((string) config('services.nlp.api_url'), '/');
-    if (! app()->environment('production') || ! str_starts_with($baseUrl, 'https://')) {
-        return response()->noContent();
-    }
-
-    try {
-        if (\Illuminate\Support\Facades\Cache::add('python-engine:wake-request:v1', true, now()->addMinutes(10))) {
-            \Illuminate\Support\Facades\Http::connectTimeout(1)->timeout(2)
-                ->get($baseUrl.'/health');
-        }
-    } catch (\Throwable) {
-        // The Python engine may be asleep: login must work independently.
-    }
-
-    return response()->noContent()->header('Cache-Control', 'no-store');
-})->middleware('throttle:20,1')->name('python.wake');
-
-
-// Public informational pages; authentication is not required to read these notices.
-Route::view('/privacy', 'Legal.privacy')->name('legal.privacy');
-Route::view('/terms', 'Legal.terms')->name('legal.terms');
-
-Route::get('/registration/pending', function (\Illuminate\Http\Request $request) {
-    $userId = $request->session()->get('pending_registration_user_id')
-        ?: $request->session()->get('registration_otp_user_id');
-    $applicant = $userId ? \App\Models\Admin\User::query()->find($userId) : null;
-
-    return response()->view('Login.pending-approval', [
-        'emailVerified' => $applicant ? $applicant->hasVerifiedEmail() : (bool) $request->session()->get('pending_verified', false),
-    ])->header('Cache-Control', 'no-store');
-})
-    ->name('registration.pending');
-Route::get('/email/otp', [EmailOtpController::class, 'show'])->name('verification.otp');
-Route::post('/email/otp', [EmailOtpController::class, 'verify'])->middleware('throttle:10,1')->name('verification.otp.submit');
-Route::post('/email/otp/resend', [EmailOtpController::class, 'resend'])->middleware('throttle:3,1')->name('verification.otp.resend');
-
-// Local-only OTP UI preview.
-if (app()->environment('local')) {
-    Route::view('/email/otp-preview', 'Login.email-otp-preview')->name('verification.otp-preview');
-}
-
-Route::get('/account/email-change/result', [AccountEmailChangeController::class, 'result'])
-    ->name('account.email-change.result');
-
-Route::get('/account/email-change/{id}/{token}', [AccountEmailChangeController::class, 'verify'])
-    ->middleware(['signed', 'throttle:6,1'])->name('account.email-change.verify');
-
-Route::get('/register', [RegistrationController::class, 'show'])->name('register');
-Route::post('/register', [RegistrationController::class, 'store'])
-    ->middleware('throttle:5,1')->name('register.submit');
-Route::get('/email/verify/{id}/{hash}', [RegistrationController::class, 'verify'])
-    ->middleware(['signed', 'throttle:6,1'])->name('verification.verify');
-
-Route::get('/auth/google', [GoogleAuthController::class, 'redirect'])
-    ->middleware('throttle:10,1')->name('auth.google');
-Route::get('/auth/google/register', [GoogleAuthController::class, 'registrationForm'])->name('auth.google.register');
-Route::post('/auth/google/register', [GoogleAuthController::class, 'completeRegistration'])
-    ->middleware('throttle:5,1')->name('auth.google.register.submit');
-Route::get('/auth/google/link', [GoogleAuthController::class, 'linkForm'])->name('auth.google.link');
-Route::post('/auth/google/link', [GoogleAuthController::class, 'confirmLink'])
-    ->middleware('throttle:5,1')->name('auth.google.link.confirm');
-Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback'])
-    ->middleware('throttle:20,1')->name('auth.google.callback');
-
-Route::get('/forgot-password', [PasswordResetController::class, 'requestForm'])->name('password.request');
-Route::post('/forgot-password', [PasswordResetController::class, 'sendLink'])
-    ->middleware('throttle:5,1')->name('password.email');
-Route::get('/reset-password/{token}', [PasswordResetController::class, 'resetForm'])->name('password.reset');
-Route::post('/reset-password', [PasswordResetController::class, 'reset'])
-    ->middleware('throttle:5,1')->name('password.update');
+Route::view('/', 'Login.login')->name('login');
 
 Route::post('/login', [LoginController::class, 'login'])
     ->name('login.submit');
 
 Route::post('/logout', [LoginController::class, 'logout'])
-    ->middleware('auth')
     ->name('logout');
 
+/*
+|--------------------------------------------------------------------------
+| Maintenance Department
+|--------------------------------------------------------------------------
+*/
 Route::middleware('auth')->group(function () {
-    // Activity-triggered renewal. Auth middleware, CSRF, and throttling remain enforced.
-    Route::post('/session/renew', function (\Illuminate\Http\Request $request) {
-        return response()->json([
-            'authenticated' => true,
-            'account_id' => (string) $request->user()->getAuthIdentifier(),
-            'lifetime_seconds' => min(
-                max(1, (int) config('session.lifetime', 120)),
-                (int) (\App\Services\SecurityPolicy::current()['session_timeout'] ?: config('session.lifetime', 120))
-            ) * 60,
-        ])->header('Cache-Control', 'no-store');
-    })->middleware('throttle:30,1')->name('session.renew');
 
-    Route::get('/topbar/summary', [TopbarController::class, 'summary'])
-        ->name('topbar.summary');
+    /*
+    --------------------------------------------------------------------------
+    | Maintenance Department
+    --------------------------------------------------------------------------
+    */
 
-    Route::get('/topbar/notifications/history', [TopbarController::class, 'notificationHistory'])
-        ->middleware('throttle:60,1')
-        ->name('topbar.notifications.history');
+    Route::view('/maintenance-dashboard', 'Maintenance.maintenance-dashboard')
+        ->name('maintenance-dashboard');
 
-    Route::post(
-        '/topbar/notifications/read-all',
-        [TopbarController::class, 'markAllNotificationsRead']
-    )->name('topbar.notifications.read-all');
+    Route::view('/mechanic-list', 'Maintenance.mechanic-list')
+        ->name('mechanic-list');
 
-    require base_path('routes/maintenance.php');
-    require base_path('routes/warehouse.php');
-    require base_path('routes/purchase.php');
-    require base_path('routes/operation.php');
-    require base_path('routes/admin.php');
+    Route::view('/PMS-Scheduling', 'Maintenance.PMS-Scheduling')
+        ->name('PMS-Scheduling');
+
+    Route::view('/fuel-reports', 'Maintenance.fuel-reports')
+        ->name('fuel-reports');
+
+    Route::view('/settings', 'Maintenance.settings')
+        ->name('settings');
+
+    /*
+    --------------------------------------------------------------------------
+    | Maintenance Department - Job Orders
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(JobOrderController::class)
+        ->prefix('job-orders')
+        ->group(function () {
+            Route::get('/', 'index')->name('job-orders');
+            Route::post('/', 'store')->name('job-orders.store');
+            Route::put('/{jobOrder}', 'update')->name('job-orders.update');
+            Route::post('/{jobOrder}/finish', 'finish')->name('job-orders.finish');
+            Route::post('/{jobOrder}/create-pr', 'createPurchaseRequest')->name('job-orders.create-pr');
+            Route::delete('/{jobOrder}', 'destroy')->name('job-orders.destroy');
+        });
+
+    /*
+    --------------------------------------------------------------------------
+    | Maintenance Department - Purchase Requests
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(PurchaseRequestController::class)
+        ->prefix('purchase-requests')
+        ->group(function () {
+            Route::get('/', 'index')->name('purchase-requests');
+            Route::post('/', 'store')->name('purchase-requests.store');
+            Route::put('/{purchaseRequest}', 'update')->name('purchase-requests.update');
+            Route::delete('/{purchaseRequest}', 'destroy')->name('purchase-requests.destroy');
+
+            Route::post('/{purchaseRequest}/approve', 'approve')->name('purchase-requests.approve');
+            Route::post('/{purchaseRequest}/reject', 'reject')->name('purchase-requests.reject');
+            Route::post('/{purchaseRequest}/for-purchase', 'markForPurchase')->name('purchase-requests.for-purchase');
+            Route::post('/{purchaseRequest}/delivered', 'markDelivered')->name('purchase-requests.delivered');
+            Route::post('/{purchaseRequest}/issue', 'issue')->name('purchase-requests.issue');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Warehouse Department - Inventory
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Warehouse Department - Inventory
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(InventoryController::class)
+        ->prefix('inventory')
+        ->group(function () {
+            Route::get('/', 'index')->name('inventory');
+            Route::post('/', 'store')->name('inventory.store');
+            Route::put('/{inventoryItem}', 'update')->name('inventory.update');
+            Route::delete('/{inventoryItem}', 'destroy')->name('inventory.destroy');
+            Route::post('/import', 'import')->name('inventory.import');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Warehouse Department - Part Requests
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Warehouse Department - Part Requests
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(WarehousePartRequestController::class)
+        ->prefix('part-requests')
+        ->group(function () {
+            Route::get('/', 'index')->name('part-requests');
+            Route::post('/{purchaseRequest}/issue', 'issue')->name('part-requests.issue');
+            Route::post('/{purchaseRequest}/send-to-purchase', 'sendToPurchase')->name('part-requests.send-to-purchase');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Purchase Department - Purchase Orders
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Purchase Department - Purchase Orders
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(PurchaseOrderController::class)
+        ->prefix('purchase-orders')
+        ->group(function () {
+            Route::get('/', 'index')->name('purchase-orders');
+            Route::post('/', 'store')->name('purchase-orders.store');
+            Route::put('/{purchaseOrder}', 'update')->name('purchase-orders.update');
+            Route::patch('/{purchaseOrder}/status', 'updateStatus')->name('purchase-orders.update-status');
+            Route::delete('/{purchaseOrder}', 'destroy')->name('purchase-orders.destroy');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Purchase Department - Maintenance Requests
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Purchase Department - Maintenance Requests
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(MaintenanceRequestController::class)
+        ->prefix('maintenance-requests')
+        ->group(function () {
+            Route::get('/', 'index')->name('maintenance-requests');
+            Route::post('/{maintenanceRequest}/create-po', 'createPo')->name('maintenance-requests.create-po');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Purchase Department - Inventory Restock
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Purchase Department - Inventory Restock
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(InventoryRestockController::class)
+        ->prefix('inventory-restock')
+        ->group(function () {
+            Route::get('/', 'index')->name('inventory-restock');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Purchase Department - Scheduled Purchase
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Purchase Department - Scheduled Purchase
+    --------------------------------------------------------------------------
+    */
+
+    Route::view('/scheduled-purchase', 'Purchase.scheduled-purchase')
+        ->name('scheduled-purchase');
+
+/*
+|--------------------------------------------------------------------------
+| Operations Department
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Operations Department
+    --------------------------------------------------------------------------
+    */
+
+    Route::view('/dashboard-operation', 'Operation.dashboard-operation')
+        ->name('dashboard-operation');
+
+    Route::redirect('/attendance', '/driver-attendance')
+        ->name('attendance');
+
+    Route::view('/driver-attendance', 'Operation.driver-attendance')
+        ->name('driver-attendance');
+
+    Route::redirect('/available-mechanics', '/mechanic-attendance')
+        ->name('available-mechanics');
+
+/*
+|--------------------------------------------------------------------------
+| Operations Department - Mechanic Attendance
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Operations Department - Mechanic Attendance
+    --------------------------------------------------------------------------
+    */
+
+    Route::controller(MechanicAttendanceController::class)
+        ->prefix('mechanic-attendance')
+        ->group(function () {
+            Route::get('/', 'index')->name('mechanic-attendance');
+            Route::post('/', 'store')->name('mechanic-attendance.store');
+            Route::put('/{mechanicAttendance}', 'update')->name('mechanic-attendance.update');
+            Route::delete('/{mechanicAttendance}', 'destroy')->name('mechanic-attendance.destroy');
+            Route::post('/import', 'import')->name('mechanic-attendance.import');
+        });
+
+/*
+|--------------------------------------------------------------------------
+| Admin Department
+|--------------------------------------------------------------------------
+*/
+
+    /*
+    --------------------------------------------------------------------------
+    | Admin Department
+    --------------------------------------------------------------------------
+    */
+
+    Route::view('/admin/dashboard', 'Admin.admin-dashboard')
+        ->name('admin.dashboard');
+
+    Route::view('/admin/permissions', 'Admin.permissions')
+        ->name('admin.permissions');
+
+    Route::controller(AdminUserController::class)
+    ->prefix('admin/users')
+    ->group(function () {
+        Route::get('/', 'index')->name('admin.users');
+        Route::post('/', 'store')->name('admin.users.store');
+        Route::put('/{user}', 'update')->name('admin.users.update');
+        Route::patch('/{user}/status', 'updateStatus')->name('admin.users.update-status');
+        Route::patch('/{user}/reset-password', 'resetPassword')->name('admin.users.reset-password');
+        Route::delete('/{user}', 'destroy')->name('admin.users.destroy');
+    });
+
 });

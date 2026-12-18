@@ -2,15 +2,11 @@
 
 namespace App\Models\Purchase;
 
-use App\Models\Admin\User;
 use App\Services\PartParser;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MaintenanceRequest extends Model
 {
-    private array $displayPartsBreakdown = [];
-
     protected $table = 'purchase_requests';
 
     protected $fillable = [
@@ -27,25 +23,6 @@ class MaintenanceRequest extends Model
     protected $casts = [
         'quantity' => 'integer',
     ];
-
-    public function requester(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'requested_by');
-    }
-
-    public function getDisplayPrNoAttribute(): string
-    {
-        $prNo = trim((string) ($this->pr_no ?? ''));
-
-        if ($prNo === '') {
-            return '—';
-        }
-
-        // Warehouse may create an internal purchase-side copy such as
-        // PR-2026-0010-P. Keep that internal key intact for relationships,
-        // but never expose the implementation suffix in the user-facing ID.
-        return preg_replace('/-P(?:\d+)?$/i', '', $prNo) ?: $prNo;
-    }
 
     public function getFirstItemNameAttribute()
     {
@@ -78,16 +55,7 @@ class MaintenanceRequest extends Model
 
     public function getPartsBreakdownAttribute(): array
     {
-        return $this->displayPartsBreakdown !== []
-            ? $this->displayPartsBreakdown
-            : $this->parseItemParts();
-    }
-
-    public function withDisplayPartsBreakdown(array $parts): static
-    {
-        $this->displayPartsBreakdown = $parts;
-
-        return $this;
+        return $this->parseItemParts();
     }
 
     private function parseItemParts(): array

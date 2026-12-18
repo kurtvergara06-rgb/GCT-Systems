@@ -1,604 +1,264 @@
-/* =====================================================
-   WAREHOUSE INVENTORY
-   Page-specific styles built on Main-styles/main.css
-===================================================== */
+/* INVENTORY / WAREHOUSE PAGE ONLY */
 
-/* =====================================================
-   SUMMARY CARDS
-===================================================== */
-
+/* SUMMARY CARDS */
 .inventory-stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, 1fr);
 }
 
-/* =====================================================
-   MAIN CARD
-===================================================== */
+.inventory-stats .stat-card {
+  min-height: 135px;
+  gap: 16px;
+}
 
+.inventory-stats .stat-content {
+  flex: 1;
+}
+
+.inventory-stats .stat-content p {
+  line-height: 1.25;
+  max-width: 140px;
+}
+
+.inventory-stats .stat-content h2 {
+  margin: 4px 0;
+}
+
+.inventory-stats .stat-content small {
+  line-height: 1.35;
+  max-width: 140px;
+  display: block;
+}
+
+/* CARD */
 .inventory-card {
-  width: 100%;
-  padding: 18px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: #ffffff;
-  box-shadow: 0 4px 16px rgba(6, 31, 61, 0.07);
 }
 
-.inventory-card .section-header {
+/* SECTION HEADER */
+.section-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
-.inventory-card .section-header h2 {
-  margin: 0;
-  color: var(--text);
+.section-header h2 {
   font-size: 18px;
   font-weight: 800;
-  line-height: 1.25;
+  color: var(--text);
 }
 
-.inventory-card .section-header p {
-  margin: 3px 0 0;
+.section-header p {
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.45;
+  margin-top: 3px;
 }
 
-/* Inventory overview: compact and informative live ML health display. */
-.inventory-card .inventory-records-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 16px;
+/* TOOLBAR */
+.inventory-toolbar {
+  width: 100%;
+  padding: 12px 16px;
+  gap: 12px;
+  border-radius: 14px;
+  margin-bottom: 18px;
 }
-.inventory-card .inventory-records-heading {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.inventory-card .inventory-records-controls {
-  min-width: 0;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: flex-start;
-  gap: 20px;
-}
-.inventory-card .inventory-records-controls .inventory-header-actions,
-.inventory-card .inventory-records-controls .inventory-list-controls {
-  width: auto;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-.inventory-records-heading {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-}
-.inventory-card .inventory-header-actions {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-}
-.inventory-card .inventory-list-controls {
-  grid-column: 2;
-  grid-row: 2;
-  justify-self: end;
-  align-self: end;
-  margin: 0;
-}
-.inventory-records-heading {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-  gap: 2px;
-}
-.inventory-card .inventory-records-heading p {
-  margin: 0;
-}
-.inventory-ml-indicator {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  column-gap: 9px;
-  row-gap: 4px;
-  max-width: 100%;
-  margin-top: 10px;
-  padding: 7px 11px;
-  border: 1px solid var(--wh-ml-line, #cbd7e7);
+
+.inventory-toolbar .search-box input {
+  height: 38px;
+  font-size: 13px;
   border-radius: 9px;
-  background: var(--wh-ml-surface, #f5f8fc);
-  color: var(--wh-ml-ink, #334a67);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-.inventory-ml-indicator__dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: var(--wh-ml-dot, #71839a);
-  box-shadow: 0 0 0 3px var(--wh-ml-dot-halo, #e1e7ef);
-}
-.inventory-ml-indicator strong {
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-.inventory-ml-indicator__divider {
-  height: 12px;
-  width: 1px;
-  flex: 0 0 1px;
-  background: var(--wh-ml-divider, #d5deea);
-}
-.inventory-ml-indicator__detail {
-  color: var(--wh-ml-detail, #5f718b);
-  font-weight: 500;
-}
-.inventory-ml-indicator--online {
-  --wh-ml-line: #bedfcf;
-  --wh-ml-surface: #f0faf3;
-  --wh-ml-ink: #166438;
-  --wh-ml-dot: #17a35c;
-  --wh-ml-dot-halo: #d5f0df;
-}
-.inventory-ml-indicator--fallback {
-  --wh-ml-line: #ecd8a8;
-  --wh-ml-surface: #fff9ea;
-  --wh-ml-ink: #8d620d;
-  --wh-ml-dot: #df9c22;
-  --wh-ml-dot-halo: #faedc5;
-}
-.inventory-ml-indicator--offline {
-  --wh-ml-line: #edc9cc;
-  --wh-ml-surface: #fff3f3;
-  --wh-ml-ink: #9c3440;
-  --wh-ml-dot: #dc5661;
-  --wh-ml-dot-halo: #fbe0e2;
-}
-@media (max-width: 1100px) {
-  .inventory-card .inventory-records-header {
-    flex-direction: column;
-    gap: 14px;
-  }
-  .inventory-card .inventory-records-controls {
-    align-self: stretch;
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .inventory-card .inventory-records-controls .inventory-header-actions {
-    order: 2;
-    margin-left: auto;
-  }
-  .inventory-card .inventory-records-controls .inventory-list-controls {
-    order: 1;
-  }
-}
-@media (max-width: 680px) {
-  .inventory-card .inventory-records-controls {
-    align-items: stretch;
-  }
-  .inventory-card .inventory-records-controls .inventory-list-controls {
-    flex: 1 1 100%;
-  }
-  .inventory-card .inventory-records-controls .inventory-header-actions {
-    flex: 1 1 100%;
-    justify-content: flex-end;
-  }
-  .inventory-ml-indicator__divider {
-    display: none;
-  }
 }
 
-/* =====================================================
-   TOOLBAR
-===================================================== */
-
-.inventory-header-actions,
-.inventory-list-controls {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+.inventory-toolbar .search-box i {
+  font-size: 13px;
+  left: 14px;
 }
 
-.inventory-list-controls {
-  margin: 0 0 12px;
+.inventory-toolbar .filter-group {
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-.inventory-header-actions .primary-btn,
-.inventory-header-actions .secondary-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 9px;
-  font-family: inherit;
+.inventory-toolbar .filter-group label {
   font-size: 12px;
-  font-weight: 800;
+  color: var(--muted);
   white-space: nowrap;
-  cursor: pointer;
-  transition: 0.2s ease;
 }
 
-.inventory-header-actions .primary-btn {
-  border: 1px solid #f5a800;
-  background: linear-gradient(135deg, #ffc400, #f5a800);
-  color: #061f3d;
-  box-shadow: 0 5px 12px rgba(255, 196, 0, 0.2);
+.inventory-toolbar .filter-group select {
+  height: 38px;
+  min-width: 130px;
+  max-width: 180px;
+  font-size: 13px;
+  border-radius: 9px;
 }
 
-.inventory-header-actions .primary-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 18px rgba(255, 196, 0, 0.28);
+.inventory-toolbar .primary-btn,
+.inventory-toolbar .secondary-btn {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: 9px;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
-.inventory-header-actions .secondary-btn {
-  border: 1px solid var(--border);
+/* IMPORT BUTTON */
+.secondary-btn {
+  border: 1px solid #d8e2f0;
   background: #ffffff;
-  color: #061f3d;
-}
-
-.inventory-header-actions .secondary-btn:hover {
-  border-color: #0b40b5;
-  background: #f5f8ff;
-  color: #0b40b5;
-}
-
-/* =====================================================
-   TABLE
-===================================================== */
-
-.inventory-card .table-wrap {
-  width: 100%;
-  max-height: none;
-  overflow-x: auto;
-  overflow-y: visible;
-  overscroll-behavior: contain;
-  border-radius: 10px;
-}
-
-.inventory-table {
-  width: 100%;
-  min-width: 1080px;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.inventory-table thead {
-  background: #f3f7fc;
-}
-
-.inventory-table th {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  padding: 12px 9px;
-  border-bottom: 1px solid var(--border);
-  background: #f3f7fc;
-  color: #475569;
-  font-size: 11px;
+  color: #0b2a4a;
   font-weight: 700;
-  letter-spacing: 0.055em;
-  text-align: left;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.inventory-table td {
-  padding: 12px 9px;
-  border-bottom: 1px solid #e7edf5;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  vertical-align: middle;
-}
-
-.inventory-table tbody tr {
-  background: var(--wh-inventory-row, #ffffff);
-  transition: background-color 0.18s ease;
-}
-
-.inventory-table tbody tr:nth-child(even) {
-  background: var(--wh-inventory-row-alt, #fbfdff);
-}
-
-.inventory-table tbody tr:hover,
-.inventory-table tbody tr.warning-row:hover,
-.inventory-table tbody tr.danger-row:hover {
-  background: var(--wh-inventory-row-hover, #f7faff) !important;
-}
-
-.inventory-table tbody tr.warning-row,
-.inventory-table tbody tr.danger-row {
-  background: var(--wh-inventory-alert-row, transparent) !important;
-}
-
-.inventory-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-/* Inventory table layout: show all nine columns without desktop scrolling. */
-.warehouse-inventory-page .inventory-table{
-  width:100%;
-  min-width:0;
-  table-layout:fixed;
-}
-.warehouse-inventory-page .inventory-table th,
-.warehouse-inventory-page .inventory-table td{
-  box-sizing:border-box;
-  padding:12px 9px;
-}
-/* Eight-column layout: Safety Stock is intentionally hidden from Inventory. */
-.warehouse-inventory-page .inventory-table th:nth-child(1){width:22%}
-.warehouse-inventory-page .inventory-table th:nth-child(2){width:12%}
-.warehouse-inventory-page .inventory-table th:nth-child(3){width:9%}
-.warehouse-inventory-page .inventory-table th:nth-child(4){width:9%}
-.warehouse-inventory-page .inventory-table th:nth-child(5){width:9%}
-.warehouse-inventory-page .inventory-table th:nth-child(6){width:13%}
-.warehouse-inventory-page .inventory-table th:nth-child(7){width:13%}
-.warehouse-inventory-page .inventory-table th:nth-child(8){width:13%}
-.warehouse-inventory-page .inventory-table th:nth-child(n+3),
-.warehouse-inventory-page .inventory-table td:nth-child(n+3){text-align:center}
-.warehouse-inventory-page .inventory-item-identification{
-  display:flex;flex-direction:column;align-items:flex-start;gap:4px;
-  min-width:0;
-}
-.warehouse-inventory-page .inventory-item-identification>strong{
-  font-weight:750;font-size:12px;overflow-wrap:anywhere;
-}
-.warehouse-inventory-page .inventory-item-identification>small{
-  max-width:100%;font-size:10px;font-weight:500;color:#6c7f99;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-}
-.warehouse-inventory-page .inventory-table td strong small{
-  color:var(--wh-inventory-secondary,#64748b);font-size:10px;font-weight:600;
-}
-.warehouse-inventory-page .inventory-table td:nth-child(8){padding-right:12px}
-.warehouse-inventory-page .inventory-table .actions{
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  flex-wrap:nowrap;
-  gap:8px;
-}
-.warehouse-inventory-page .inventory-table .inventory-reserved-cell strong{color:var(--wh-inventory-reserved,#9b620c)}
-.warehouse-inventory-page .inventory-table .inventory-available-cell strong{color:var(--wh-inventory-available,#185995)}
-@media(max-width:900px){
-  .warehouse-inventory-page .inventory-table{min-width:960px}
-}
-/* =====================================================
-   BADGES
-===================================================== */
-
-.inventory-table .badge {
-  min-width: 86px;
-  min-height: 27px;
-  padding: 5px 11px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.inventory-table .badge.in-stock {
-  border-color: #b7efca;
-  background: #dcfce7;
-  color: #15803d;
-}
-
-.inventory-table .badge.low-stock {
-  border-color: #f8dd82;
-  background: #fff3cd;
-  color: #9a6700;
-}
-
-.inventory-table .badge.critical {
-  border-color: #fecaca;
-  background: #fee2e2;
-  color: #dc2626;
-}
-
-/* =====================================================
-   ACTION BUTTONS
-===================================================== */
-
-.inventory-table .actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.inventory-table .actions form {
-  display: inline-flex;
-  margin: 0;
-}
-
-.inventory-table .action-btn,
-.inventory-table .actions .edit,
-.inventory-table .actions .delete {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
   cursor: pointer;
-  transition: 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.inventory-table .actions .edit {
-  border-color: #d4e3ff;
-  background: #eaf2ff;
-  color: #0b40b5;
+.secondary-btn:hover {
+  background: #f1f5f9;
 }
 
-.inventory-table .actions .delete {
-  border-color: #fee2e2;
-  background: #fff0f0;
+/* TABLE */
+.inventory-table {
+  min-width: 1250px;
+}
+
+/* CENTER ON HAND AND REORDER LEVEL */
+.inventory-table th:nth-child(4),
+.inventory-table td:nth-child(4),
+.inventory-table th:nth-child(6),
+.inventory-table td:nth-child(6) {
+  text-align: center !important;
+}
+
+/* CENTER UNIT TOO IF YOU WANT */
+.inventory-table th:nth-child(5),
+.inventory-table td:nth-child(5) {
+  text-align: center;
+}
+
+/* REMOVE FULL ROW HIGHLIGHTING */
+.warning-row,
+.danger-row {
+  background: transparent !important;
+}
+
+.warning-row:hover,
+.danger-row:hover {
+  background: #f7faff !important;
+}
+
+/* BADGES */
+.badge.in-stock {
+  background: #ddf8e7;
+  color: #16a34a;
+}
+
+.badge.low-stock {
+  background: #fff3cd;
+  color: #b77900;
+}
+
+.badge.critical {
+  background: #ffe2e2;
   color: #dc2626;
 }
 
-.inventory-table .actions .edit:hover {
-  background: #0b40b5;
-  color: #ffffff;
-  transform: translateY(-1px);
+/* ACTION BUTTONS */
+.actions .edit {
+  background: #eaf2ff;
+  color: #0b2a4a;
 }
 
-.inventory-table .actions .delete:hover {
-  background: #dc2626;
-  color: #ffffff;
-  transform: translateY(-1px);
+.actions .delete {
+  background: #ffe8e8;
+  color: #dc2626;
 }
 
-/* =====================================================
-   ALERTS
-===================================================== */
-
+/* ALERTS */
 .alert {
   margin-bottom: 16px;
   padding: 12px 16px;
   border-radius: 12px;
-  font-size: 13px;
   font-weight: 700;
 }
 
 .success-alert {
-  border: 1px solid #b7efca;
   background: #dcfce7;
   color: #166534;
 }
 
 .error-alert {
-  border: 1px solid #fecaca;
   background: #fee2e2;
   color: #991b1b;
 }
 
-/* =====================================================
-   TABLE FOOTER
-===================================================== */
-
-.inventory-card .table-footer {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid #e7edf5;
-}
-
-/* =====================================================
-   INVENTORY MODALS
-===================================================== */
-
-.modal-overlay.active,
-.modal-overlay.show {
+/* CUSTOM PAGINATION */
+.custom-pagination {
   display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-.form-grid,
-.details-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 15px;
-}
-
-.form-grid .form-group,
-.details-grid .form-group {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.form-grid .form-group.full,
-.details-grid .form-group.full {
-  grid-column: 1 / -1;
-}
-
-.form-grid label,
-.details-grid label {
-  color: #061f3d;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.form-grid input,
-.form-grid select,
-.form-grid textarea,
-.details-grid input,
-.details-grid select,
-.details-grid textarea {
-  width: 100%;
-  box-sizing: border-box;
+.page-btn {
+  padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: #ffffff;
   color: var(--text);
-  font-family: inherit;
   font-size: 13px;
-  outline: none;
+  font-weight: 700;
+  text-decoration: none;
 }
 
-.form-grid input,
-.form-grid select,
-.details-grid input,
-.details-grid select {
-  height: 42px;
-  padding: 0 12px;
+.page-btn:hover {
+  background: #f1f5f9;
 }
 
-.form-grid textarea,
-.details-grid textarea {
-  min-height: 100px;
-  padding: 12px;
-  resize: vertical;
+.page-btn.disabled {
+  color: #94a3b8;
+  background: #f8fafc;
+  cursor: not-allowed;
 }
 
-.form-grid input:focus,
-.form-grid select:focus,
-.form-grid textarea:focus,
-.details-grid input:focus,
-.details-grid select:focus,
-.details-grid textarea:focus {
-  border-color: #0b40b5;
-  box-shadow: 0 0 0 3px rgba(11, 64, 181, 0.1);
+.page-number {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
 }
 
-/* =====================================================
-   RESPONSIVE
-===================================================== */
+/* MODAL ACTIVE FIX */
+.modal-overlay.active {
+  display: flex;
+}
 
+/* FORM GRID FOR INVENTORY MODALS */
+.form-grid,
+.details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+/* RESPONSIVE */
 @media (max-width: 1200px) {
   .inventory-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, 1fr);
   }
 
+  .section-header {
+    flex-direction: column;
+  }
 
+  .inventory-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .inventory-toolbar .search-box {
+    min-width: 100%;
+  }
 }
 
 @media (max-width: 768px) {
@@ -606,642 +266,39 @@
     grid-template-columns: 1fr;
   }
 
-  .inventory-list-controls .gct-table-toolbar {
-    justify-content: flex-start;
+  .inventory-toolbar {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .inventory-card {
-    padding: 14px;
+  .inventory-toolbar .filter-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .inventory-toolbar .filter-group select {
+    flex: 1;
+    max-width: none;
+  }
+
+  .inventory-toolbar .primary-btn,
+  .inventory-toolbar .secondary-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .table-footer {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .custom-pagination {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .form-grid,
   .details-grid {
     grid-template-columns: 1fr;
   }
-
-  .form-grid .form-group.full,
-  .details-grid .form-group.full {
-    grid-column: auto;
-  }
-
-  .inventory-card .table-footer {
-    align-items: flex-start;
-    flex-direction: column;
-  }
 }
-
-/* =====================================================
-   REFERENCE / ID BADGE
-   White/light pill for document numbers (PO, PR, ISS, JO…)
-   Subtle border, slight rounding, dark navy text, no shadow.
-===================================================== */
-
-.ref-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border: 1px solid #d6dce5;
-  border-radius: 4px;
-  background: #f8fafc;
-  color: #123f6b;
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  line-height: 1.5;
-}
-
-/* =====================================================
-   DATA SOURCE BADGE (app = genuine, demo = sample)
-===================================================== */
-
-.source-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-.source-badge--app {
-  border: 1px solid #bfe3cd;
-  background: #e9f8ef;
-  color: #156a44;
-}
-
-.source-badge--demo {
-  border: 1px solid #d6dce5;
-  background: #f1f5f9;
-  color: #64748b;
-}
-
-/* =====================================================
-   ISSUE STOCK MODAL
-===================================================== */
-
-.issue-stock-preview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  border: 1px dashed var(--border);
-  border-radius: 9px;
-  background: #f8fafc;
-}
-
-.issue-stock-preview .preview-label {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.issue-stock-preview .preview-value {
-  margin: 2px 0 0;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 800;
-}
-
-.issue-stock-preview .preview-quantity {
-  text-align: right;
-}
-
-.issue-stock-preview .preview-quantity small {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  margin-top: 2px;
-}
-
-.inventory-form-modal-overlay .modal-box > form {
-  display: grid;
-  gap: 14px;
-}
-
-.inventory-section-basic,
-.inventory-section-details,
-.inventory-section-additional,
-.inventory-details-section {
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--wh-inventory-section, #ffffff);
-}
-
-.inventory-section-basic h3,
-.inventory-section-details h3,
-.inventory-section-additional h3,
-.inventory-details-section h3 {
-  margin: 0 0 12px;
-  color: #123f6b;
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.inventory-details-scrollable {
-  display: grid;
-  gap: 12px;
-  max-height: min(60vh, 560px);
-  overflow: auto;
-  padding: 4px;
-}
-
-.inventory-details-section .details-grid {
-  margin: 0;
-}
-
-.inventory-movement-title-icon {
-  display: inline-grid;
-  width: 30px;
-  height: 30px;
-  margin-right: 7px;
-  place-items: center;
-  border-radius: 9px;
-  background: #eaf3ff;
-  color: #0b5ed7;
-  font-size: 13px;
-}
-
-.inventory-movement-modal__footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  justify-content: flex-end;
-  padding: 10px 0 0;
-  border-top: 1px solid var(--border);
-  background: #ffffff;
-}
-
-/* Physical stock classification and allocation are independent facts. */
-.warehouse-inventory-page .warehouse-inventory-status-stack{
-  display:flex;flex-direction:column;align-items:flex-start;gap:5px;
-}
-.warehouse-inventory-page .warehouse-inventory-reserved-badge{
-  display:inline-flex;align-items:center;gap:5px;
-  padding:4px 8px;border:1px solid #cfd9e9;border-radius:7px;
-  background:#f1f5fa;color:#455e7e;
-  font-size:10px;font-weight:750;line-height:1.25;white-space:nowrap;
-}
-
-/* Inventory table refinements: stable actions, readable categories, comfortable rows. */
-.warehouse-inventory-page .inventory-table tbody td{
-  padding-top:15px;
-  padding-bottom:15px;
-}
-.warehouse-inventory-page .inventory-table .inventory-category-cell{
-  font-weight:700;
-  color:var(--wh-inventory-ink,#173458);
-}
-.warehouse-inventory-page .inventory-table .actions .action-btn{
-  transform:none !important;
-  scale:1 !important;
-  transition:background-color .16s ease,border-color .16s ease,color .16s ease !important;
-}
-.warehouse-inventory-page .inventory-table .actions .action-btn:hover,
-.warehouse-inventory-page .inventory-table .actions .action-btn:focus-visible{
-  transform:none !important;
-  scale:1 !important;
-  background:#155ac6 !important;
-  border-color:#155ac6 !important;
-  color:#fff !important;
-  box-shadow:none !important;
-}
-
-/* Item / Part hierarchy matches the approved inventory reference. */
-.warehouse-inventory-page .inventory-table .inventory-item-identification{
-  align-items:flex-start;
-}
-.warehouse-inventory-page .inventory-table .inventory-item-name{
-  display:block;
-  font-family:var(--gct-font-family,'Poppins',sans-serif);
-  color:var(--wh-inventory-ink,#0d2853);
-  font-size:13px;
-  font-weight:800;
-  line-height:1.35;
-}
-.warehouse-inventory-page .inventory-table .inventory-item-code{
-  display:inline-flex;
-  align-items:center;
-  max-width:100%;
-  padding:4px 10px;
-  border:0;
-  border-radius:9px;
-  background:var(--wh-inventory-code-bg,#e6eef9);
-  color:var(--wh-inventory-code-ink,#173d75);
-  font-size:11px;
-  font-weight:800;
-  line-height:1.25;
-  overflow-wrap:anywhere;
-}
-.warehouse-inventory-page .inventory-table .inventory-item-meta{
-  max-width:100%;
-  color:var(--wh-inventory-secondary,#667c9f);
-  font-size:11px;
-  font-weight:500;
-  line-height:1.4;
-  white-space:normal;
-  overflow-wrap:anywhere;
-}
-
-/* Inventory row rhythm: align the details stack with centered stock/status/actions. */
-.warehouse-inventory-page .inventory-table thead th{
-  padding:13px 12px;
-  vertical-align:middle;
-  font-weight:800;
-  color:var(--wh-inventory-header-ink,#0f2747);
-}
-.warehouse-inventory-page .inventory-table tbody td{
-  padding:11px 10px;
-  vertical-align:middle;
-  color:var(--wh-inventory-ink,var(--text));
-  border-bottom:1px solid var(--wh-inventory-border,#e6edf7);
-}
-.warehouse-inventory-page .inventory-reorder-value{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  flex-wrap:wrap;
-  column-gap:6px;
-  row-gap:5px;
-  max-width:100%;
-  line-height:1.4;
-}
-.warehouse-inventory-page .inventory-reorder-pending{
-  color:var(--wh-inventory-secondary,#62758e);
-  font-size:11px;
-  font-weight:700;
-}
-.warehouse-inventory-page .inventory-reorder-amount{
-  font-size:12px;
-  font-weight:800;
-  color:var(--wh-inventory-ink,#123454);
-}
-.warehouse-inventory-page .inventory-reorder-amount small{
-  font-size:10px;
-  font-weight:500;
-  color:var(--wh-inventory-secondary,#62758e);
-}
-.warehouse-inventory-page .inventory-reorder-auto{
-  display:inline-flex;
-  align-items:center;
-  padding:3px 7px;
-  border:1px solid var(--wh-reorder-rules-border,#bfe1cc);
-  border-radius:6px;
-  background:var(--wh-reorder-rules-bg,#e8f7ee);
-  color:var(--wh-reorder-rules-ink,#217347);
-  font-size:10px;
-  font-weight:750;
-  white-space:nowrap;
-}
-.warehouse-inventory-page .inventory-reorder-auto--ml{
-  border-color:var(--wh-reorder-ml-border,#bfd4fb);
-  background:var(--wh-reorder-ml-bg,#edf4ff);
-  color:var(--wh-reorder-ml-ink,#2456ad);
-}
-.warehouse-inventory-page .inventory-reorder-auto--existing{
-  border-color:var(--wh-reorder-existing-border,#d5dde9);
-  background:var(--wh-reorder-existing-bg,#f0f4f9);
-  color:var(--wh-reorder-existing-ink,#485e7b);
-}
-.warehouse-inventory-page .inventory-reorder-info{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  color:var(--wh-inventory-secondary,#64748b);
-  font-size:12px;
-  cursor:help;
-  outline-offset:3px;
-}
-.warehouse-inventory-page .inventory-reorder-info:hover,
-.warehouse-inventory-page .inventory-reorder-info:focus-visible{
-  color:#1d4ed8;
-}
-.warehouse-inventory-page .inventory-table tbody td:first-child{
-  padding-left:14px;
-}
-.warehouse-inventory-page .inventory-table tbody td:last-child{
-  padding-right:14px;
-}
-.warehouse-inventory-page .inventory-table .inventory-item-identification{
-  gap:5px;
-  line-height:1.4;
-}
-.warehouse-inventory-page .inventory-table .inventory-item-meta{
-  line-height:1.5;
-}
-.warehouse-inventory-page .inventory-table th:nth-child(7),
-.warehouse-inventory-page .inventory-table td:nth-child(7),
-.warehouse-inventory-page .inventory-table th:nth-child(8),
-.warehouse-inventory-page .inventory-table td:nth-child(8){
-  text-align:center;
-  padding-left:8px;
-  padding-right:8px;
-}
-.warehouse-inventory-page .inventory-table td:nth-child(7) .warehouse-inventory-status-stack{
-  align-items:center;
-}
-@media(max-width:1100px){
-  .warehouse-inventory-page .inventory-table tbody td{padding:14px 8px}
-  .warehouse-inventory-page .inventory-table .actions{gap:6px}
-}
-
-/* Keep the eight-column inventory table within the card at desktop widths.
-   Legacy global table min-width/nowrap declarations previously pushed Actions out. */
-@media (min-width: 1101px) {
-  .warehouse-inventory-page .inventory-card .table-wrap {
-    overflow-x: hidden;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    table-layout: fixed;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table th,
-  .warehouse-inventory-page .inventory-card .inventory-table td {
-    min-width: 0;
-    padding-left: 5px;
-    padding-right: 5px;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table thead th {
-    font-size: 9px;
-    letter-spacing: .025em;
-    white-space: normal;
-    overflow-wrap: break-word;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table tbody td:first-child {
-    padding-left: 12px;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table tbody td:last-child {
-    padding-right: 10px;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table .actions {
-    display: flex;
-    gap: 5px;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table .actions .action-btn {
-    flex: 0 0 30px;
-    width: 30px;
-    min-width: 30px;
-    height: 30px;
-    min-height: 30px;
-  }
-  .warehouse-inventory-page .inventory-card .inventory-table td:nth-child(7) .warehouse-inventory-status-stack {
-    min-width: 0;
-  }
-}
-
-/* Add Inventory: image-reference visual refresh, scoped to this modal only. */
-.warehouse-inventory-page #addModal .inventory-add-dialog{
-  width:min(720px,calc(100vw - 28px));
-  max-width:720px;
-  max-height:calc(100dvh - 28px);
-  overflow-y:auto;
-  padding:16px;
-  border-radius:15px;
-}
-.warehouse-inventory-page #addModal .inventory-add-header{
-  display:flex;align-items:center;gap:11px;margin-bottom:11px;padding-bottom:0;
-}
-.warehouse-inventory-page #addModal .inventory-add-header-icon{
-  width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;
-  border-radius:10px;color:#1262da;background:#e9f2ff;font-size:19px;
-}
-.warehouse-inventory-page #addModal .inventory-add-header-copy{flex:1;min-width:0}
-.warehouse-inventory-page #addModal .inventory-add-header-copy h2{
-  margin:0;font-size:19px;line-height:1.25;color:var(--wh-inventory-ink,#0d2853);font-weight:800;
-}
-.warehouse-inventory-page #addModal .inventory-add-header-copy p{
-  margin:2px 0 0;color:var(--wh-inventory-secondary,#6b7f9e);font-size:11px;line-height:1.4;
-}
-.warehouse-inventory-page #addModal .inventory-add-header .close-btn{
-  align-self:flex-start;flex:0 0 36px;width:36px;height:36px;
-  display:grid;place-items:center;font-size:22px;line-height:1;
-  color:var(--wh-inventory-ink,#0d2853);
-  background:var(--wh-inventory-input,#fff);
-  border:1px solid var(--wh-inventory-border,#d9e7fa);
-}
-.warehouse-inventory-page #addModal .modal-actions .cancel-btn{
-  color:var(--wh-inventory-ink,#0d2853);
-  background:var(--wh-inventory-input,#f5f8ff);
-  border-color:var(--wh-inventory-border,#d9e7fa);
-}
-.warehouse-inventory-page #addModal .inventory-add-dialog>form{gap:9px}
-.warehouse-inventory-page #addModal .inventory-add-section{
-  padding:0 12px 10px;border:1px solid var(--wh-inventory-border,#d9e7fa);border-radius:10px;overflow:hidden;
-  background:var(--wh-inventory-section,#fff);
-}
-.warehouse-inventory-page #addModal .inventory-add-section-heading{
-  display:flex;align-items:center;gap:9px;
-  margin:0 -12px 10px;padding:7px 11px;
-  background:var(--wh-inventory-section-header,linear-gradient(90deg,#eff6ff,#f8fbff));
-}
-.warehouse-inventory-page #addModal .inventory-add-section-icon{
-  display:grid;place-items:center;flex:0 0 29px;width:29px;height:29px;
-  border-radius:8px;color:var(--wh-inventory-icon-ink,#1165dc);background:var(--wh-inventory-icon-bg,#e3efff);font-size:12px;
-}
-.warehouse-inventory-page #addModal .inventory-add-section-heading h3{
-  margin:0 0 1px;font-size:11.5px;font-weight:800;color:var(--wh-inventory-ink,#123e78);
-}
-.warehouse-inventory-page #addModal .inventory-add-section-heading p{
-  margin:0;font-size:10px;line-height:1.25;color:var(--wh-inventory-secondary,#7485a0);
-}
-.warehouse-inventory-page #addModal .form-grid{gap:8px 12px}
-.warehouse-inventory-page #addModal .form-grid .form-group{gap:4px}
-.warehouse-inventory-page #addModal .form-grid label{
-  font-size:11px;font-weight:750;color:var(--wh-inventory-ink,#0e2a4f);
-}
-.warehouse-inventory-page #addModal .inventory-required{color:#dc2626}
-.warehouse-inventory-page #addModal .inventory-add-field-hint{
-  color:var(--wh-inventory-secondary,#667c9f);
-  font-size:10px;
-  font-weight:500;
-}
-.warehouse-inventory-page #addModal .inventory-add-note--summary{
-  font-size:10.5px;
-  line-height:1.45;
-}
-.warehouse-inventory-page #addModal .inventory-add-note--summary strong{
-  color:var(--wh-inventory-ink,#0e2a4f);
-  font-weight:750;
-}
-.warehouse-inventory-page #addModal .inventory-add-input{position:relative;width:100%}
-.warehouse-inventory-page #addModal .inventory-add-input>i{
-  position:absolute;top:50%;left:12px;transform:translateY(-50%);
-  color:#7186a6;font-size:13px;pointer-events:none;
-}
-.warehouse-inventory-page #addModal .inventory-add-input input{
-  width:100%;height:34px;padding:0 10px 0 33px;font-size:11.5px;
-  border:1px solid var(--wh-inventory-border,#d6e1ee);border-radius:7px;
-  background:var(--wh-inventory-input,#fff);color:var(--wh-inventory-ink,#0e2a4f);
-}
-.warehouse-inventory-page #addModal .inventory-add-input input:focus{
-  border-color:#428be6;box-shadow:0 0 0 3px var(--wh-inventory-focus,#e8f1ff);
-}
-.warehouse-inventory-page #addModal .inventory-add-note{
-  margin:0;display:flex;gap:8px;align-items:center;padding:8px 11px;
-  border-left:3px solid #3b82f6;border-radius:6px;
-  background:var(--wh-inventory-note,#eef5ff);color:var(--wh-inventory-secondary,#526986);font-size:10px;line-height:1.4;
-}
-.warehouse-inventory-page #addModal .inventory-add-note i{color:#1670ec;font-size:14px}
-.warehouse-inventory-page #addModal .modal-actions{
-  position:sticky;bottom:-16px;z-index:2;margin:0 -16px -16px;
-  padding:10px 16px;background:var(--wh-inventory-footer,#fff);border-top:1px solid var(--wh-inventory-border,#e9eff7);
-}
-@media(max-width:600px){
-  .warehouse-inventory-page #addModal .inventory-add-dialog{padding:12px}
-  .warehouse-inventory-page #addModal .inventory-add-header-copy h2{font-size:17px}
-  .warehouse-inventory-page #addModal .inventory-add-header-icon{width:38px;height:38px;flex-basis:38px}
-  .warehouse-inventory-page #addModal .inventory-add-section .form-grid{grid-template-columns:1fr}
-  .warehouse-inventory-page #addModal .modal-actions{bottom:-12px;margin:0 -12px -12px;padding:10px 12px}
-}
-
-
-/* Movement History redesign — responsive, photo-free audit view. */
-#movementHistoryModal { padding:22px!important; }
-#movementHistoryModal .movement-history-redesign { max-width:1120px!important;max-height:90vh!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;padding:0!important;border-radius:15px!important;background:var(--wh-modal-surface,#fff)!important;color:var(--wh-modal-ink,#17345b)!important;box-shadow:0 26px 70px rgba(10,32,67,.24)!important; }
-#movementHistoryModal .movement-history-redesign-header { flex:none!important;margin:0!important;display:flex!important;align-items:center!important;justify-content:space-between!important;border-bottom:1px solid var(--wh-modal-border,#e2eaf5)!important; }
-#movementHistoryModal .movement-history-modal-heading { display:flex;align-items:center;gap:14px; }
-#movementHistoryModal .inventory-movement-title-icon { display:grid;place-items:center;width:43px;height:43px;background:#eaf2ff;color:#175cd1;border-radius:10px;font-size:18px; }
-#movementHistoryModal .movement-history-modal-heading h2 { margin:0!important;color:var(--wh-modal-ink,#102c53);font-size:19px!important;font-weight:800; }
-#movementHistoryModal .movement-history-modal-heading p { margin:4px 0 0;color:var(--wh-modal-muted,#6b809b);font-size:11px; }
-#movementHistoryModal .movement-history-redesign-header .close-btn { width:36px;height:36px;border-radius:8px;border:1px solid var(--wh-modal-border,#dbe5f2);background:var(--wh-modal-subtle,#f8fbff);color:var(--wh-modal-ink,#19365f);display:grid;place-items:center;cursor:pointer; }
-#movementHistoryContent { overflow-y:auto!important;overflow-x:hidden!important;flex:1;min-height:0; }
-#movementHistoryContent .movement-history-content { min-width:0; }
-#movementHistoryContent .item-history-header { display:block!important;margin-top:0!important;margin-right:0!important;margin-left:0!important; }
-#movementHistoryContent .item-history-header-label { display:flex;align-items:center;gap:7px;color:var(--wh-modal-accent,#4874b6);font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px; }
-#movementHistoryContent .item-history-header h2 { margin:0 0 6px!important;font-weight:800!important;color:var(--wh-modal-ink,#122e53); }
-#movementHistoryContent .item-history-header p { margin:0!important;font-size:12px!important;color:var(--wh-modal-muted,#5b7393); }
-#movementHistoryContent .item-history-header .ref-badge { background:var(--wh-modal-accent-bg,#edf4ff);border:1px solid var(--wh-modal-border,#d7e6fa);color:var(--wh-modal-ink,#17437e);padding:4px 8px;border-radius:6px; }
-#movementHistoryContent .item-movement-stats { display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;margin-top:0!important;margin-right:0!important;margin-left:0!important; }
-#movementHistoryContent .item-movement-stats > * { min-width:0!important;border:1px solid var(--wh-modal-border,#dce7f5)!important;border-radius:11px!important;box-shadow:none!important;background:var(--wh-modal-surface,#fff)!important; }
-#movementHistoryContent .item-history-toolbar { display:flex!important;justify-content:flex-start!important;align-items:center!important;border:1px solid var(--wh-modal-border,#e0eafa)!important;border-radius:9px!important;margin:0 0 14px!important;padding:10px 12px!important; }
-#movementHistoryContent .item-history-toolbar .filter-group { display:flex;align-items:center;gap:8px;color:var(--wh-modal-ink,#2e5e9e); }
-#movementHistoryContent .item-history-toolbar select { min-width:155px;height:36px;font-size:12px;border-radius:7px;border:1px solid var(--wh-modal-border,#d6e2f3);background:var(--wh-modal-surface,#fff);color:var(--wh-modal-ink,#193455); }
-#movementHistoryContent .movement-history-table-wrap { width:100%;overflow-x:auto;max-width:100%;border:1px solid var(--wh-modal-border,#dce7f5);border-radius:10px; }
-#movementHistoryContent .stock-movement-table { width:100%;min-width:810px;border-collapse:collapse; }
-#movementHistoryContent .stock-movement-table thead th { background:var(--wh-modal-heading,#edf3fb)!important;color:var(--wh-modal-ink,#243e64)!important;font-size:10px!important;text-transform:uppercase!important;letter-spacing:.02em;padding:12px 10px!important;white-space:nowrap; }
-#movementHistoryContent .stock-movement-table tbody td { padding:13px 10px!important;color:var(--wh-modal-ink,#1f395c);font-size:11px!important;border-bottom:1px solid var(--wh-modal-border,#e5edf6);vertical-align:middle; }
-#movementHistoryContent .stock-movement-table tbody tr:nth-child(even) { background:var(--wh-modal-row-alt,#f8fbff); }
-#movementHistoryContent .movement-row-number { font-weight:800;color:var(--wh-modal-muted,#56708f)!important; }
-#movementHistoryContent .movement-badge { display:inline-flex!important;align-items:center;gap:7px;border-radius:7px!important;padding:6px 9px!important;font-size:10px!important;white-space:nowrap; }
-#movementHistoryContent .movement-badge.stock-in { color:#087447!important;background:#dff8e9!important; }
-#movementHistoryContent .movement-badge.stock-out { color:#ba2530!important;background:#ffe7e7!important; }
-#movementHistoryContent .movement-badge.adjustment { color:#966000!important;background:#fff1ce!important; }
-#movementHistoryContent .movement-quantity.stock-in { color:#087447!important; }
-#movementHistoryContent .movement-quantity.stock-out { color:#d12b37!important; }
-#movementHistoryContent .movement-quantity.adjustment { color:#a26a08!important; }
-#movementHistoryContent .movement-remarks { max-width:225px;overflow-wrap:anywhere;color:var(--wh-modal-muted,#5b7393)!important; }
-#movementHistoryModal .inventory-movement-modal__footer { display:flex!important;justify-content:flex-end!important;flex:none;padding:13px 24px!important;margin:0!important;border-top:1px solid var(--wh-modal-border,#e2eaf5);background:var(--wh-modal-surface,#fff)!important;color:var(--wh-modal-ink,#17345b); }
-#movementHistoryModal .inventory-movement-modal__footer button { min-width:90px;border:1px solid var(--wh-modal-border,#ccdcf2);border-radius:8px;padding:9px 18px;background:var(--wh-modal-surface,#fff);color:var(--wh-modal-ink,#17417c);font-weight:700; }
-@media(max-width:760px){#movementHistoryModal{padding:10px!important}#movementHistoryModal .movement-history-redesign{width:100%!important;max-height:95vh!important}#movementHistoryContent{padding:13px!important}#movementHistoryContent .item-movement-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}#movementHistoryModal .movement-history-redesign-header{padding:14px!important}}
-
-
-/* Movement History final visual refinement: legible audit rows and tidy controls. */
-#movementHistoryModal .movement-history-redesign { width:min(1060px,96vw)!important; }
-#movementHistoryModal .movement-history-redesign-header { padding:16px 22px!important; }
-#movementHistoryContent { padding:17px 22px 8px!important; }
-#movementHistoryContent .item-history-header { margin-bottom:14px!important; }
-#movementHistoryContent .item-history-header h2 { font-size:19px!important; }
-#movementHistoryContent .item-history-header p { line-height:1.6!important; }
-#movementHistoryContent .item-movement-stats { gap:10px!important;margin-bottom:14px!important; }
-#movementHistoryContent .item-movement-stats > * { padding:12px!important;color:var(--wh-modal-ink,#17345b)!important; }
-#movementHistoryContent .item-history-toolbar { padding:8px 10px!important;margin-bottom:12px!important;background:var(--wh-modal-surface,#fff)!important; }
-#movementHistoryContent .item-history-toolbar .filter-group { display:inline-flex!important;gap:0!important;position:relative!important; }
-#movementHistoryContent .item-history-toolbar .filter-group > i { position:absolute;left:12px;top:50%;transform:translateY(-50%);z-index:1;pointer-events:none;color:var(--wh-modal-accent,#3562a0); }
-#movementHistoryContent .item-history-toolbar select { height:35px!important;min-width:165px!important;padding-left:35px!important;font-size:12px!important; }
-#movementHistoryContent .stock-movement-table { min-width:860px!important;table-layout:auto; }
-#movementHistoryContent .stock-movement-table thead th { font-size:10px!important;padding:11px 12px!important; }
-#movementHistoryContent .stock-movement-table tbody td { background:var(--wh-modal-row,#fff)!important;font-size:12px!important;padding:13px 12px!important;line-height:1.45!important; }
-#movementHistoryContent .stock-movement-table tbody tr:nth-child(even) td { background:var(--wh-modal-row-alt,#f8fbff)!important; }
-#movementHistoryContent .movement-date { display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:2px!important;min-width:112px; }
-#movementHistoryContent .movement-date span { white-space:nowrap;font-size:12px!important;font-weight:650;color:var(--wh-modal-ink,#17345b); }
-#movementHistoryContent .movement-date small { white-space:nowrap;color:var(--wh-modal-muted,#7184a0);font-size:10px!important; }
-#movementHistoryContent .movement-row-number { width:30px; }
-#movementHistoryContent .stock-movement-table tbody td:last-child { min-width:170px; }
-#movementHistoryContent .movement-badge { font-size:11px!important; }
-#movementHistoryContent .movement-history-table-wrap { scrollbar-width:thin; }
-#movementHistoryModal .inventory-movement-modal__footer { padding:10px 22px!important; }
-#movementHistoryModal .inventory-movement-modal__footer button { min-height:35px!important; }
-@media(max-width:760px){#movementHistoryContent{padding:12px!important}#movementHistoryContent .item-movement-stats > *{padding:9px!important}#movementHistoryContent .stock-movement-table{min-width:840px!important}}
-
-
-
-/* Stock movement details use the same theme-aware contrast as the audit table. */
-#movementHistoryContent .item-history-header p strong,
-#movementHistoryContent .stock-movement-table tbody td strong { color:var(--wh-modal-ink,#17345b); }
-#movementHistoryContent .stock-movement-table .ref-badge { color:var(--wh-modal-ink,#17345b);background:var(--wh-modal-accent-bg,#edf4ff);border-color:var(--wh-modal-border,#dce7f5); }
-#movementHistoryContent .item-movement-stats :is(h2,strong,span) { color:var(--wh-modal-ink,#17345b); }
-#movementHistoryContent .item-movement-stats :is(small,p) { color:var(--wh-modal-muted,#6b809b); }
-#movementHistoryContent .table-footer {
-  background:var(--wh-modal-surface,#fff);
-  border-color:var(--wh-modal-border,#dce7f5);
-  color:var(--wh-modal-muted,#6b809b);
-}
-#movementHistoryContent .table-footer :is(span,small,p) {
-  color:var(--wh-modal-muted,#6b809b);
-}
-#movementHistoryContent .movement-history-content {
-  color:var(--wh-modal-ink,#17345b);
-}
-#movementHistoryContent .movement-history-loading,
-#movementHistoryContent .movement-history-error {
-  color:var(--wh-modal-muted,#6b809b);
-}
-#movementHistoryContent .item-movement-stats .stat-card :is(i,.stat-card-icon) { color:inherit; }
-/* Edit Inventory Item — approved three-section layout. */
-#editModal .inventory-edit-dialog{width:min(920px,96vw)!important;max-width:920px!important;max-height:92vh!important;padding:0!important;border-radius:15px!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;background:var(--wh-modal-surface,#fff)!important;color:var(--wh-modal-ink,#132e55)!important}
-#editModal .inventory-edit-header{padding:18px 22px;display:flex;align-items:center;gap:13px;border-bottom:1px solid var(--wh-modal-border,#e4ebf5)}
-#editModal .inventory-edit-header-icon,#editModal .inventory-edit-section-heading>span{display:grid;place-items:center;flex:none;width:43px;height:43px;border-radius:10px;background:var(--wh-modal-accent-bg,#e8f1ff);color:#175bce;font-size:17px}
-#editModal .inventory-edit-header h2{font-size:20px;line-height:1.3;font-weight:800;color:var(--wh-modal-ink,#132e55);margin:0}
-#editModal .inventory-edit-header p{font-size:12px;color:var(--wh-modal-muted,#617893);margin:4px 0 0}
-#editModal .inventory-edit-x{margin-left:auto;border:1px solid var(--wh-modal-border,#d8e3f1);background:var(--wh-modal-subtle,#f7faff);border-radius:8px;width:35px;height:35px;color:var(--wh-modal-ink,#1c3d68);cursor:pointer}
-#editModal #editForm{display:flex;flex-direction:column;min-height:0;overflow:hidden}
-#editModal .inventory-edit-body{padding:17px 20px;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:13px}
-#editModal .inventory-edit-section{padding:15px 17px;border:1px solid var(--wh-modal-border,#dae5f3);border-radius:12px;background:var(--wh-modal-surface,#fff)}
-#editModal .inventory-edit-section-heading{display:flex;gap:11px;align-items:center;margin-bottom:15px}
-#editModal .inventory-edit-section-heading>span{width:36px;height:36px;font-size:14px}
-#editModal .inventory-edit-section-heading h3{font-size:14px;font-weight:800;color:var(--wh-modal-ink,#17345b);margin:0 0 3px}
-#editModal .inventory-edit-section-heading p{font-size:11px;color:var(--wh-modal-muted,#73849e);margin:0}
-#editModal .inventory-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 19px}
-#editModal .inventory-edit-threshold-grid{grid-template-columns:minmax(0,1.65fr) minmax(185px,1fr);align-items:stretch}
-#editModal .inventory-edit-threshold-notice{display:flex;align-items:flex-start;gap:10px;min-width:0;border:1px solid var(--wh-modal-border,#dce8f8);background:var(--wh-modal-subtle,#f5f9ff);padding:13px;border-radius:9px}
-#editModal .inventory-edit-threshold-notice>i{color:#2469d2;font-size:14px;margin-top:2px;flex:none}
-#editModal .inventory-edit-threshold-notice strong{display:block;font-size:12px;font-weight:800;color:var(--wh-modal-ink,#17345b);margin-bottom:5px}
-#editModal .inventory-edit-threshold-notice p{font-size:11px;line-height:1.55;color:var(--wh-modal-muted,#607793);margin:0}
-#editModal .form-group{display:flex;flex-direction:column;gap:5px;min-width:0;margin:0}
-#editModal .form-group label{font-size:12px;font-weight:750;color:var(--wh-modal-ink,#1d395f)}
-#editModal .form-group label em{font-style:normal;color:#dc2626}
-#editModal .form-group input{box-sizing:border-box;width:100%;height:39px;border:1px solid var(--wh-modal-border,#cfdced);border-radius:7px;background:var(--wh-modal-surface,#fff);padding:0 11px;font-size:12px;color:var(--wh-modal-ink,#183254)}
-#editModal .form-group input:focus{outline:2px solid #a8c8ff;outline-offset:1px}
-#editModal .inventory-edit-locked{position:relative}
-#editModal .inventory-edit-locked input{padding-right:34px;background:var(--wh-modal-locked,#eef2f7);color:var(--wh-modal-ink,#2f4768);cursor:default}
-#editModal .inventory-edit-locked i{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--wh-modal-muted,#657b98);font-size:12px;pointer-events:none}
-#editModal .form-group small{font-size:10px;color:var(--wh-modal-muted,#6a819c)}
-#editModal .inventory-edit-onhand{background:var(--wh-modal-heading,#eef5ff);border-radius:9px;padding:11px 13px;display:flex;flex-direction:column;justify-content:center;gap:6px}
-#editModal .inventory-edit-onhand>span{display:flex;justify-content:space-between;align-items:center;color:var(--wh-modal-muted,#496184);font-size:11px}
-#editModal .inventory-edit-onhand strong{font-size:23px;color:var(--wh-modal-ink,#17345e)}
-#editModal .inventory-edit-onhand strong small{font-size:11px}
-#editModal .inventory-edit-onhand p{font-size:10px;line-height:1.4;color:var(--wh-modal-muted,#6b809c);margin:0}
-#editModal .inventory-edit-footer{border-top:1px solid var(--wh-modal-border,#e5edf7);padding:13px 20px;display:flex;justify-content:flex-end;gap:10px;background:var(--wh-modal-surface,#fff)}
-#editModal .inventory-edit-footer .secondary-btn{background:var(--wh-modal-subtle,#f7faff);color:var(--wh-modal-ink,#17345b);border:1px solid var(--wh-modal-border,#d8e3f1)}
-#editModal .inventory-edit-footer button{min-height:37px;padding:0 17px;border-radius:7px;font-size:12px;font-weight:750;cursor:pointer}
-#editModal .inventory-edit-footer .primary-btn{background:#125ce0;color:#fff}
-@media(max-width:700px){#editModal .inventory-edit-header{padding:13px}#editModal .inventory-edit-body{padding:12px}#editModal .inventory-edit-grid,#editModal .inventory-edit-threshold-grid{grid-template-columns:1fr}#editModal .inventory-edit-section{padding:12px}}

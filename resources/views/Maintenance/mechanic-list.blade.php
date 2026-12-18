@@ -1,220 +1,403 @@
 <x-layout.app
-  title="FROMS - Mechanic Availability"
+  title="FROMS - Mechanic List"
   :assets="[
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
     'resources/css/Maintenance/mechanic-list.css',
-    'resources/css/Maintenance/mechanic-availability-enhancement.css',
-    'resources/js/Main-js/sidebar.js',
+    'resources/js/Main-js/sidebar.js'
   ]"
 >
 
   <div class="app">
 
-    <x-layout.sidebar department="Maintenance" />
+    <x-layout.sidebar
+      department="Maintenance"
+      subtitle="Department Module"
+      icon="fa-truck"
+      :items="[
+        ['label' => 'Dashboard', 'route' => 'maintenance-dashboard', 'icon' => 'fa-table-cells-large'],
+        ['label' => 'Job Orders', 'route' => 'job-orders', 'icon' => 'fa-clipboard-list'],
+        ['label' => 'Mechanic List', 'route' => 'mechanic-list', 'icon' => 'fa-bus'],
+        ['label' => 'PMS Scheduling', 'route' => 'PMS-Scheduling', 'icon' => 'fa-calendar-check'],
+        ['label' => 'Purchase Requests', 'route' => 'purchase-requests', 'icon' => 'fa-file-invoice'],
+        ['label' => 'Fuel Reports', 'route' => 'fuel-reports', 'icon' => 'fa-gas-pump'],
+        ['label' => 'Settings', 'route' => 'settings', 'icon' => 'fa-gear'],
+      ]"
+    />
 
-    <main class="main mechanic-page">
+    <main class="main">
 
       <x-layout.topbar
-        title="Mechanic Availability"
-        subtitle="Monitor attendance, availability, and active Job Order assignments"
-        notification-count="0"
+        title="Mechanic List"
+        subtitle="Monitor mechanic availability, assigned jobs, and work history"
+        notification-count="6"
       />
 
-      <section data-ajax-region="summary" class="stats-grid mechanic-stats-grid">
-        <x-ui.summary-card
-          label="Total Mechanics"
-          value="{{ $totalMechanics ?? 0 }}"
-          small="Active mechanic records"
-          icon="fa-users-gear"
-          color="blue"
-        />
+      {{-- SUMMARY CARDS --}}
+      <section class="stats-grid">
 
-        <x-ui.summary-card
-          label="Available"
-          value="{{ $availableMechanics ?? 0 }}"
-          small="Present or late without active JO"
-          icon="fa-user-check"
-          color="green"
-        />
-
-        <x-ui.summary-card
-          label="Not Available"
-          value="{{ $notAvailableMechanics ?? 0 }}"
-          small="Absent, on leave, or no attendance"
-          icon="fa-user-clock"
-          color="red"
-        />
-
-        <x-ui.summary-card
-          label="Working"
-          value="{{ $onDutyMechanics ?? 0 }}"
-          small="Repair started; parts issued if required"
-          icon="fa-screwdriver-wrench"
-          color="blue"
-        />
-      </section>
-
-      <section data-ajax-region="records" class="table-card mechanic-list-card mechanic-table-card">
-
-        <div class="availability-header">
-          <div class="availability-heading">
-            <span class="availability-heading-icon">
-              <i class="fa-solid fa-users-gear"></i>
-            </span>
-
-            <div>
-              <h2>Mechanic Availability Board</h2>
-              <p>Live attendance from Operation combined with active Maintenance Job Orders.</p>
-            </div>
+        <div class="stat-card">
+          <div class="stat-icon blue">
+            <i class="fa-solid fa-users-gear"></i>
           </div>
 
-          <span class="availability-live-badge">Live assignment status</span>
+          <div>
+            <p>Total Mechanics</p>
+            <h2>30</h2>
+            <small>All mechanics</small>
+          </div>
+
+          <i class="fa-solid fa-chevron-right arrow"></i>
         </div>
 
-        <x-ui.table-toolbar action="{{ route('mechanic-list') }}" search-label="Search Mechanic Availability" search-placeholder="Search mechanic, JO, bus, maintenance type, or issue..." :filter-count="(int) (request()->filled('date_filter') && request('date_filter') !== 'All Dates') + (int) (request()->filled('availability') && request('availability') !== 'All Types')" filter-title="Filter Mechanic Availability" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'employment_status' => 'Employment Status']" default-sort="mechanic_name">
-          <x-slot:filters>
-            <x-ui.table-toolbar-field label="Date Range" name="date_filter" default="All Dates">@foreach(['All Dates','Today','This Week'] as $dateFilter)<option value="{{ $dateFilter }}" @selected(request('date_filter', 'All Dates') === $dateFilter)>{{ $dateFilter }}</option>@endforeach</x-ui.table-toolbar-field>
-            <x-ui.table-toolbar-field label="Availability" name="availability" default="All Types"><option value="All Types">All Availability</option><option value="Available" @selected(request('availability') === 'Available')>Available</option><option value="Assigned" @selected(request('availability') === 'Assigned')>Assigned</option><option value="Waiting for Parts" @selected(request('availability') === 'Waiting for Parts')>Waiting for Parts</option><option value="Working" @selected(request('availability') === 'Working')>Working</option><option value="Not Available" @selected(request('availability') === 'Not Available')>Not Available</option></x-ui.table-toolbar-field>
-          </x-slot:filters>
-        </x-ui.table-toolbar>
+        <div class="stat-card">
+          <div class="stat-icon green">
+            <i class="fa-solid fa-user-check"></i>
+          </div>
 
-        <div class="table-wrap mechanic-availability-table-wrap gct-master-scroll-10" role="region" tabindex="0" aria-label="Mechanic Availability records, scrollable">
-          <table class="mechanic-attendance-style-table">
-            <colgroup>
-              <col style="width: 11%">
-              <col style="width: 18%">
-              <col style="width: 24%">
-              <col style="width: 10%">
-              <col style="width: 8%">
-              <col style="width: 8%">
-              <col style="width: 9%">
-              <col style="width: 12%">
-            </colgroup>
+          <div>
+            <p>Available Mechanics</p>
+            <h2>8</h2>
+            <small>Ready for assignment</small>
+          </div>
+
+          <i class="fa-solid fa-chevron-right arrow"></i>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon red">
+            <i class="fa-solid fa-user-clock"></i>
+          </div>
+
+          <div>
+            <p>Not Available</p>
+            <h2>15</h2>
+            <small>Currently assigned</small>
+          </div>
+
+          <i class="fa-solid fa-chevron-right arrow"></i>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon yellow">
+            <i class="fa-solid fa-clipboard-check"></i>
+          </div>
+
+          <div>
+            <p>Jobs Done Today</p>
+            <h2>3</h2>
+            <small>Completed jobs</small>
+          </div>
+
+          <i class="fa-solid fa-chevron-right arrow"></i>
+        </div>
+
+      </section>
+
+      {{-- MECHANIC LIST --}}
+      <section class="table-card">
+
+        <div class="section-header">
+          <div>
+            <h2>Mechanic List</h2>
+            <p>Monitor mechanic availability, assigned job orders, and working status</p>
+          </div>
+        </div>
+
+        <div class="toolbar mechanic-toolbar">
+          <div class="search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" placeholder="Search mechanic name or availability...">
+          </div>
+
+          <div class="filter-group">
+            <label>Date</label>
+            <select>
+              <option>Month Dates</option>
+              <option>Today</option>
+              <option>This Week</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label>Status</label>
+            <select>
+              <option>All Types</option>
+              <option>Available</option>
+              <option>Not Available</option>
+            </select>
+          </div>
+
+          <button class="primary-btn" type="button">
+            <i class="fa-solid fa-plus"></i>
+            New Mechanic
+          </button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Mechanic</th>
-                <th>Assigned Job</th>
-                <th>Date</th>
-                <th>Time-In</th>
-                <th>Time-Out</th>
-                <th>Attendance</th>
+                <th>Name</th>
                 <th>Availability</th>
+                <th>Job Order</th>
+                <th>Time Started</th>
+                <th>Time Ended</th>
+                <th>Duration</th>
+                <th>Date</th>
+                <th>Actions</th>
               </tr>
             </thead>
 
             <tbody>
-              @forelse($mechanics as $mechanic)
-                @php
-                  $activeJob = $mechanic->active_job;
-                  $effectiveStatus = $mechanic->status;
-                  $assignmentStatus = $mechanic->assignment_status ?? 'Not Available';
-                  $statusClass = strtolower(str_replace([' ', '/'], ['-', '-'], $effectiveStatus));
-                  $initials = collect(explode(' ', $mechanic->mechanic_name))
-                    ->filter()
-                    ->take(2)
-                    ->map(fn ($part) => strtoupper(substr($part, 0, 1)))
-                    ->implode('');
-                @endphp
+              <tr>
+                <td>Priya Nair</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Engine Oil Filter</td>
+                <td>9:00 AM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 5, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                <tr class="{{ $assignmentStatus === 'Working' ? 'row-on-duty' : '' }}">
-                  <td>
-                    <x-ui.id-badge :value="$mechanic->mechanic_id" size="small" tone="neutral" class="mechanic-id-pill" />
-                  </td>
+              <tr>
+                <td>Leo Fernandez</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Brake System Repair</td>
+                <td>10:00 AM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 4, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                  <td>
-                    <div class="mechanic-profile-cell">
-                      <span class="mechanic-avatar">{{ $initials }}</span>
+              <tr>
+                <td>Joshua Garcia</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Suspension Repair</td>
+                <td>11:00 AM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                      <div class="mechanic-profile-meta">
-                        <strong>{{ $mechanic->mechanic_name }}</strong>
-                        <small>Mechanic</small>
-                      </div>
-                    </div>
-                  </td>
+              <tr>
+                <td>Biboy Enriquez</td>
+                <td><span class="badge available">Available</span></td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                  <td>
-                    @if($activeJob)
-                      <div class="assigned-job-card">
-                        <div class="assigned-job-top">
-                          <span class="assigned-job-number">
-                            <i class="fa-solid fa-clipboard-list"></i>
-                            {{ $activeJob->job_order_no }}
-                          </span>
+              <tr>
+                <td>Jose Dimaano</td>
+                <td><span class="badge available">Available</span></td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                          <x-ui.status-badge :status="$activeJob->display_status" class="assigned-job-state" />
-                        </div>
+              <tr>
+                <td>Leo De Ocampo</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Suspension Repair</td>
+                <td>12:00 PM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                        <div class="assigned-job-main">
-                          <span>{{ $activeJob->maintenance_type }}</span>
-                          <span class="dot">•</span>
-                          <span class="bus-badge-pill"><i class="fa-solid fa-bus"></i> {{ $activeJob->bus_no }}</span>
-                        </div>
+              <tr>
+                <td>Rowell Latido</td>
+                <td><span class="badge available">Available</span></td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                        <span class="assigned-job-issue" title="{{ $activeJob->problem_issue }}">
-                          {{ $activeJob->problem_issue ?: 'No issue description provided.' }}
-                        </span>
-                      </div>
-                    @elseif($mechanic->assigned_job)
-                      <div class="assigned-job-card">
-                        <div class="assigned-job-main">
-                          <i class="fa-solid fa-wrench"></i>
-                          <span>{{ $mechanic->assigned_job }}</span>
-                        </div>
-                        <span class="assigned-job-issue">Recorded from attendance</span>
-                      </div>
-                    @else
-                      <span class="no-assignment">
-                        <i class="fa-solid fa-circle-check"></i>
-                        Available for assignment
-                      </span>
-                    @endif
-                  </td>
+              <tr>
+                <td>Cardo Balba</td>
+                <td><span class="badge available">Available</span></td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                  <td class="{{ $mechanic->attendance_date ? 'mechanic-date-cell' : 'empty' }}">
-                    @if($mechanic->attendance_date)
-                      <span class="mechanic-date-value">
-                        {{ $mechanic->attendance_date->format('M d, Y') }}
-                      </span>
-                    @else
-                      —
-                    @endif
-                  </td>
+              <tr>
+                <td>Richard Mendoza</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Flat Tire Repair</td>
+                <td>12:00 PM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
 
-                  <td>
-                    <div class="time-cell">
-                      <strong>{{ $mechanic->time_in ? \Carbon\Carbon::parse($mechanic->time_in)->format('h:i A') : '—' }}</strong>
-                      <small>Time in</small>
-                    </div>
-                  </td>
-
-                  <td>
-                    <div class="time-cell">
-                      <strong>{{ $mechanic->time_out ? \Carbon\Carbon::parse($mechanic->time_out)->format('h:i A') : '—' }}</strong>
-                      <small>Time out</small>
-                    </div>
-                  </td>
-
-                  <td>
-                    <x-ui.status-badge :status="$effectiveStatus" class="attendance-badge {{ $statusClass }}" />
-                  </td>
-                  <td><x-ui.status-badge :status="$assignmentStatus" class="mechanic-availability-status-box" /></td>
-                </tr>
-              @empty
-                <x-ui.empty-row
-                  colspan="8"
-                  icon="fa-wrench"
-                  message="No Mechanic Records Found"
-                  description="No mechanics match your search or availability filter."
-                />
-              @endforelse
+              <tr>
+                <td>Juan Del Mundo</td>
+                <td><span class="badge not-available">Not Available</span></td>
+                <td>Engine Oil Filter</td>
+                <td>12:00 PM</td>
+                <td>--:--</td>
+                <td>--:--</td>
+                <td>Apr 3, 2026</td>
+                <td>
+                  <div class="actions">
+                    <button type="button" class="edit"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="delete"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
 
-        <x-ui.table-footer :items="$mechanics" />
       </section>
+
+      {{-- JOB HISTORY --}}
+      <section class="table-card history-card">
+
+        <div class="section-header">
+          <div>
+            <h2>Job History</h2>
+            <p>Completed work records and mechanic service history</p>
+          </div>
+        </div>
+
+        <div class="toolbar mechanic-toolbar">
+          <div class="search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" placeholder="Search mechanic name or job order...">
+          </div>
+
+          <div class="filter-group">
+            <label>Date</label>
+            <select>
+              <option>Month Dates</option>
+              <option>Today</option>
+              <option>This Week</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label>Type</label>
+            <select>
+              <option>All Types</option>
+              <option>PMS</option>
+              <option>Repair</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Job Order</th>
+                <th>Time Started</th>
+                <th>Time Ended</th>
+                <th>Duration</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              <tr>
+                <td>Priya Nair</td>
+                <td>Engine Oil Filter</td>
+                <td>9:00 AM</td>
+                <td>11:00 AM</td>
+                <td>2 hrs</td>
+                <td>Apr 5, 2026</td>
+              </tr>
+
+              <tr>
+                <td>Leo Fernandez</td>
+                <td>Brake System Repair</td>
+                <td>10:00 AM</td>
+                <td>4:00 PM</td>
+                <td>6 hrs</td>
+                <td>Apr 4, 2026</td>
+              </tr>
+
+              <tr>
+                <td>Joshua Garcia</td>
+                <td>Suspension Repair</td>
+                <td>11:00 AM</td>
+                <td>5:00 PM</td>
+                <td>6 hrs</td>
+                <td>Apr 3, 2026</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+      </section>
+
     </main>
+
   </div>
+
 </x-layout.app>

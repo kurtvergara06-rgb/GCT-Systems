@@ -1,52 +1,42 @@
 @props([
-    'status' => '',
-    'type' => 'default',
-    'class' => '',
-    'icon' => null,
-    'label' => null,
-    'showIcon' => true,
+  'status' => '',
+  'type' => 'default', // purchase, inventory, user, job, default
+  'class' => '',
 ])
 
 @php
-    $presentation = \App\Support\StatusBadge::resolve($status, $type);
-    $statusKey = $presentation['key'];
-    $statusTone = $presentation['tone'];
-    $statusIcon = $icon ?: $presentation['icon'];
-    $displayValue = $label ?: $presentation['label'];
-    $renderIcon = $showIcon;
-    $statusData = $statusTone;
-
-    if ($type === 'user') {
-        $userStatuses = ['active', 'inactive', 'pending'];
-        $isUserStatus = in_array($statusKey, $userStatuses, true);
-        $badgeClass = ($isUserStatus ? 'status-pill ' : 'role-pill ') . $statusKey;
-        $renderIcon = $isUserStatus && $showIcon;
-        $statusData = $isUserStatus ? $statusTone : $statusKey;
-    } else {
-        $badgeClass = 'badge';
-
-        if ($type !== 'default') {
-            $badgeClass .= ' ' . $type . '-badge';
-        }
-
-        if ($statusKey) {
-            $badgeClass .= ' ' . $statusKey;
-        }
-    }
-
-    if ($class) {
-        $badgeClass .= ' ' . $class;
-    }
+  /**
+   * Status Badge Component - Reusable status display badge
+   * 
+   * Automatically converts status strings to CSS classes:
+   * "Submitted" → "submitted"
+   * "For Purchase" → "for-purchase"
+   * "Picked Up" → "picked-up"
+   * etc.
+   */
+  
+  // Convert status to CSS class
+  $statusClass = strtolower(str_replace([' ', '/'], ['-', '-'], $status ?? ''));
+  
+  // Build badge class
+  $badgeClass = 'badge';
+  
+  // Add type-specific class
+  if ($type !== 'default') {
+    $badgeClass .= ' ' . $type . '-badge';
+  }
+  
+  // Add status-specific class
+  if ($statusClass) {
+    $badgeClass .= ' ' . $statusClass;
+  }
+  
+  // Add custom classes
+  if ($class) {
+    $badgeClass .= ' ' . $class;
+  }
 @endphp
 
-<span {{ $attributes->merge([
-    'class' => $badgeClass,
-    'data-ui-component' => 'status-badge',
-    'data-status' => $statusData,
-    'data-status-key' => $statusKey,
-]) }}>
-    @if($renderIcon)
-        <i class="fa-solid {{ $statusIcon }} status-badge__icon" aria-hidden="true"></i>
-    @endif
-    <span class="status-badge__label">{{ $displayValue }}</span>
+<span class="{{ $badgeClass }}" {{ $attributes }}>
+  {{ $status ?: 'Unknown' }}
 </span>
