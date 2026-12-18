@@ -3,14 +3,20 @@
 namespace App\Http\Controllers\Maintenance;
 
 use App\Http\Controllers\Controller;
+use App\Models\Maintenance\Bus;
+use App\Models\Admin\GpsTripRecord;
 use App\Models\Maintenance\JobOrder;
 use App\Models\Maintenance\PurchaseRequest;
+use App\Models\Maintenance\PmsSchedule;
 use App\Models\Operation\MechanicAttendance;
 use App\Services\PartParser;
+use App\Traits\SystemDataUpdateBroadcaster;
 use Illuminate\Http\Request;
 
 class JobOrderController extends Controller
 {
+    use SystemDataUpdateBroadcaster;
+
     private PartParser $partParser;
 
     public function __construct(PartParser $partParser)
@@ -37,7 +43,10 @@ class JobOrderController extends Controller
             });
         }
 
-        if ($request->filled('part_status') && $request->part_status !== 'All Part Statuses') {
+        if (
+            $request->filled('part_status') &&
+            $request->part_status !== 'All Part Statuses'
+        ) {
             if ($request->part_status === 'No Parts Needed') {
                 $query->where(function ($q) {
                     $q->whereNull('part_needed')
@@ -49,7 +58,10 @@ class JobOrderController extends Controller
             }
         }
 
-        if ($request->filled('maintenance_type') && $request->maintenance_type !== 'All Types') {
+        if (
+            $request->filled('maintenance_type') &&
+            $request->maintenance_type !== 'All Types'
+        ) {
             $query->where('maintenance_type', $request->maintenance_type);
         }
 
@@ -59,7 +71,9 @@ class JobOrderController extends Controller
             ->withQueryString();
 
         $onHold = JobOrder::where('status', 'On Hold')->count();
+
         $onGoing = JobOrder::where('status', 'On Going')->count();
+
         $completed = JobOrder::where('status', 'Completed')->count();
 
         $needParts = JobOrder::query()
@@ -90,6 +104,24 @@ class JobOrderController extends Controller
             ->orderBy('mechanic_name')
             ->get();
 
+        /*
+        |--------------------------------------------------------------------------
+        | Bus Master List
+        |--------------------------------------------------------------------------
+        | Only Active buses can be selected when creating or editing
+        | a Job Order.
+        */
+        $buses = Bus::query()
+            ->where('status', 'Active')
+            ->orderBy('bus_no')
+            ->get();
+
+        $pmsCreate = null;
+
+        if ($request->boolean('create_pms') && $request->filled('pms_schedule_id')) {
+            $pmsCreate = PmsSchedule::find($request->integer('pms_schedule_id'));
+        }
+
         return view('Maintenance.job-order', compact(
             'jobOrders',
             'onHold',
@@ -98,14 +130,39 @@ class JobOrderController extends Controller
             'needParts',
             'nextJobOrderNo',
             'availableMechanics',
-            'allMechanics'
+            'allMechanics',
+            'buses',
+            'pmsCreate'
         ));
+    }
+
+    public function availableMechanics()
+    {
+        $assignedActiveMechanics = JobOrder::query()
+            ->where('status', '!=', 'Completed')
+            ->whereNotNull('assigned_mechanic')
+            ->where('assigned_mechanic', '!=', '')
+            ->pluck('assigned_mechanic')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $mechanics = MechanicAttendance::query()
+            ->where('status', 'Present')
+            ->whereNotIn('mechanic_name', $assignedActiveMechanics)
+            ->orderBy('mechanic_name')
+            ->get([
+                'id',
+                'mechanic_name',
+            ]);
+
+        return response()->json($mechanics);
     }
 
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'bus_no' => 'required|string|max:255',
+            'bus_no' => 'required|string|exists:buses,bus_no',
             'problem_issue' => 'required|string',
             'maintenance_type' => 'required|string|max:255',
             'assigned_mechanic' => 'nullable|string|max:255',
@@ -113,16 +170,57 @@ class JobOrderController extends Controller
             'parts.*.name' => 'nullable|string|max:255',
             'parts.*.quantity' => 'nullable|integer|min:1',
             'parts.*.unit' => 'nullable|string|max:50',
+            'pms_schedule_id' => 'nullable|integer|exists:pms_schedules,id',
         ]);
 
         $assignedMechanic = $validated['assigned_mechanic'] ?? null;
-        $parts = $this->partParser->normalizePartsInput($request->parts ?? []);
-        $partNeeded = count($parts) > 0 ? $this->partParser->formatParts($parts) : null;
+
+        $pmsSchedule = null;
+
+        if (! empty($validated['pms_schedule_id'])) {
+            $pmsSchedule = PmsSchedule::findOrFail($validated['pms_schedule_id']);
+
+            if ($validated['bus_no'] !== $pmsSchedule->bus_no) {
+                return redirect()
+                    ->back()
+                    ->withInput()
+                    ->with('error', 'The selected bus does not match the PMS schedule.');
+            }
+
+            if ($validated['maintenance_type'] !== 'PMS') {
+                return redirect()
+                    ->back()
+                    ->withInput()
+                    ->with('error', 'A PMS schedule can only create a PMS Job Order.');
+            }
+
+            $hasActivePmsJobOrder = JobOrder::query()
+                ->where('pms_schedule_id', $pmsSchedule->id)
+                ->where('status', '!=', 'Completed')
+                ->exists();
+
+            if ($hasActivePmsJobOrder) {
+                return redirect()
+                    ->route('PMS-Scheduling')
+                    ->with('error', 'This PMS schedule already has an active Job Order.');
+            }
+        }
+
+        $parts = $this->partParser->normalizePartsInput(
+            $request->parts ?? []
+        );
+
+        $partNeeded = count($parts) > 0
+            ? $this->partParser->formatParts($parts)
+            : null;
 
         $status = 'On Hold';
 
         if ($assignedMechanic) {
-            $mechanic = MechanicAttendance::where('mechanic_name', $assignedMechanic)->first();
+            $mechanic = MechanicAttendance::where(
+                'mechanic_name',
+                $assignedMechanic
+            )->first();
 
             if (! $mechanic) {
                 return redirect()
@@ -131,7 +229,10 @@ class JobOrderController extends Controller
                     ->with('error', 'Selected mechanic was not found.');
             }
 
-            $hasActiveJobOrder = JobOrder::where('assigned_mechanic', $assignedMechanic)
+            $hasActiveJobOrder = JobOrder::where(
+                'assigned_mechanic',
+                $assignedMechanic
+            )
                 ->where('status', '!=', 'Completed')
                 ->exists();
 
@@ -155,18 +256,35 @@ class JobOrderController extends Controller
             'start_date' => now(),
             'completion_date' => null,
             'status' => $status,
-            'part_status' => $partNeeded ? 'Not Requested' : 'No Parts Needed',
+            'part_status' => $partNeeded
+                ? 'Not Requested'
+                : 'No Parts Needed',
         ]);
+
+        if ($pmsSchedule) {
+            $jobOrder->pms_schedule_id = $pmsSchedule->id;
+            $jobOrder->save();
+        }
 
         if ($assignedMechanic) {
             $this->setMechanicStatus($assignedMechanic, 'On Duty');
         }
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'JobOrder',
+            'created',
+            $jobOrder->id,
+            'A job order was created.'
+        );
+
         return redirect()
             ->back()
-            ->with('success', $jobOrder->status === 'On Hold'
-                ? 'Job order created and placed on hold because no mechanic was assigned.'
-                : 'Job order created successfully.'
+            ->with(
+                'success',
+                $jobOrder->status === 'On Hold'
+                    ? 'Job order created and placed on hold because no mechanic was assigned.'
+                    : 'Job order created successfully.'
             );
     }
 
@@ -178,9 +296,27 @@ class JobOrderController extends Controller
                 ->with('error', 'Completed job orders can only be viewed.');
         }
 
+        if (in_array($jobOrder->part_status, [
+            'Approved',
+            'For Purchase',
+            'Ordered',
+            'For Pick-up',
+            'For Delivery',
+            'Delivered',
+            'Picked Up',
+            'Issued',
+        ], true)) {
+            return redirect()
+                ->back()
+                ->with(
+                    'error',
+                    'This Job Order can no longer be edited because its Purchase Request is already approved or being processed.'
+                );
+        }
+
         $validated = $request->validate([
             'job_order_no' => 'required|string|max:255|unique:job_orders,job_order_no,' . $jobOrder->id,
-            'bus_no' => 'required|string|max:255',
+            'bus_no' => 'required|string|exists:buses,bus_no',
             'problem_issue' => 'required|string',
             'maintenance_type' => 'required|string|max:255',
             'assigned_mechanic' => 'nullable|string|max:255',
@@ -195,7 +331,10 @@ class JobOrderController extends Controller
         $newMechanic = $validated['assigned_mechanic'] ?? null;
 
         if ($newMechanic && $oldMechanic !== $newMechanic) {
-            $mechanic = MechanicAttendance::where('mechanic_name', $newMechanic)->first();
+            $mechanic = MechanicAttendance::where(
+                'mechanic_name',
+                $newMechanic
+            )->first();
 
             if (! $mechanic) {
                 return redirect()
@@ -204,7 +343,10 @@ class JobOrderController extends Controller
                     ->with('error', 'Selected mechanic was not found.');
             }
 
-            $hasActiveJobOrder = JobOrder::where('assigned_mechanic', $newMechanic)
+            $hasActiveJobOrder = JobOrder::where(
+                'assigned_mechanic',
+                $newMechanic
+            )
                 ->where('status', '!=', 'Completed')
                 ->where('id', '!=', $jobOrder->id)
                 ->exists();
@@ -217,13 +359,22 @@ class JobOrderController extends Controller
             }
         }
 
-        $parts = $this->partParser->normalizePartsInput($request->parts ?? []);
-        $partNeeded = count($parts) > 0 ? $this->partParser->formatParts($parts) : null;
+        $parts = $this->partParser->normalizePartsInput(
+            $request->parts ?? []
+        );
+
+        $partNeeded = count($parts) > 0
+            ? $this->partParser->formatParts($parts)
+            : null;
+
         $partStatus = $jobOrder->part_status;
 
         if (! $partNeeded) {
             $partStatus = 'No Parts Needed';
-        } elseif (! $partStatus || in_array($partStatus, ['Unknown', 'No Parts Needed'], true)) {
+        } elseif (
+            ! $partStatus ||
+            in_array($partStatus, ['Unknown', 'No Parts Needed'], true)
+        ) {
             $partStatus = 'Not Requested';
         }
 
@@ -246,6 +397,14 @@ class JobOrderController extends Controller
             'part_status' => $partStatus,
         ]);
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'JobOrder',
+            'updated',
+            $jobOrder->id,
+            'A job order was updated.'
+        );
+
         if ($oldMechanic && $oldMechanic !== $newMechanic) {
             $this->setMechanicStatus($oldMechanic, 'Present');
         }
@@ -264,54 +423,63 @@ class JobOrderController extends Controller
         if (empty($jobOrder->part_needed)) {
             return redirect()
                 ->back()
-                ->with('error', 'Cannot create PR because this job order has no parts needed.');
+                ->with(
+                    'error',
+                    'Cannot create PR because this job order has no parts needed.'
+                );
         }
 
         if ($jobOrder->status === 'Completed') {
             return redirect()
                 ->back()
-                ->with('error', 'Cannot create PR because this job order is already completed.');
+                ->with(
+                    'error',
+                    'Cannot create PR because this job order is already completed.'
+                );
         }
 
-        if (! in_array($jobOrder->part_status, [null, 'Not Requested', 'Rejected'], true)) {
+        if (! in_array(
+            $jobOrder->part_status,
+            [null, 'Not Requested', 'Rejected'],
+            true
+        )) {
             return redirect()
                 ->back()
-                ->with('error', 'This job order already has an active purchase request.');
+                ->with(
+                    'error',
+                    'This job order already has an active purchase request.'
+                );
         }
 
-        $hasActivePr = PurchaseRequest::where('job_order_no', $jobOrder->job_order_no)
+        $hasActivePr = PurchaseRequest::where(
+            'job_order_no',
+            $jobOrder->job_order_no
+        )
             ->whereNotIn('status', ['Rejected', 'Issued'])
             ->exists();
 
         if ($hasActivePr) {
             return redirect()
                 ->back()
-                ->with('error', 'This job order already has an active purchase request.');
+                ->with(
+                    'error',
+                    'This job order already has an active purchase request.'
+                );
         }
 
         $parts = $this->partParser->parsePartText($jobOrder->part_needed);
+
         $parsedParts = [
             'item' => $this->partParser->formatParts($parts),
             'quantity' => $this->partParser->calculateTotalQuantity($parts),
         ];
 
-        PurchaseRequest::create([
+        $purchaseRequest = PurchaseRequest::create([
             'pr_no' => $this->generatePrNo(),
             'job_order_no' => $jobOrder->job_order_no,
             'bus_no' => $jobOrder->bus_no,
-
-            /*
-             * IMPORTANT:
-             * Keep the same format from JO:
-             * Engine Oil - Qty: 2 liter, Oil Filter - Qty: 4 liter
-             */
             'item' => $parsedParts['item'],
-
-            /*
-             * Quantity is still total quantity for summary/table.
-             */
             'quantity' => $parsedParts['quantity'],
-
             'status' => 'Submitted',
             'remarks' => 'Created from Job Order ' . $jobOrder->job_order_no,
             'date_requested' => now(),
@@ -320,6 +488,22 @@ class JobOrderController extends Controller
         $jobOrder->update([
             'part_status' => 'Submitted',
         ]);
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'created',
+            $purchaseRequest->id,
+            'A purchase request was created from a job order.'
+        );
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'JobOrder',
+            'status_updated',
+            $jobOrder->id,
+            'Job order part status was updated to Submitted.'
+        );
 
         return redirect()
             ->back()
@@ -337,13 +521,126 @@ class JobOrderController extends Controller
         if ($jobOrder->status === 'On Hold') {
             return redirect()
                 ->back()
-                ->with('error', 'This job order cannot be finished because it is currently on hold.');
+                ->with(
+                    'error',
+                    'This job order cannot be finished because it is currently on hold.'
+                );
         }
 
         if (! $this->canFinishWithPartStatus($jobOrder)) {
             return redirect()
                 ->back()
-                ->with('error', 'This job order cannot be finished yet. The part status must be Issued or Rejected first.');
+                ->with(
+                    'error',
+                    'This job order cannot be finished yet. The part status must be Issued or Rejected first.'
+                );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | PMS RESET AFTER COMPLETION
+        |--------------------------------------------------------------------------
+        | A PMS Job Order updates both:
+        | - pms_schedules
+        | - buses (Bus Master List)
+        |--------------------------------------------------------------------------
+        */
+        if ($jobOrder->maintenance_type === 'PMS') {
+            if (! $jobOrder->pms_schedule_id) {
+                return redirect()
+                    ->back()
+                    ->with(
+                        'error',
+                        'This PMS Job Order is not linked to a PMS schedule.'
+                    );
+            }
+
+            $pmsSchedule = PmsSchedule::find($jobOrder->pms_schedule_id);
+
+            if (! $pmsSchedule) {
+                return redirect()
+                    ->back()
+                    ->with(
+                        'error',
+                        'The linked PMS schedule was not found.'
+                    );
+            }
+
+            $bus = Bus::whereRaw(
+                'UPPER(TRIM(bus_no)) = ?',
+                [strtoupper(trim($jobOrder->bus_no))]
+            )->first();
+
+            if (! $bus) {
+                return redirect()
+                    ->back()
+                    ->with(
+                        'error',
+                        'The matching bus was not found in Bus Master List.'
+                    );
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Get the latest PROCESSED GPS mileage directly.
+            |--------------------------------------------------------------------------
+            | Bus Master List may not yet have latest_gps_km, so PMS must not
+            | fall back to 0.00 when the Job Order is completed.
+            */
+            $latestGps = GpsTripRecord::query()
+                ->whereRaw(
+                    'UPPER(TRIM(bus_no)) = ?',
+                    [strtoupper(trim($jobOrder->bus_no))]
+                )
+                ->whereNotNull('mileage_km')
+                ->whereHas('batchUpload', function ($query) {
+                    $query->where('status', 'Processed');
+                })
+                ->orderByDesc('beginning_at')
+                ->orderByDesc('id')
+                ->first();
+
+            $completedPmsKm = $latestGps
+                ? (float) $latestGps->mileage_km
+                : ($bus->latest_gps_km !== null
+                    ? (float) $bus->latest_gps_km
+                    : (float) $pmsSchedule->last_pms_km);
+
+            $intervalKm = (float) $pmsSchedule->pms_interval_km;
+
+            if ($intervalKm <= 0) {
+                $intervalKm = 5000;
+            }
+
+            $nextPmsKm = $completedPmsKm + $intervalKm;
+
+            $pmsSchedule->update([
+                'last_pms_km' => $completedPmsKm,
+                'pms_interval_km' => $intervalKm,
+                'next_pms_km' => $nextPmsKm,
+            ]);
+
+            $busUpdateData = [
+                'last_pms_km' => $completedPmsKm,
+                'pms_interval_km' => $intervalKm,
+                'next_pms_km' => $nextPmsKm,
+            ];
+
+            if ($latestGps) {
+                $busUpdateData['latest_gps_km'] = $completedPmsKm;
+                $busUpdateData['latest_gps_at'] = $latestGps->beginning_at
+                    ?? $latestGps->created_at;
+            }
+
+            $bus->update($busUpdateData);
+
+            $this->broadcastSystemDataUpdated(
+                'Operation',
+                'Bus',
+                'updated',
+                $bus->id,
+                'A completed PMS Job Order updated the bus PMS mileage.'
+            );
         }
 
         $jobOrder->update([
@@ -351,7 +648,18 @@ class JobOrderController extends Controller
             'status' => 'Completed',
         ]);
 
-        $this->setMechanicStatus($jobOrder->assigned_mechanic, 'Present');
+        $this->setMechanicStatus(
+            $jobOrder->assigned_mechanic,
+            'Present'
+        );
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'JobOrder',
+            'status_updated',
+            $jobOrder->id,
+            'A job order was marked as completed.'
+        );
 
         return redirect()
             ->back()
@@ -360,6 +668,7 @@ class JobOrderController extends Controller
 
     public function destroy(JobOrder $jobOrder)
     {
+        $jobOrderId = $jobOrder->id;
         $assignedMechanic = $jobOrder->assigned_mechanic;
 
         $jobOrder->delete();
@@ -368,21 +677,33 @@ class JobOrderController extends Controller
             $this->setMechanicStatus($assignedMechanic, 'Present');
         }
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'JobOrder',
+            'deleted',
+            $jobOrderId,
+            'A job order was deleted.'
+        );
+
         return redirect()
             ->back()
             ->with('success', 'Job order deleted successfully.');
     }
 
-    private function setMechanicStatus(?string $mechanicName, string $status): void
-    {
+    private function setMechanicStatus(
+        ?string $mechanicName,
+        string $status
+    ): void {
         if (! $mechanicName) {
             return;
         }
 
-        MechanicAttendance::where('mechanic_name', $mechanicName)
-            ->update([
-                'status' => $status,
-            ]);
+        MechanicAttendance::where(
+            'mechanic_name',
+            $mechanicName
+        )->update([
+            'status' => $status,
+        ]);
     }
 
     private function canFinishWithPartStatus(JobOrder $jobOrder): bool
@@ -391,14 +712,22 @@ class JobOrderController extends Controller
             return true;
         }
 
-        return in_array($jobOrder->part_status, ['Issued', 'Rejected'], true);
+        return in_array(
+            $jobOrder->part_status,
+            ['Issued', 'Rejected'],
+            true
+        );
     }
 
     private function generateJobOrderNo(): string
     {
         $year = now()->format('Y');
 
-        $lastJobOrder = JobOrder::where('job_order_no', 'like', "JO-{$year}-%")
+        $lastJobOrder = JobOrder::where(
+            'job_order_no',
+            'like',
+            "JO-{$year}-%"
+        )
             ->orderByDesc('id')
             ->first();
 
@@ -406,14 +735,30 @@ class JobOrderController extends Controller
             return "JO-{$year}-0001";
         }
 
-        preg_match('/JO-' . $year . '-(\d+)/', $lastJobOrder->job_order_no, $matches);
+        preg_match(
+            '/JO-' . $year . '-(\d+)/',
+            $lastJobOrder->job_order_no,
+            $matches
+        );
 
         $nextNumber = (isset($matches[1]) ? (int) $matches[1] : 0) + 1;
-        $newJobOrderNo = 'JO-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+        $newJobOrderNo = 'JO-' . $year . '-' . str_pad(
+            $nextNumber,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
 
         while (JobOrder::where('job_order_no', $newJobOrderNo)->exists()) {
             $nextNumber++;
-            $newJobOrderNo = 'JO-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+            $newJobOrderNo = 'JO-' . $year . '-' . str_pad(
+                $nextNumber,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
         }
 
         return $newJobOrderNo;
@@ -423,7 +768,11 @@ class JobOrderController extends Controller
     {
         $year = now()->format('Y');
 
-        $lastPr = PurchaseRequest::where('pr_no', 'like', "PR-{$year}-%")
+        $lastPr = PurchaseRequest::where(
+            'pr_no',
+            'like',
+            "PR-{$year}-%"
+        )
             ->orderByDesc('id')
             ->first();
 
@@ -431,18 +780,32 @@ class JobOrderController extends Controller
             return "PR-{$year}-0001";
         }
 
-        preg_match('/PR-' . $year . '-(\d+)/', $lastPr->pr_no, $matches);
+        preg_match(
+            '/PR-' . $year . '-(\d+)/',
+            $lastPr->pr_no,
+            $matches
+        );
 
         $nextNumber = (isset($matches[1]) ? (int) $matches[1] : 0) + 1;
-        $newPrNo = 'PR-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+        $newPrNo = 'PR-' . $year . '-' . str_pad(
+            $nextNumber,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
 
         while (PurchaseRequest::where('pr_no', $newPrNo)->exists()) {
             $nextNumber++;
-            $newPrNo = 'PR-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+            $newPrNo = 'PR-' . $year . '-' . str_pad(
+                $nextNumber,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
         }
 
         return $newPrNo;
     }
-
-
 }

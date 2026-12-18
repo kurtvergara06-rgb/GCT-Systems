@@ -6,11 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Models\Maintenance\JobOrder;
 use App\Models\Maintenance\PurchaseRequest;
 use App\Services\PartParser;
+use App\Traits\SystemDataUpdateBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class PurchaseRequestController extends Controller
 {
+    use SystemDataUpdateBroadcaster;
+
     private array $statuses = [
         'Submitted',
         'Approved',
@@ -34,7 +37,7 @@ class PurchaseRequestController extends Controller
     private function canApprovePurchaseRequest(): bool
     {
         if (! Auth::check()) {
-        return false;
+            return false;
         }
 
         $user = Auth::user();
@@ -42,10 +45,6 @@ class PurchaseRequestController extends Controller
         $role = strtolower(trim($user->role ?? ''));
         $department = strtolower(trim($user->department ?? ''));
 
-        /*
-         * Admin role is removed.
-         * Only Maintenance Head can approve/reject.
-         */
         return $department === 'maintenance' && $role === 'head';
     }
 
@@ -65,6 +64,39 @@ class PurchaseRequestController extends Controller
                 $query->whereNull('source_type')
                     ->orWhere('source_type', 'Maintenance Request');
             });
+    }
+
+    private function availableJobOrdersForPurchaseRequest()
+    {
+        /*
+        |--------------------------------------------------------------------------
+        | Hide Job Orders that already have an active PR
+        |--------------------------------------------------------------------------
+        | Submitted, Approved, For Purchase, Ordered, Delivered, etc.
+        | Rejected JOs can appear again because a new PR may be created.
+        */
+
+        $jobOrdersWithActivePr = PurchaseRequest::query()
+            ->where('pr_no', 'not like', '%-P')
+            ->where(function ($query) {
+                $query->whereNull('source_type')
+                    ->orWhere('source_type', 'Maintenance Request');
+            })
+            ->whereNotIn('status', ['Rejected', 'Issued'])
+            ->whereNotNull('job_order_no')
+            ->pluck('job_order_no')
+            ->filter()
+            ->unique()
+            ->values();
+
+        return JobOrder::query()
+            ->whereNotNull('part_needed')
+            ->where('part_needed', '!=', '')
+            ->where('status', '!=', 'Completed')
+            ->whereIn('part_status', ['Not Requested', 'Rejected'])
+            ->whereNotIn('job_order_no', $jobOrdersWithActivePr)
+            ->orderByDesc('created_at')
+            ->get();
     }
 
     public function index(Request $request)
@@ -115,21 +147,36 @@ class PurchaseRequestController extends Controller
 
         $nextPrNo = $this->generatePrNo();
 
-        $jobOrders = JobOrder::query()
-            ->whereNotNull('part_needed')
-            ->where('part_needed', '!=', '')
-            ->where('status', '!=', 'Completed')
-            ->orderByDesc('created_at')
-            ->get();
+        $jobOrders = $this->availableJobOrdersForPurchaseRequest();
 
         $selectedJobOrder = null;
 
         if ($request->filled('job_order_id')) {
             $selectedJobOrder = JobOrder::find($request->job_order_id);
+
+            /*
+            |--------------------------------------------------------------------------
+            | Do not allow a manually opened JO if it has an active PR
+            |--------------------------------------------------------------------------
+            */
+            if ($selectedJobOrder) {
+                $hasActivePr = PurchaseRequest::query()
+                    ->where('job_order_no', $selectedJobOrder->job_order_no)
+                    ->where('pr_no', 'not like', '%-P')
+                    ->where(function ($query) {
+                        $query->whereNull('source_type')
+                            ->orWhere('source_type', 'Maintenance Request');
+                    })
+                    ->whereNotIn('status', ['Rejected', 'Issued'])
+                    ->exists();
+
+                if ($hasActivePr) {
+                    $selectedJobOrder = null;
+                }
+            }
         }
 
         $statuses = $this->statuses;
-
         $isMaintenanceAdmin = $this->canApprovePurchaseRequest();
 
         return view('Maintenance.purchase-requests', compact(
@@ -152,26 +199,29 @@ class PurchaseRequestController extends Controller
         $validated = $request->validate([
             'job_order_no' => 'required|string|max:255',
             'bus_no' => 'required|string|max:255',
-
             'parts' => 'nullable|array',
             'parts.*.name' => 'nullable|string|max:255',
             'parts.*.quantity' => 'nullable|integer|min:1',
             'parts.*.unit' => 'nullable|string|max:50',
-
             'item' => 'nullable|string|max:1000',
             'quantity' => 'nullable|integer|min:1',
-
             'remarks' => 'nullable|string|max:1000',
         ]);
 
-        if (strtoupper(trim($validated['job_order_no'])) === 'RESTOCK' || strtoupper(trim($validated['bus_no'])) === 'RESTOCK') {
+        if (
+            strtoupper(trim($validated['job_order_no'])) === 'RESTOCK' ||
+            strtoupper(trim($validated['bus_no'])) === 'RESTOCK'
+        ) {
             return redirect()
                 ->back()
                 ->withInput()
                 ->with('error', 'Inventory restock requests are not allowed in Maintenance Purchase Requests.');
         }
 
-        $jobOrder = JobOrder::where('job_order_no', $validated['job_order_no'])->first();
+        $jobOrder = JobOrder::where(
+            'job_order_no',
+            $validated['job_order_no']
+        )->first();
 
         if (! $jobOrder) {
             return redirect()
@@ -180,7 +230,24 @@ class PurchaseRequestController extends Controller
                 ->with('error', 'Selected job order was not found.');
         }
 
-        $hasActiveRequest = PurchaseRequest::where('job_order_no', $validated['job_order_no'])
+        if ($jobOrder->status === 'Completed') {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->with('error', 'Completed job orders cannot create a purchase request.');
+        }
+
+        if (! in_array($jobOrder->part_status, ['Not Requested', 'Rejected'], true)) {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->with('error', 'This job order already has a purchase request or is already being processed.');
+        }
+
+        $hasActiveRequest = PurchaseRequest::where(
+            'job_order_no',
+            $validated['job_order_no']
+        )
             ->where('pr_no', 'not like', '%-P')
             ->where(function ($query) {
                 $query->whereNull('source_type')
@@ -201,7 +268,9 @@ class PurchaseRequestController extends Controller
         if (count($parts) === 0 && $request->filled('item')) {
             $parts[] = [
                 'name' => trim($request->item),
-                'quantity' => (int) ($request->quantity ?? 1) > 0 ? (int) ($request->quantity ?? 1) : 1,
+                'quantity' => (int) ($request->quantity ?? 1) > 0
+                    ? (int) ($request->quantity ?? 1)
+                    : 1,
                 'unit' => trim($request->unit ?? ''),
             ];
         }
@@ -230,6 +299,14 @@ class PurchaseRequestController extends Controller
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'Submitted');
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'created',
+            $purchaseRequest->id,
+            'A maintenance purchase request was created.'
+        );
+
         return redirect()
             ->route('purchase-requests')
             ->with('success', 'Purchase request created successfully.');
@@ -252,43 +329,16 @@ class PurchaseRequestController extends Controller
         $validated = $request->validate([
             'job_order_no' => 'required|string|max:255',
             'bus_no' => 'required|string|max:255',
-
             'parts' => 'nullable|array',
             'parts.*.name' => 'nullable|string|max:255',
             'parts.*.quantity' => 'nullable|integer|min:1',
             'parts.*.unit' => 'nullable|string|max:50',
-
             'item' => 'nullable|string|max:1000',
             'quantity' => 'nullable|integer|min:1',
-
             'remarks' => 'nullable|string|max:1000',
         ]);
 
-        if (strtoupper(trim($validated['job_order_no'])) === 'RESTOCK' || strtoupper(trim($validated['bus_no'])) === 'RESTOCK') {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', 'Inventory restock requests are not allowed in Maintenance Purchase Requests.');
-        }
-
-        $jobOrder = JobOrder::where('job_order_no', $validated['job_order_no'])->first();
-
-        if (! $jobOrder) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with('error', 'Selected job order was not found.');
-        }
-
         $parts = $this->partParser->normalizePartsInput($request->parts ?? []);
-
-        if (count($parts) === 0 && $request->filled('item')) {
-            $parts[] = [
-                'name' => trim($request->item),
-                'quantity' => (int) ($request->quantity ?? 1) > 0 ? (int) ($request->quantity ?? 1) : 1,
-                'unit' => trim($request->unit ?? ''),
-            ];
-        }
 
         if (count($parts) === 0) {
             return redirect()
@@ -300,38 +350,19 @@ class PurchaseRequestController extends Controller
         $formattedParts = $this->partParser->formatParts($parts);
         $totalQuantity = $this->partParser->calculateTotalQuantity($parts);
 
-        $oldJobOrderNo = $purchaseRequest->job_order_no;
-
         $purchaseRequest->update([
-            'job_order_no' => $validated['job_order_no'],
-            'bus_no' => $validated['bus_no'],
             'item' => $formattedParts,
             'quantity' => $totalQuantity,
-            'source_type' => 'Maintenance Request',
             'remarks' => $validated['remarks'] ?? null,
         ]);
 
-        if ($oldJobOrderNo !== $purchaseRequest->job_order_no) {
-            $oldJobOrder = JobOrder::where('job_order_no', $oldJobOrderNo)->first();
-
-            if ($oldJobOrder) {
-                $hasOtherRequest = PurchaseRequest::where('job_order_no', $oldJobOrderNo)
-                    ->where('pr_no', 'not like', '%-P')
-                    ->where(function ($query) {
-                        $query->whereNull('source_type')
-                            ->orWhere('source_type', 'Maintenance Request');
-                    })
-                    ->exists();
-
-                if (! $hasOtherRequest) {
-                    $oldJobOrder->update([
-                        'part_status' => 'Not Requested',
-                    ]);
-                }
-            }
-        }
-
-        $this->updateRelatedJobOrderPartStatus($purchaseRequest, $purchaseRequest->status);
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was updated.'
+        );
 
         return redirect()
             ->back()
@@ -362,6 +393,14 @@ class PurchaseRequestController extends Controller
         ]);
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'Approved');
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'status_updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was approved.'
+        );
 
         return redirect()
             ->back()
@@ -394,6 +433,14 @@ class PurchaseRequestController extends Controller
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'Rejected');
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'status_updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was rejected.'
+        );
+
         return redirect()
             ->back()
             ->with('success', 'Purchase request rejected successfully.');
@@ -419,6 +466,14 @@ class PurchaseRequestController extends Controller
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'For Purchase');
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'status_updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was marked For Purchase.'
+        );
+
         return redirect()
             ->back()
             ->with('success', 'Purchase request sent to purchase successfully.');
@@ -437,6 +492,14 @@ class PurchaseRequestController extends Controller
         ]);
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'Delivered');
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'status_updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was marked Delivered.'
+        );
 
         return redirect()
             ->back()
@@ -458,6 +521,14 @@ class PurchaseRequestController extends Controller
 
         $this->updateRelatedJobOrderPartStatus($purchaseRequest, 'Issued');
 
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'status_updated',
+            $purchaseRequest->id,
+            'A maintenance purchase request was marked Issued.'
+        );
+
         return redirect()
             ->back()
             ->with('success', 'Purchase request issued successfully.');
@@ -471,6 +542,7 @@ class PurchaseRequestController extends Controller
                 ->with('error', 'Inventory restock requests cannot be deleted from Maintenance.');
         }
 
+        $purchaseRequestId = $purchaseRequest->id;
         $jobOrderNo = $purchaseRequest->job_order_no;
 
         $purchaseRequest->delete();
@@ -478,12 +550,16 @@ class PurchaseRequestController extends Controller
         $jobOrder = JobOrder::where('job_order_no', $jobOrderNo)->first();
 
         if ($jobOrder && ! empty($jobOrder->part_needed)) {
-            $hasOtherRequest = PurchaseRequest::where('job_order_no', $jobOrderNo)
+            $hasOtherRequest = PurchaseRequest::where(
+                'job_order_no',
+                $jobOrderNo
+            )
                 ->where('pr_no', 'not like', '%-P')
                 ->where(function ($query) {
                     $query->whereNull('source_type')
                         ->orWhere('source_type', 'Maintenance Request');
                 })
+                ->whereNotIn('status', ['Rejected', 'Issued'])
                 ->exists();
 
             if (! $hasOtherRequest) {
@@ -492,6 +568,14 @@ class PurchaseRequestController extends Controller
                 ]);
             }
         }
+
+        $this->broadcastSystemDataUpdated(
+            'Maintenance',
+            'PurchaseRequest',
+            'deleted',
+            $purchaseRequestId,
+            'A maintenance purchase request was deleted.'
+        );
 
         return redirect()
             ->back()
@@ -505,13 +589,18 @@ class PurchaseRequestController extends Controller
             || strtolower(trim($purchaseRequest->source_type ?? '')) === 'inventory restock';
     }
 
-    private function updateRelatedJobOrderPartStatus(PurchaseRequest $purchaseRequest, string $partStatus): void
-    {
+    private function updateRelatedJobOrderPartStatus(
+        PurchaseRequest $purchaseRequest,
+        string $partStatus
+    ): void {
         if ($this->isRestockRequest($purchaseRequest)) {
             return;
         }
 
-        $jobOrder = JobOrder::where('job_order_no', $purchaseRequest->job_order_no)->first();
+        $jobOrder = JobOrder::where(
+            'job_order_no',
+            $purchaseRequest->job_order_no
+        )->first();
 
         if (! $jobOrder) {
             return;
@@ -526,7 +615,11 @@ class PurchaseRequestController extends Controller
     {
         $year = now()->format('Y');
 
-        $lastPr = PurchaseRequest::where('pr_no', 'like', "PR-{$year}-%")
+        $lastPr = PurchaseRequest::where(
+            'pr_no',
+            'like',
+            "PR-{$year}-%"
+        )
             ->where('pr_no', 'not like', '%-P')
             ->orderByDesc('id')
             ->first();
@@ -537,16 +630,28 @@ class PurchaseRequestController extends Controller
 
         preg_match('/PR-' . $year . '-(\d+)/', $lastPr->pr_no, $matches);
 
-        $nextNumber = isset($matches[1]) ? (int) $matches[1] + 1 : 1;
+        $nextNumber = isset($matches[1])
+            ? (int) $matches[1] + 1
+            : 1;
 
-        $newPrNo = 'PR-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+        $newPrNo = 'PR-' . $year . '-' . str_pad(
+            $nextNumber,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
 
         while (PurchaseRequest::where('pr_no', $newPrNo)->exists()) {
             $nextNumber++;
-            $newPrNo = 'PR-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+
+            $newPrNo = 'PR-' . $year . '-' . str_pad(
+                $nextNumber,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
         }
 
         return $newPrNo;
     }
-
 }

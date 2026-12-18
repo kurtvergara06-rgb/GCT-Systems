@@ -1,44 +1,20 @@
-document.addEventListener('DOMContentLoaded', function () {
+document.addEventListener('DOMContentLoaded', () => {
   function openModal(modal) {
-    if (!modal) return;
-
-    modal.classList.add('show');
-    modal.classList.add('active');
-    modal.style.display = 'flex';
+    if (modal) {
+      modal.classList.add('show');
+      modal.style.display = 'flex';
+    }
   }
 
   function closeModal(modal) {
-    if (!modal) return;
-
-    modal.classList.remove('show');
-    modal.classList.remove('active');
-    modal.style.display = 'none';
-  }
-
-  function closeAllModals() {
-    document
-      .querySelectorAll(
-        '.modal-overlay, .delete-modal-overlay, .success-modal-overlay, .error-modal-overlay, .feedback-modal-overlay, .action-modal-overlay'
-      )
-      .forEach(function (modal) {
-        closeModal(modal);
-      });
-  }
-
-  function setValue(id, value) {
-    const element = document.getElementById(id);
-
-    if (!element) return;
-
-    if (value === undefined || value === null || value === 'null') {
-      element.value = '';
-      return;
+    if (modal) {
+      modal.classList.remove('show');
+      modal.classList.remove('active');
+      modal.style.display = '';
     }
-
-    element.value = value;
   }
 
-  function escapeHtml(value) {
+  function escapeInputValue(value) {
     return String(value || '')
       .replaceAll('&', '&amp;')
       .replaceAll('"', '&quot;')
@@ -46,29 +22,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .replaceAll('>', '&gt;');
   }
 
-  function normalizeUnit(unit) {
-    const cleanUnit = String(unit || '').trim().toLowerCase();
-
-    if (cleanUnit === 'liters') return 'liter';
-    if (cleanUnit === 'ltr') return 'liter';
-    if (cleanUnit === 'ltrs') return 'liter';
-    if (cleanUnit === 'piece') return 'pcs';
-    if (cleanUnit === 'pieces') return 'pcs';
-    if (cleanUnit === 'pc') return 'pcs';
-    if (cleanUnit === 'sets') return 'set';
-    if (cleanUnit === 'bottles') return 'bottle';
-    if (cleanUnit === 'boxes') return 'box';
-    if (cleanUnit === 'packs') return 'pack';
-    if (cleanUnit === 'pairs') return 'pair';
-    if (cleanUnit === 'rolls') return 'roll';
-    if (cleanUnit === 'tubes') return 'tube';
-
-    return cleanUnit;
-  }
-
   function unitOptions(selectedUnit = '') {
-    const normalizedSelectedUnit = normalizeUnit(selectedUnit);
-
     const units = [
       'pcs',
       'set',
@@ -86,181 +40,214 @@ document.addEventListener('DOMContentLoaded', function () {
 
     let html = '<option value="">Unit</option>';
 
-    units.forEach(function (unit) {
-      html += `<option value="${unit}" ${normalizedSelectedUnit === unit ? 'selected' : ''}>${unit}</option>`;
+    units.forEach((unit) => {
+      html += `
+        <option value="${unit}" ${selectedUnit === unit ? 'selected' : ''}>
+          ${unit}
+        </option>
+      `;
     });
 
     return html;
   }
 
-  function parsePrParts(rawItem, rawQuantity) {
-    const itemText = String(rawItem || '').trim();
-    const fallbackQuantity = parseInt(rawQuantity || '1', 10) || 1;
-
-    if (!itemText) {
+  function parseParts(partText) {
+    if (!partText) {
       return [];
     }
 
-    return itemText
+    return String(partText)
       .split(',')
-      .map(function (part, index) {
+      .map((part) => {
         const cleanPart = part.trim();
 
-        if (!cleanPart) return null;
+        if (!cleanPart) {
+          return null;
+        }
 
         if (cleanPart.includes(' - Qty:')) {
-          const splitParts = cleanPart.split(' - Qty:');
-          const name = splitParts[0] ? splitParts[0].trim() : '';
-          const quantityWithUnit = splitParts[1] ? splitParts[1].trim() : '';
-
+          const pieces = cleanPart.split(' - Qty:');
+          const name = pieces[0]?.trim() || '';
+          const quantityWithUnit = pieces[1]?.trim() || '';
           const match = quantityWithUnit.match(/^(\d+)\s*(.*)$/);
 
           return {
-            name: name,
-            quantity: match ? match[1] : '1',
-            unit: match && match[2] ? normalizeUnit(match[2]) : '',
-          };
-        }
-
-        const oldFormatMatch = cleanPart.match(/^(.*?)\s*\((\d+)\s*([^)]+)\)$/);
-
-        if (oldFormatMatch) {
-          return {
-            name: oldFormatMatch[1] ? oldFormatMatch[1].trim() : '',
-            quantity: oldFormatMatch[2] ? oldFormatMatch[2].trim() : '1',
-            unit: oldFormatMatch[3] ? normalizeUnit(oldFormatMatch[3]) : '',
+            name,
+            quantity: match ? match[1] : '',
+            unit: match && match[2] ? match[2].trim() : '',
           };
         }
 
         return {
           name: cleanPart,
-          quantity: index === 0 ? fallbackQuantity : 1,
+          quantity: '',
           unit: '',
         };
       })
-      .filter(function (part) {
-        return part && part.name;
-      });
+      .filter(Boolean);
   }
 
-  function refreshPartIndexes(container, prefix) {
-    const rows = container.querySelectorAll('.pr-part-row');
-
-    rows.forEach(function (row, index) {
-      const nameInput = row.querySelector('.pr-part-name');
-      const qtyInput = row.querySelector('.pr-part-qty');
-      const unitSelect = row.querySelector('.pr-part-unit');
-
-      if (nameInput) {
-        nameInput.name = `${prefix}[${index}][name]`;
-      }
-
-      if (qtyInput) {
-        qtyInput.name = `${prefix}[${index}][quantity]`;
-      }
-
-      if (unitSelect) {
-        unitSelect.name = `${prefix}[${index}][unit]`;
-      }
-    });
-  }
-
-  function createPartRow(part, index, prefix, isReadOnly, container) {
+  function createPartRow(index, part = {}, isReadonly = false) {
     const row = document.createElement('div');
-    row.className = 'pr-part-row';
 
-    const name = part && part.name ? part.name : '';
-    const quantity = part && part.quantity ? part.quantity : '1';
-    const unit = part && part.unit ? part.unit : '';
+    row.className = 'part-needed-row';
 
     row.innerHTML = `
       <input
         type="text"
-        name="${prefix}[${index}][name]"
-        class="pr-part-name"
-        value="${escapeHtml(name)}"
+        name="parts[${index}][name]"
         placeholder="Part name"
-        ${isReadOnly ? 'readonly disabled' : ''}
+        value="${escapeInputValue(part.name || '')}"
+        ${isReadonly ? 'disabled' : ''}
       >
 
       <input
         type="number"
-        name="${prefix}[${index}][quantity]"
-        class="pr-part-qty"
+        name="parts[${index}][quantity]"
         min="1"
-        value="${escapeHtml(quantity)}"
         placeholder="Qty"
-        ${isReadOnly ? 'readonly disabled' : ''}
+        value="${escapeInputValue(part.quantity || '')}"
+        ${isReadonly ? 'disabled' : ''}
       >
 
       <select
-        name="${prefix}[${index}][unit]"
-        class="pr-part-unit"
-        ${isReadOnly ? 'disabled' : ''}
+        name="parts[${index}][unit]"
+        ${isReadonly ? 'disabled' : ''}
       >
-        ${unitOptions(unit)}
+        ${unitOptions(part.unit || '')}
       </select>
 
       <button
         type="button"
         class="remove-part-btn"
-        title="Remove Part"
-        ${isReadOnly ? 'style="display: none;"' : ''}
+        ${isReadonly ? 'disabled' : ''}
       >
         <i class="fa-solid fa-xmark"></i>
       </button>
     `;
 
-    const removeBtn = row.querySelector('.remove-part-btn');
-
-    if (removeBtn) {
-      removeBtn.addEventListener('click', function () {
-        row.remove();
-        refreshPartIndexes(container, prefix);
-      });
-    }
-
     return row;
   }
 
-  function renderPartsRows(containerId, rawItem, rawQuantity, options = {}) {
-    const container = document.getElementById(containerId);
-
-    if (!container) return;
-
-    const isReadOnly = options.isReadOnly || false;
-    const prefix = options.prefix || 'parts';
-    const parts = parsePrParts(rawItem, rawQuantity);
-
-    container.innerHTML = '';
-
-    if (isReadOnly) {
-      container.classList.add('view-only');
-    } else {
-      container.classList.remove('view-only');
-    }
-
-    if (parts.length === 0) {
-      const emptyRow = createPartRow(
-        {
-          name: '',
-          quantity: '1',
-          unit: '',
-        },
-        0,
-        prefix,
-        isReadOnly,
-        container
-      );
-
-      container.appendChild(emptyRow);
+  function refreshPartIndexes(container) {
+    if (!container) {
       return;
     }
 
-    parts.forEach(function (part, index) {
-      const row = createPartRow(part, index, prefix, isReadOnly, container);
-      container.appendChild(row);
+    container.querySelectorAll('.part-needed-row').forEach((row, index) => {
+      const nameInput = row.querySelector('input[name*="[name]"]');
+      const quantityInput = row.querySelector('input[name*="[quantity]"]');
+      const unitSelect = row.querySelector('select[name*="[unit]"]');
+
+      if (nameInput) {
+        nameInput.name = `parts[${index}][name]`;
+      }
+
+      if (quantityInput) {
+        quantityInput.name = `parts[${index}][quantity]`;
+      }
+
+      if (unitSelect) {
+        unitSelect.name = `parts[${index}][unit]`;
+      }
     });
+  }
+
+  function renderParts(container, partText, isReadonly = false) {
+    if (!container) {
+      return;
+    }
+
+    const parts = parseParts(partText);
+
+    const rows = parts.length
+      ? parts
+      : [{ name: '', quantity: '', unit: '' }];
+
+    container.innerHTML = '';
+
+    rows.forEach((part, index) => {
+      container.appendChild(createPartRow(index, part, isReadonly));
+    });
+
+    refreshPartIndexes(container);
+  }
+
+  function setPartsReadonly(container, isReadonly) {
+    if (!container) {
+      return;
+    }
+
+    container.querySelectorAll('input, select, button').forEach((element) => {
+      element.disabled = isReadonly;
+    });
+  }
+
+  function isLockedPrStatus(status) {
+    return [
+      'Approved',
+      'For Purchase',
+      'Ordered',
+      'For Pick-up',
+      'For Delivery',
+      'Delivered',
+      'Picked Up',
+      'Issued',
+    ].includes(status);
+  }
+
+  function setEditPrMode(mode, status, canApprove) {
+    const isView = mode === 'view';
+    const isLocked = isLockedPrStatus(status);
+    const isReadonly = isView || isLocked;
+
+    const editPrDescription = document.getElementById('editPrDescription');
+    const editPrMainActions = document.getElementById('editPrMainActions');
+    const viewOnlyActions = document.getElementById('viewOnlyActions');
+    const addEditPrPartBtn = document.getElementById('addEditPrPartBtn');
+    const prApprovalActions = document.getElementById('prApprovalActions');
+    const editPrPartsContainer = document.getElementById('editPrPartsContainer');
+    const editRemarks = document.getElementById('edit_remarks');
+
+    if (editRemarks) {
+      editRemarks.disabled = isReadonly;
+    }
+
+    setPartsReadonly(editPrPartsContainer, isReadonly);
+
+    if (addEditPrPartBtn) {
+      addEditPrPartBtn.style.display = isReadonly ? 'none' : 'inline-flex';
+    }
+
+    if (editPrMainActions) {
+      editPrMainActions.style.display = isReadonly ? 'none' : 'flex';
+    }
+
+    if (viewOnlyActions) {
+      viewOnlyActions.style.display = isReadonly ? 'flex' : 'none';
+    }
+
+    if (prApprovalActions) {
+      const showApprovalButtons =
+        !isView &&
+        status === 'Submitted' &&
+        canApprove;
+
+      prApprovalActions.style.display = showApprovalButtons ? 'flex' : 'none';
+    }
+
+    if (editPrDescription) {
+      if (isView) {
+        editPrDescription.textContent =
+          'This purchase request is being viewed only.';
+      } else if (isLocked) {
+        editPrDescription.textContent =
+          'This purchase request can no longer be edited because it is already approved or being processed.';
+      } else {
+        editPrDescription.textContent =
+          'You can edit this purchase request information.';
+      }
+    }
   }
 
   const prModal = document.getElementById('prModal');
@@ -268,147 +255,100 @@ document.addEventListener('DOMContentLoaded', function () {
   const closePrModal = document.getElementById('closePrModal');
   const cancelPrModal = document.getElementById('cancelPrModal');
 
-  if (openPrModal && prModal) {
-    openPrModal.addEventListener('click', function () {
+  const jobOrderSelect = document.getElementById('jobOrderSelect');
+  const busNoInput = document.getElementById('busNoInput');
+  const newPrPartsContainer = document.getElementById('newPrPartsContainer');
+  const addNewPrPartBtn = document.getElementById('addNewPrPartBtn');
+
+  if (openPrModal) {
+    openPrModal.addEventListener('click', () => {
       openModal(prModal);
     });
   }
 
-  if (closePrModal && prModal) {
-    closePrModal.addEventListener('click', function () {
+  if (closePrModal) {
+    closePrModal.addEventListener('click', () => {
       closeModal(prModal);
     });
   }
 
-  if (cancelPrModal && prModal) {
-    cancelPrModal.addEventListener('click', function () {
+  if (cancelPrModal) {
+    cancelPrModal.addEventListener('click', () => {
       closeModal(prModal);
     });
   }
-
-  const jobOrderSelect = document.getElementById('jobOrderSelect');
-  const busNoInput = document.getElementById('busNoInput');
-  const newPrPartsContainer = document.getElementById('newPrPartsContainer');
 
   if (newPrPartsContainer) {
     const initialParts = newPrPartsContainer.dataset.initialParts || '';
 
-    renderPartsRows('newPrPartsContainer', initialParts, 1, {
-      isReadOnly: false,
-      prefix: 'parts',
+    renderParts(newPrPartsContainer, initialParts, false);
+
+    newPrPartsContainer.addEventListener('click', (event) => {
+      const removeButton = event.target.closest('.remove-part-btn');
+
+      if (!removeButton) {
+        return;
+      }
+
+      const row = removeButton.closest('.part-needed-row');
+
+      if (row) {
+        row.remove();
+        refreshPartIndexes(newPrPartsContainer);
+      }
+    });
+  }
+
+  if (addNewPrPartBtn && newPrPartsContainer) {
+    addNewPrPartBtn.addEventListener('click', () => {
+      const index =
+        newPrPartsContainer.querySelectorAll('.part-needed-row').length;
+
+      newPrPartsContainer.appendChild(
+        createPartRow(index, {}, false)
+      );
+
+      refreshPartIndexes(newPrPartsContainer);
     });
   }
 
   if (jobOrderSelect) {
-    jobOrderSelect.addEventListener('change', function () {
-      const selected = jobOrderSelect.options[jobOrderSelect.selectedIndex];
+    jobOrderSelect.addEventListener('change', () => {
+      const selectedOption =
+        jobOrderSelect.options[jobOrderSelect.selectedIndex];
 
-      if (!selected) return;
+      const busNo = selectedOption?.dataset.bus || '';
+      const parts = selectedOption?.dataset.parts || '';
 
       if (busNoInput) {
-        busNoInput.value = selected.dataset.bus || '';
+        busNoInput.value = busNo;
       }
 
-      renderPartsRows('newPrPartsContainer', selected.dataset.parts || '', 1, {
-        isReadOnly: false,
-        prefix: 'parts',
-      });
+      if (newPrPartsContainer) {
+        renderParts(newPrPartsContainer, parts, false);
+      }
     });
   }
 
   const editPrModal = document.getElementById('editPrModal');
   const editPrForm = document.getElementById('editPrForm');
+
+  const editPrNo = document.getElementById('edit_pr_no');
+  const editJobOrderNo = document.getElementById('edit_job_order_no');
+  const editBusNo = document.getElementById('edit_bus_no');
+  const editStatusDisplay = document.getElementById('edit_status_display');
+  const editRemarks = document.getElementById('edit_remarks');
+  const editPrPartsContainer = document.getElementById('editPrPartsContainer');
+
   const closeEditPrModal = document.getElementById('closeEditPrModal');
   const cancelEditPrModal = document.getElementById('cancelEditPrModal');
   const closeViewOnlyPr = document.getElementById('closeViewOnlyPr');
+  const addEditPrPartBtn = document.getElementById('addEditPrPartBtn');
 
-  const editPrDescription = document.getElementById('editPrDescription');
-  const editPrMainActions = document.getElementById('editPrMainActions');
-  const viewOnlyActions = document.getElementById('viewOnlyActions');
-  const prApprovalActions = document.getElementById('prApprovalActions');
+  let selectedApproveUrl = '';
+  let selectedRejectUrl = '';
 
-  const approvePrForm = document.getElementById('approvePrForm');
-  const rejectPrForm = document.getElementById('rejectPrForm');
-  const approvePrBtn = document.getElementById('approvePrBtn');
-  const rejectPrBtn = document.getElementById('rejectPrBtn');
-
-  if (approvePrBtn && approvePrForm) {
-    approvePrBtn.addEventListener('click', function () {
-      if (!approvePrForm.action || approvePrForm.action.endsWith('#')) {
-        alert('No purchase request selected.');
-        return;
-      }
-
-      approvePrBtn.disabled = true;
-      approvePrBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Approving...';
-
-      approvePrForm.submit();
-    });
-  }
-
-  if (rejectPrBtn && rejectPrForm) {
-    rejectPrBtn.addEventListener('click', function () {
-      if (!rejectPrForm.action || rejectPrForm.action.endsWith('#')) {
-        alert('No purchase request selected.');
-        return;
-      }
-
-      rejectPrBtn.disabled = true;
-      rejectPrBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Rejecting...';
-
-      rejectPrForm.submit();
-    });
-  }
-
-  function setPrModalMode(mode, status, canApprove) {
-    const isView = mode === 'view';
-    const isSubmitted = status === 'Submitted';
-
-    if (editPrDescription) {
-      editPrDescription.textContent = isView
-        ? 'This purchase request is view only.'
-        : 'You can edit this purchase request information.';
-    }
-
-    if (editPrMainActions) {
-      editPrMainActions.style.display = isView ? 'none' : 'flex';
-    }
-
-    if (viewOnlyActions) {
-      viewOnlyActions.style.display = isView ? 'flex' : 'none';
-    }
-
-    if (prApprovalActions) {
-      prApprovalActions.style.display =
-        !isView && isSubmitted && canApprove ? 'flex' : 'none';
-    }
-
-    const remarks = document.getElementById('edit_remarks');
-
-    if (remarks) {
-      remarks.readOnly = isView;
-    }
-
-    document
-      .querySelectorAll('#editPrPartsContainer input, #editPrPartsContainer select')
-      .forEach(function (field) {
-        if (isView) {
-          field.setAttribute('disabled', 'disabled');
-          field.setAttribute('readonly', 'readonly');
-        } else {
-          field.removeAttribute('disabled');
-          field.removeAttribute('readonly');
-        }
-      });
-
-    document
-      .querySelectorAll('#editPrPartsContainer .remove-part-btn')
-      .forEach(function (button) {
-        button.style.display = isView ? 'none' : 'inline-flex';
-      });
-  }
-
-  function fillPrModal(button, mode) {
+  function openPrDetails(button, mode) {
     const status = button.dataset.status || 'Submitted';
     const canApprove = button.dataset.canApprove === '1';
 
@@ -416,73 +356,130 @@ document.addEventListener('DOMContentLoaded', function () {
       editPrForm.action = button.dataset.updateUrl || '#';
     }
 
-    if (approvePrForm) {
-      approvePrForm.action = button.dataset.approveUrl || '#';
+    if (editPrNo) {
+      editPrNo.value = button.dataset.prNo || '';
     }
 
-    if (rejectPrForm) {
-      rejectPrForm.action = button.dataset.rejectUrl || '#';
+    if (editJobOrderNo) {
+      editJobOrderNo.value = button.dataset.jobOrderNo || '';
     }
 
-    if (approvePrBtn) {
-      approvePrBtn.disabled = false;
-      approvePrBtn.innerHTML = '<i class="fa-solid fa-check"></i> Approve';
+    if (editBusNo) {
+      editBusNo.value = button.dataset.busNo || '';
     }
 
-    if (rejectPrBtn) {
-      rejectPrBtn.disabled = false;
-      rejectPrBtn.innerHTML = '<i class="fa-solid fa-xmark"></i> Reject';
+    if (editStatusDisplay) {
+      editStatusDisplay.value = status;
     }
 
-    setValue('edit_pr_no', button.dataset.prNo);
-    setValue('edit_job_order_no', button.dataset.jobOrderNo);
-    setValue('edit_bus_no', button.dataset.busNo);
-    setValue('edit_status_display', status);
-    setValue('edit_remarks', button.dataset.remarks);
+    if (editRemarks) {
+      editRemarks.value = button.dataset.remarks || '';
+    }
 
-    renderPartsRows('editPrPartsContainer', button.dataset.item, button.dataset.quantity, {
-      isReadOnly: mode === 'view',
-      prefix: 'parts',
-    });
+    if (editPrPartsContainer) {
+      renderParts(
+        editPrPartsContainer,
+        button.dataset.item || '',
+        mode === 'view' || isLockedPrStatus(status)
+      );
+    }
 
-    setPrModalMode(mode, status, canApprove);
+    selectedApproveUrl = button.dataset.approveUrl || '';
+    selectedRejectUrl = button.dataset.rejectUrl || '';
+
+    setEditPrMode(mode, status, canApprove);
 
     openModal(editPrModal);
   }
 
-  document.addEventListener('click', function (event) {
-    const button = event.target.closest('.open-view-pr-modal');
-
-    if (!button) return;
-
-    event.preventDefault();
-    fillPrModal(button, 'view');
+  document.querySelectorAll('.open-view-pr-modal').forEach((button) => {
+    button.addEventListener('click', () => {
+      openPrDetails(button, 'view');
+    });
   });
 
-  document.addEventListener('click', function (event) {
-    const button = event.target.closest('.open-edit-pr-modal');
+  document.querySelectorAll('.open-edit-pr-modal').forEach((button) => {
+    button.addEventListener('click', () => {
+      const status = button.dataset.status || 'Submitted';
 
-    if (!button) return;
+      if (isLockedPrStatus(status)) {
+        return;
+      }
 
-    event.preventDefault();
-    fillPrModal(button, 'edit');
+      openPrDetails(button, 'edit');
+    });
   });
 
-  if (closeEditPrModal && editPrModal) {
-    closeEditPrModal.addEventListener('click', function () {
+  if (addEditPrPartBtn && editPrPartsContainer) {
+    addEditPrPartBtn.addEventListener('click', () => {
+      const index =
+        editPrPartsContainer.querySelectorAll('.part-needed-row').length;
+
+      editPrPartsContainer.appendChild(
+        createPartRow(index, {}, false)
+      );
+
+      refreshPartIndexes(editPrPartsContainer);
+    });
+
+    editPrPartsContainer.addEventListener('click', (event) => {
+      const removeButton = event.target.closest('.remove-part-btn');
+
+      if (!removeButton) {
+        return;
+      }
+
+      const row = removeButton.closest('.part-needed-row');
+
+      if (row) {
+        row.remove();
+        refreshPartIndexes(editPrPartsContainer);
+      }
+    });
+  }
+
+  if (closeEditPrModal) {
+    closeEditPrModal.addEventListener('click', () => {
       closeModal(editPrModal);
     });
   }
 
-  if (cancelEditPrModal && editPrModal) {
-    cancelEditPrModal.addEventListener('click', function () {
+  if (cancelEditPrModal) {
+    cancelEditPrModal.addEventListener('click', () => {
       closeModal(editPrModal);
     });
   }
 
-  if (closeViewOnlyPr && editPrModal) {
-    closeViewOnlyPr.addEventListener('click', function () {
+  if (closeViewOnlyPr) {
+    closeViewOnlyPr.addEventListener('click', () => {
       closeModal(editPrModal);
+    });
+  }
+
+  const approvePrBtn = document.getElementById('approvePrBtn');
+  const rejectPrBtn = document.getElementById('rejectPrBtn');
+  const approvePrForm = document.getElementById('approvePrForm');
+  const rejectPrForm = document.getElementById('rejectPrForm');
+
+  if (approvePrBtn && approvePrForm) {
+    approvePrBtn.addEventListener('click', () => {
+      if (!selectedApproveUrl) {
+        return;
+      }
+
+      approvePrForm.action = selectedApproveUrl;
+      approvePrForm.submit();
+    });
+  }
+
+  if (rejectPrBtn && rejectPrForm) {
+    rejectPrBtn.addEventListener('click', () => {
+      if (!selectedRejectUrl) {
+        return;
+      }
+
+      rejectPrForm.action = selectedRejectUrl;
+      rejectPrForm.submit();
     });
   }
 
@@ -493,90 +490,98 @@ document.addEventListener('DOMContentLoaded', function () {
 
   let selectedDeleteForm = null;
 
-  document.addEventListener('click', function (event) {
-    const button = event.target.closest('.open-delete-pr-modal');
+  document.querySelectorAll('.open-delete-pr-modal').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.id;
+      const prNo = button.dataset.prNo;
 
-    if (!button) return;
+      selectedDeleteForm = document.getElementById(`deletePrForm-${id}`);
 
-    event.preventDefault();
+      if (deletePrNo) {
+        deletePrNo.textContent = prNo || 'this purchase request';
+      }
 
-    const id = button.dataset.id;
-
-    selectedDeleteForm = document.getElementById('deletePrForm-' + id);
-
-    if (deletePrNo) {
-      deletePrNo.textContent = button.dataset.prNo || 'this purchase request';
-    }
-
-    openModal(deletePrModal);
+      openModal(deletePrModal);
+    });
   });
 
-  if (cancelDeletePr && deletePrModal) {
-    cancelDeletePr.addEventListener('click', function () {
+  if (cancelDeletePr) {
+    cancelDeletePr.addEventListener('click', () => {
       selectedDeleteForm = null;
       closeModal(deletePrModal);
     });
   }
 
   if (confirmDeletePr) {
-    confirmDeletePr.addEventListener('click', function () {
+    confirmDeletePr.addEventListener('click', () => {
       if (selectedDeleteForm) {
-        confirmDeletePr.disabled = true;
-        confirmDeletePr.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Deleting...';
         selectedDeleteForm.submit();
       }
     });
   }
 
-  document.addEventListener('click', function (event) {
-    const button = event.target.closest(
-      'button, [data-close-modal], [data-close-feedback]'
-    );
+  const validationErrorModal = document.getElementById(
+    'validationErrorModal'
+  );
 
-    if (!button) return;
+  const closeValidationErrorModal = document.getElementById(
+    'closeValidationErrorModal'
+  );
 
-    const buttonText = button.textContent.trim().toLowerCase();
+  if (closeValidationErrorModal && validationErrorModal) {
+    closeValidationErrorModal.addEventListener('click', () => {
+      closeModal(validationErrorModal);
+    });
+  }
 
-    const isCloseButton =
-      buttonText === 'okay' ||
-      buttonText === 'ok' ||
-      buttonText === 'close' ||
-      button.classList.contains('success-ok-btn') ||
-      button.classList.contains('error-ok-btn') ||
-      button.classList.contains('feedback-ok-btn') ||
-      button.classList.contains('btn-ok') ||
-      button.hasAttribute('data-close-modal') ||
-      button.hasAttribute('data-close-feedback');
+  const prStatusFilter = document.getElementById('prStatusFilter');
 
-    if (!isCloseButton) return;
+  if (prStatusFilter) {
+    function slugStatus(value) {
+      return String(value || '')
+        .toLowerCase()
+        .replace(/\//g, '-')
+        .replace(/\s+/g, '-');
+    }
 
-    const modal =
-      button.closest('.modal-overlay') ||
-      button.closest('.delete-modal-overlay') ||
-      button.closest('.success-modal-overlay') ||
-      button.closest('.error-modal-overlay') ||
-      button.closest('.feedback-modal-overlay') ||
-      button.closest('.action-modal-overlay') ||
-      button.closest('[class*="modal-overlay"]');
+    function updatePrStatusFilterColor() {
+      prStatusFilter.className = 'pr-status-select';
 
-    closeModal(modal);
+      const value = prStatusFilter.value;
+
+      if (value && value !== 'All Statuses') {
+        prStatusFilter.classList.add(slugStatus(value));
+      }
+    }
+
+    updatePrStatusFilterColor();
+
+    prStatusFilter.addEventListener('change', () => {
+      updatePrStatusFilterColor();
+    });
+  }
+
+  document.querySelectorAll(
+    '.success-modal-overlay button, .success-modal-overlay .feedback-ok-btn, .success-modal-overlay .close-feedback-modal'
+  ).forEach((button) => {
+    button.addEventListener('click', () => {
+      const modal = button.closest('.success-modal-overlay');
+
+      if (modal) {
+        closeModal(modal);
+      }
+    });
   });
 
   document
     .querySelectorAll(
-      '.modal-overlay, .delete-modal-overlay, .success-modal-overlay, .error-modal-overlay, .feedback-modal-overlay, .action-modal-overlay'
+      '.modal-overlay, .delete-modal-overlay, .success-modal-overlay'
     )
-    .forEach(function (modal) {
-      modal.addEventListener('click', function (event) {
+    .forEach((modal) => {
+      modal.addEventListener('click', (event) => {
         if (event.target === modal) {
           closeModal(modal);
         }
       });
     });
-
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') {
-      closeAllModals();
-    }
-  });
 });
