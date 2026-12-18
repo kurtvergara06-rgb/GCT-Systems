@@ -3,7 +3,7 @@
   :assets="[
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
-    'resources/css/Warehouse/part-request.css',
+    'resources/css/Warehouse/part-requests.css',
     'resources/js/Warehouse/part-requests.js'
   ]"
 >
@@ -17,8 +17,8 @@
     :items="[
         [
             'label' => 'Dashboard',
-            'route' => 'dashboard-warehouse',
-            'icon' => 'fa-table-cells-large'
+            'route' => 'warehouse.dashboard',
+            'icon' => 'fa-table-cells-large',
         ],
         [
             'label' => 'Inventory',

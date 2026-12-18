@@ -3,6 +3,7 @@
   :assets="[
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
+    'resources/css/Main-styles/form-components.css',
     'resources/css/Operation/Attendance/driver-attendance.css',
     'resources/js/Main-js/sidebar.js',
     'resources/js/Operation/Attendance/driver-attendance.js'
@@ -14,70 +15,69 @@
     {{-- =====================================================
         SIDEBAR
     ====================================================== --}}
-    <x-layout.sidebar
-      department="Operation"
-      subtitle="Operation Module"
-      icon="fa-bus"
-      :items="[
-          [
-              'label' => 'Dashboard',
-              'route' => 'dashboard-operation',
-              'icon' => 'fa-table-cells-large'
-          ],
+   <x-layout.sidebar
+    department="Operation"
+    subtitle="Operation Module"
+    icon="fa-bus"
+    :items="[
+        [
+            'label' => 'Dashboard',
+            'route' => 'dashboard-operation',
+            'icon' => 'fa-table-cells-large',
+        ],
 
-          [
-              'label' => 'Routes',
-              'route' => 'operation.routes',
-              'icon' => 'fa-route'
-          ],
+        [
+            'label' => 'Routes',
+            'route' => 'operation.routes',
+            'icon' => 'fa-route',
+        ],
 
-          [
-              'label' => 'Scheduling',
-              'icon' => 'fa-calendar-days',
-              'children' => [
-                  [
-                      'label' => 'Trip Schedule',
-                      'route' => 'trip-schedule',
-                      'icon' => 'fa-calendar-days'
-                  ],
-                  [
-                      'label' => 'Driver & Bus Assignment',
-                      'route' => 'driver-bus-assignment',
-                      'icon' => 'fa-user-tie'
-                  ],
-                  [
-                      'label' => 'Auto Scheduling',
-                      'route' => 'auto-scheduling',
-                      'icon' => 'fa-wand-magic-sparkles'
-                  ],
-              ]
-          ],
+        [
+            'label' => 'Scheduling',
+            'icon' => 'fa-calendar-days',
+            'children' => [
+                [
+                    'label' => 'Trip Schedule',
+                    'route' => 'trip-schedule',
+                    'icon' => 'fa-calendar-days',
+                ],
+                [
+                    'label' => 'Driver & Bus Assignment',
+                    'route' => 'driver-bus-assignment',
+                    'icon' => 'fa-user-tie',
+                ],
+                [
+                    'label' => 'Auto Scheduling',
+                    'route' => 'auto-scheduling',
+                    'icon' => 'fa-wand-magic-sparkles',
+                ],
+            ],
+        ],
 
-          [
-              'label' => 'Attendance',
-              'icon' => 'fa-calendar-check',
-              'children' => [
-                  [
-                      'label' => 'Driver Attendance',
-                      'route' => 'driver-attendance',
-                      'icon' => 'fa-id-card'
-                  ],
-                  [
-                      'label' => 'Mechanic Attendance',
-                      'route' => 'mechanic-attendance',
-                      'icon' => 'fa-users-gear'
-                  ],
-              ]
-          ],
+        [
+            'label' => 'Attendance',
+            'icon' => 'fa-calendar-check',
+            'children' => [
+                [
+                    'label' => 'Driver Attendance',
+                    'route' => 'driver-attendance',
+                    'icon' => 'fa-id-card',
+                ],
+                [
+                    'label' => 'Mechanic Attendance',
+                    'route' => 'mechanic-attendance',
+                    'icon' => 'fa-users-gear',
+                ],
+            ],
+        ],
 
-          [
-              'label' => 'Bus Master List',
-              'route' => 'bus-master-list',
-              'icon' => 'fa-bus'
-          ],
-      ]"
-    />
-
+        [
+            'label' => 'Bus Master List',
+            'route' => 'bus-master-list',
+            'icon' => 'fa-bus',
+        ],
+    ]"
+/>
 
     <main class="main">
 
@@ -182,7 +182,7 @@
             SEARCH / FILTER / BUTTONS
         ================================================== --}}
         <form
-          action="{{ route('driver-attendance') }}"
+          action="{{ route('driver-attendance', [], false) }}"
           method="GET"
           class="toolbar attendance-toolbar"
         >
@@ -308,7 +308,7 @@
 
                 <th>Shift</th>
 
-                <th>Bus / Assignment</th>
+                <th>Current Assignment</th>
 
                 <th>Date</th>
 
@@ -347,6 +347,44 @@
 
                   };
 
+                  $activeAssignments = $attendance
+                    ->tripAssignments
+                    ->filter(function ($assignment) {
+                      $trip = $assignment->tripSchedule;
+
+                      return $trip
+                        && ! in_array(
+                          $trip->status,
+                          ['Cancelled', 'Completed'],
+                          true
+                        );
+                    })
+                    ->sortBy(function ($assignment) {
+                      return optional(
+                        $assignment->tripSchedule
+                      )->departure_time;
+                    })
+                    ->values();
+
+                  $primaryAssignment = $activeAssignments->first();
+                  $primaryTrip = $primaryAssignment?->tripSchedule;
+                  $primaryBus = $primaryAssignment?->bus;
+
+                  $assignmentSummary = $primaryAssignment
+                    ? trim(
+                        ($primaryBus?->bus_no ?? 'Bus unavailable')
+                        . ' | '
+                        . ($primaryTrip?->trip_code ?? 'Trip unavailable')
+                      )
+                    : 'Unassigned';
+
+                  if ($activeAssignments->count() > 1) {
+                    $assignmentSummary .=
+                      ' | '
+                      . $activeAssignments->count()
+                      . ' assigned trips';
+                  }
+
                 @endphp
 
 
@@ -373,7 +411,55 @@
 
 
                   <td>
-                    {{ $attendance->bus_assignment ?: 'Unassigned' }}
+
+                    @if($primaryAssignment)
+
+                      <div class="current-assignment-cell">
+
+                        <span class="current-assignment-bus">
+                          {{ $primaryBus?->bus_no ?? 'Bus unavailable' }}
+                        </span>
+
+                        <span class="current-assignment-trip">
+                          {{ $primaryTrip?->trip_code ?? 'Trip unavailable' }}
+
+                          @if($primaryTrip)
+                            •
+                            {{
+                              date(
+                                'h:i A',
+                                strtotime($primaryTrip->departure_time)
+                              )
+                            }}
+                            –
+                            {{
+                              date(
+                                'h:i A',
+                                strtotime(
+                                  $primaryTrip->estimated_arrival_time
+                                )
+                              )
+                            }}
+                          @endif
+                        </span>
+
+                        @if($activeAssignments->count() > 1)
+                          <small class="current-assignment-more">
+                            +{{ $activeAssignments->count() - 1 }}
+                            more assignment(s)
+                          </small>
+                        @endif
+
+                      </div>
+
+                    @else
+
+                      <span class="current-assignment-empty">
+                        Unassigned
+                      </span>
+
+                    @endif
+
                   </td>
 
 
@@ -433,6 +519,24 @@
 
                     <div class="actions">
 
+                      {{-- VIEW --}}
+                      <button
+                        type="button"
+                        class="action-btn view open-view-driver-attendance-modal"
+                        title="View"
+                        data-driver-id="{{ $attendance->driver_id }}"
+                        data-driver-name="{{ $attendance->driver_name }}"
+                        data-shift="{{ $attendance->shift }}"
+                        data-bus-assignment="{{ $assignmentSummary }}"
+                        data-attendance-date="{{ $attendance->attendance_date ? $attendance->attendance_date->format('M d, Y') : '—' }}"
+                        data-time-in="{{ $attendance->time_in ? date('h:i A', strtotime($attendance->time_in)) : '--:--' }}"
+                        data-time-out="{{ $attendance->time_out ? date('h:i A', strtotime($attendance->time_out)) : '--:--' }}"
+                        data-status="{{ $attendance->status }}"
+                      >
+                        <i class="fa-solid fa-eye"></i>
+                      </button>
+
+
                       {{-- EDIT --}}
                       <button
                         type="button"
@@ -442,30 +546,24 @@
                         data-driver-id="{{ $attendance->driver_id }}"
                         data-driver-name="{{ $attendance->driver_name }}"
                         data-shift="{{ $attendance->shift }}"
-                        data-bus-assignment="{{ $attendance->bus_assignment }}"
                         data-attendance-date="{{ $attendance->attendance_date ? $attendance->attendance_date->format('Y-m-d') : '' }}"
                         data-time-in="{{ $attendance->time_in }}"
                         data-time-out="{{ $attendance->time_out }}"
                         data-status="{{ $attendance->status }}"
-                        data-update-url="{{ route('driver-attendance.update', $attendance->id) }}"
+                        data-update-url="{{ route('driver-attendance.update', $attendance->id, false) }}"
                       >
-
-                        <i class="fa-solid fa-pen"></i>
-
+                        <i class="fa-solid fa-pen-to-square"></i>
                       </button>
 
 
-                      {{-- DELETE FORM --}}
+                      {{-- DELETE --}}
                       <form
                         id="deleteDriverAttendanceForm-{{ $attendance->id }}"
-                        action="{{ route('driver-attendance.destroy', $attendance->id) }}"
+                        action="{{ route('driver-attendance.destroy', $attendance->id, false) }}"
                         method="POST"
                       >
-
                         @csrf
-
                         @method('DELETE')
-
 
                         <button
                           type="button"
@@ -475,11 +573,8 @@
                           data-driver-id="{{ $attendance->driver_id }}"
                           data-driver-name="{{ $attendance->driver_name }}"
                         >
-
                           <i class="fa-solid fa-trash"></i>
-
                         </button>
-
                       </form>
 
                     </div>
@@ -552,7 +647,7 @@
 
       <form
         id="importDriverAttendanceForm"
-        action="{{ route('driver-attendance.import') }}"
+        action="{{ route('driver-attendance.import', [], false) }}"
         method="POST"
         enctype="multipart/form-data"
         class="job-form"
@@ -602,7 +697,6 @@
             Required columns:
             driver_name,
             shift,
-            bus_assignment,
             attendance_date,
             time_in,
             time_out,
@@ -648,539 +742,163 @@
 
 
   {{-- =========================================================
-      NEW DRIVER ATTENDANCE MODAL
+      ADD / EDIT DRIVER ATTENDANCE MODAL
   ========================================================== --}}
-  <div
+  <x-ui.form-modal
     id="driverAttendanceModal"
-    class="modal-overlay"
+    title="Add New Driver Attendance"
+    title-id="driverAttendanceModalTitle"
+    description="Enter driver attendance information."
+    icon="fa-id-card"
+    size="large"
+    form-id="driverAttendanceForm"
+    :action="route('driver-attendance.store', [], false)"
+    method="POST"
+    submit-text="Save Record"
+    submit-text-id="driverAttendanceSubmitText"
+    submit-icon="fa-floppy-disk"
+    cancel-text="Cancel"
+    cancel-id="cancelDriverAttendanceModal"
+    close-id="closeDriverAttendanceModal"
+    :confirm="true"
+    confirm-title="Save Driver Attendance?"
+    confirm-message="Are you sure you want to save this driver attendance record?"
+    confirm-button="Yes, Save Record"
+    confirm-type="create"
   >
-
-    <div class="modal-box wide-modal">
-
-      <div class="modal-header">
-
-        <h2>
-          Add New Driver Attendance
-        </h2>
-
-
-        <button
-          type="button"
-          id="closeDriverAttendanceModal"
-          class="close-btn"
-        >
-
-          &times;
-
-        </button>
-
-      </div>
-
-
-      <form
-        action="{{ route('driver-attendance.store') }}"
-        method="POST"
-        class="job-form wide-form"
-        data-confirm-form
-        data-confirm-title="Save Driver Attendance?"
-        data-confirm-message="Are you sure you want to save this driver attendance record?"
-        data-confirm-button="Yes, Save Record"
-        data-confirm-type="create"
-      >
-
-        @csrf
-
-
-        <div class="form-section-title full-width">
-
-          <h3>
-            Attendance Details
-          </h3>
-
-          <p>
-            Enter driver attendance information.
-          </p>
-
-        </div>
-
-
-        {{-- DRIVER ID --}}
-        <div class="form-group">
-
-          <label>
-            Driver ID
-          </label>
-
-          <input
-            type="text"
-            value="{{ $nextDriverId }}"
-            readonly
-          >
-
-        </div>
-
-
-        {{-- DRIVER NAME --}}
-        <div class="form-group">
-
-          <label>
-            Driver Name
-          </label>
-
-          <input
-            type="text"
-            name="driver_name"
-            value="{{ old('driver_name') }}"
-            placeholder="Example: Rowell Amano"
-            required
-          >
-
-        </div>
-
-
-        {{-- SHIFT --}}
-        <div class="form-group">
-
-          <label>
-            Shift
-          </label>
-
-          <select
-            name="shift"
-            required
-          >
-
-            <option
-              value="Morning"
-              {{ old('shift') === 'Morning' ? 'selected' : '' }}
-            >
-              Morning
-            </option>
-
-            <option
-              value="Afternoon"
-              {{ old('shift') === 'Afternoon' ? 'selected' : '' }}
-            >
-              Afternoon
-            </option>
-
-            <option
-              value="Night"
-              {{ old('shift') === 'Night' ? 'selected' : '' }}
-            >
-              Night
-            </option>
-
-          </select>
-
-        </div>
-
-
-        {{-- BUS ASSIGNMENT --}}
-        <div class="form-group">
-
-          <label>
-            Bus / Assignment
-          </label>
-
-          <input
-            type="text"
-            name="bus_assignment"
-            value="{{ old('bus_assignment') }}"
-            placeholder="Example: BUS-001"
-          >
-
-        </div>
-
-
-        {{-- ATTENDANCE DATE --}}
-        <div class="form-group">
-
-          <label>
-            Date
-          </label>
-
-          <input
-            type="date"
-            name="attendance_date"
-            value="{{ old('attendance_date', now()->format('Y-m-d')) }}"
-            required
-          >
-
-        </div>
-
-
-        {{-- TIME IN --}}
-        <div class="form-group">
-
-          <label>
-            Time-in
-          </label>
-
-          <input
-            type="time"
-            name="time_in"
-            value="{{ old('time_in') }}"
-          >
-
-        </div>
-
-
-        {{-- TIME OUT --}}
-        <div class="form-group">
-
-          <label>
-            Time-out
-          </label>
-
-          <input
-            type="time"
-            name="time_out"
-            value="{{ old('time_out') }}"
-          >
-
-        </div>
-
-
-        {{-- STATUS --}}
-        <div class="form-group">
-
-          <label>
-            Status
-          </label>
-
-          <select
-            name="status"
-            required
-          >
-
-            <option
-              value="Present"
-              {{ old('status') === 'Present' ? 'selected' : '' }}
-            >
-              Present
-            </option>
-
-            <option
-              value="Late"
-              {{ old('status') === 'Late' ? 'selected' : '' }}
-            >
-              Late
-            </option>
-
-            <option
-              value="Absent"
-              {{ old('status') === 'Absent' ? 'selected' : '' }}
-            >
-              Absent
-            </option>
-
-            <option
-              value="On Leave"
-              {{ old('status') === 'On Leave' ? 'selected' : '' }}
-            >
-              On Leave
-            </option>
-
-            <option
-              value="On Duty"
-              {{ old('status') === 'On Duty' ? 'selected' : '' }}
-            >
-              On Duty
-            </option>
-
-          </select>
-
-        </div>
-
-
-        <div class="modal-actions full-width">
-
-          <button
-            type="button"
-            id="cancelDriverAttendanceModal"
-            class="cancel-btn"
-          >
-
-            Cancel
-
-          </button>
-
-
-          <button
-            type="submit"
-            class="save-btn"
-          >
-
-            Save Record
-
-          </button>
-
-        </div>
-
-      </form>
-
+    <input
+      type="hidden"
+      name="_method"
+      id="driverAttendanceFormMethod"
+      value="PUT"
+      disabled
+    >
+
+    <div class="ui-form-grid driver-attendance-form-grid">
+      <x-ui.form-field
+        label="Driver ID"
+        name="driver_id_display"
+        id="driverAttendanceDriverId"
+        :value="$nextDriverId"
+        icon="fa-hashtag"
+        :readonly="true"
+      />
+
+      <x-ui.form-field
+        label="Driver Name"
+        name="driver_name"
+        id="driverAttendanceDriverName"
+        :value="old('driver_name')"
+        placeholder="Example: Rowell Amano"
+        icon="fa-user"
+        :required="true"
+      />
+
+      <x-ui.form-select
+        label="Shift"
+        name="shift"
+        id="driverAttendanceShift"
+        :options="[
+          'Morning' => 'Morning',
+          'Afternoon' => 'Afternoon',
+          'Night' => 'Night',
+        ]"
+        :selected="old('shift', 'Morning')"
+        icon="fa-business-time"
+        :required="true"
+      />
+
+      <x-ui.form-field
+        label="Date"
+        name="attendance_date"
+        id="driverAttendanceDate"
+        type="date"
+        :value="old('attendance_date', now()->format('Y-m-d'))"
+        icon="fa-calendar-day"
+        :required="true"
+      />
+
+      <x-ui.form-field
+        label="Time-in"
+        name="time_in"
+        id="driverAttendanceTimeIn"
+        type="time"
+        :value="old('time_in')"
+        icon="fa-clock"
+      />
+
+      <x-ui.form-field
+        label="Time-out"
+        name="time_out"
+        id="driverAttendanceTimeOut"
+        type="time"
+        :value="old('time_out')"
+        icon="fa-clock-rotate-left"
+      />
+
+      <x-ui.form-select
+        label="Status"
+        name="status"
+        id="driverAttendanceStatus"
+        :options="[
+          'Present' => 'Present',
+          'Late' => 'Late',
+          'Absent' => 'Absent',
+          'On Leave' => 'On Leave',
+          'On Duty' => 'On Duty',
+        ]"
+        :selected="old('status', 'Present')"
+        icon="fa-circle-check"
+        :required="true"
+      />
     </div>
 
-  </div>
+    <div class="attendance-form-note">
+      <i class="fa-solid fa-circle-info"></i>
 
+      <div>
+        <strong>Automatic assignment display</strong>
+        <span>
+          Bus and trip assignments are managed in Driver & Bus Assignment
+          or Auto Scheduling and are displayed here automatically.
+        </span>
+      </div>
+    </div>
+  </x-ui.form-modal>
 
 
   {{-- =========================================================
-      EDIT DRIVER ATTENDANCE MODAL
+      VIEW DRIVER ATTENDANCE MODAL
   ========================================================== --}}
-  <div
-    id="editDriverAttendanceModal"
-    class="modal-overlay"
+  <x-ui.form-modal
+    id="viewDriverAttendanceModal"
+    title="Driver Attendance Details"
+    description="Complete driver attendance information."
+    icon="fa-id-card"
+    size="large"
+    form-id="viewDriverAttendanceForm"
+    action="#"
+    method="POST"
+    :show-actions="false"
+    close-id="closeViewDriverAttendanceModal"
   >
+    <div
+      class="attendance-details-grid"
+      id="viewDriverAttendanceContent"
+    ></div>
 
-    <div class="modal-box wide-modal">
-
-      <div class="modal-header">
-
-        <h2>
-          Edit Driver Attendance
-        </h2>
-
-
-        <button
-          type="button"
-          id="closeEditDriverAttendanceModal"
-          class="close-btn"
-        >
-
-          &times;
-
-        </button>
-
-      </div>
-
-
-      <form
-        id="editDriverAttendanceForm"
-        method="POST"
-        class="job-form wide-form"
-        data-confirm-form
-        data-confirm-title="Update Driver Attendance?"
-        data-confirm-message="Are you sure you want to update this driver attendance record?"
-        data-confirm-button="Yes, Update Record"
-        data-confirm-type="update"
+    <div class="ui-form-actions">
+      <button
+        type="button"
+        id="closeViewDriverAttendanceButton"
+        class="ui-form-btn ui-form-btn-primary"
       >
+        <i class="fa-solid fa-check"></i>
 
-        @csrf
-
-        @method('PUT')
-
-
-        <div class="form-section-title full-width">
-
-          <h3>
-            Attendance Details
-          </h3>
-
-          <p>
-            Update driver attendance information.
-          </p>
-
-        </div>
-
-
-        {{-- DRIVER ID --}}
-        <div class="form-group">
-
-          <label>
-            Driver ID
-          </label>
-
-          <input
-            type="text"
-            id="edit_driver_id"
-            readonly
-          >
-
-        </div>
-
-
-        {{-- DRIVER NAME --}}
-        <div class="form-group">
-
-          <label>
-            Driver Name
-          </label>
-
-          <input
-            type="text"
-            name="driver_name"
-            id="edit_driver_name"
-            required
-          >
-
-        </div>
-
-
-        {{-- SHIFT --}}
-        <div class="form-group">
-
-          <label>
-            Shift
-          </label>
-
-          <select
-            name="shift"
-            id="edit_shift"
-            required
-          >
-
-            <option value="Morning">
-              Morning
-            </option>
-
-            <option value="Afternoon">
-              Afternoon
-            </option>
-
-            <option value="Night">
-              Night
-            </option>
-
-          </select>
-
-        </div>
-
-
-        {{-- BUS ASSIGNMENT --}}
-        <div class="form-group">
-
-          <label>
-            Bus / Assignment
-          </label>
-
-          <input
-            type="text"
-            name="bus_assignment"
-            id="edit_bus_assignment"
-          >
-
-        </div>
-
-
-        {{-- DATE --}}
-        <div class="form-group">
-
-          <label>
-            Date
-          </label>
-
-          <input
-            type="date"
-            name="attendance_date"
-            id="edit_attendance_date"
-            required
-          >
-
-        </div>
-
-
-        {{-- TIME-IN --}}
-        <div class="form-group">
-
-          <label>
-            Time-in
-          </label>
-
-          <input
-            type="time"
-            name="time_in"
-            id="edit_time_in"
-          >
-
-        </div>
-
-
-        {{-- TIME-OUT --}}
-        <div class="form-group">
-
-          <label>
-            Time-out
-          </label>
-
-          <input
-            type="time"
-            name="time_out"
-            id="edit_time_out"
-          >
-
-        </div>
-
-
-        {{-- STATUS --}}
-        <div class="form-group">
-
-          <label>
-            Status
-          </label>
-
-          <select
-            name="status"
-            id="edit_status"
-            required
-          >
-
-            <option value="Present">
-              Present
-            </option>
-
-            <option value="Late">
-              Late
-            </option>
-
-            <option value="Absent">
-              Absent
-            </option>
-
-            <option value="On Leave">
-              On Leave
-            </option>
-
-            <option value="On Duty">
-              On Duty
-            </option>
-
-          </select>
-
-        </div>
-
-
-        <div class="modal-actions full-width">
-
-          <button
-            type="button"
-            id="cancelEditDriverAttendanceModal"
-            class="cancel-btn"
-          >
-
-            Cancel
-
-          </button>
-
-
-          <button
-            type="submit"
-            class="save-btn"
-          >
-
-            Update Record
-
-          </button>
-
-        </div>
-
-      </form>
-
+        <span>Close</span>
+      </button>
     </div>
-
-  </div>
-
+  </x-ui.form-modal>
 
 
   {{-- =========================================================

@@ -16,8 +16,8 @@
     :items="[
         [
             'label' => 'Dashboard',
-            'route' => 'dashboard-warehouse',
-            'icon' => 'fa-table-cells-large'
+            'route' => 'warehouse.dashboard',
+            'icon' => 'fa-table-cells-large',
         ],
         [
             'label' => 'Inventory',
@@ -114,7 +114,7 @@
           </div>
         </div>
 
-        <form method="GET" action="{{ route('inventory') }}" class="toolbar inventory-toolbar">
+        <form method="GET" action="/inventory" class="toolbar inventory-toolbar">
           <div class="search-box">
             <i class="fa-solid fa-magnifying-glass"></i>
             <input
@@ -208,24 +208,24 @@
                     <div class="actions">
 
                       <button
-                        type="button"
-                        class="action-btn edit openEditModal"
-                        title="Edit Item"
-                        data-action="{{ route('inventory.update', $item->id) }}"
-                        data-code="{{ $item->item_code }}"
-                        data-name="{{ $item->item_name }}"
-                        data-category="{{ $item->category }}"
-                        data-quantity="{{ $item->quantity_available }}"
-                        data-unit="{{ $item->unit_of_measurement }}"
-                        data-reorder="{{ $item->reorder_level }}"
-                        data-supplier="{{ $item->supplier }}"
-                        data-location="{{ $item->storage_location }}"
+                          type="button"
+                          class="action-btn edit openEditModal"
+                          title="Edit Item"
+                          data-action="/inventory/{{ $item->id }}"
+                          data-code="{{ $item->item_code }}"
+                          data-name="{{ $item->item_name }}"
+                          data-category="{{ $item->category }}"
+                          data-quantity="{{ $item->on_hand }}"
+                          data-unit="{{ $item->unit_of_measurement }}"
+                          data-reorder="{{ $item->reorder_level }}"
+                          data-supplier="{{ $item->supplier }}"
+                          data-location="{{ $item->storage_location }}"
                       >
-                        <i class="fa-solid fa-pen-to-square"></i>
+                          <i class="fa-solid fa-pen-to-square"></i>
                       </button>
 
                       <form
-                        action="{{ route('inventory.destroy', $item->id) }}"
+                        action="/inventory/{{ $item->id }}"
                         method="POST"
                         data-confirm-form
                         data-confirm-title="Delete Inventory Item?"
@@ -259,35 +259,52 @@
         </div>
 
         {{-- CUSTOM PAGINATION --}}
-        <div class="table-footer">
-          <p>
-            Showing {{ $inventoryItems->firstItem() ?? 0 }} to {{ $inventoryItems->lastItem() ?? 0 }} of {{ $inventoryItems->total() }} entries
-          </p>
+<div class="table-footer">
+    <p>
+        Showing {{ $inventoryItems->firstItem() ?? 0 }}
+        to {{ $inventoryItems->lastItem() ?? 0 }}
+        of {{ $inventoryItems->total() }} entries
+    </p>
 
-          <div class="custom-pagination">
-            @if ($inventoryItems->onFirstPage())
-              <span class="page-btn disabled">Previous</span>
-            @else
-              <a href="{{ $inventoryItems->previousPageUrl() }}" class="page-btn">Previous</a>
-            @endif
-
-            <span class="page-number">
-              Page {{ $inventoryItems->currentPage() }} of {{ $inventoryItems->lastPage() }}
+    <div class="custom-pagination">
+        @if ($inventoryItems->onFirstPage())
+            <span class="page-btn disabled">
+                Previous
             </span>
+        @else
+            <a
+                href="/inventory?{{ http_build_query(array_merge(
+                    request()->except('page'),
+                    ['page' => $inventoryItems->currentPage() - 1]
+                )) }}"
+                class="page-btn"
+            >
+                Previous
+            </a>
+        @endif
 
-            @if ($inventoryItems->hasMorePages())
-              <a href="{{ $inventoryItems->nextPageUrl() }}" class="page-btn">Next</a>
-            @else
-              <span class="page-btn disabled">Next</span>
-            @endif
-          </div>
-        </div>
+        <span class="page-number">
+            Page {{ $inventoryItems->currentPage() }}
+            of {{ $inventoryItems->lastPage() }}
+        </span>
 
-      </section>
-
-    </main>
-
-  </div>
+        @if ($inventoryItems->hasMorePages())
+            <a
+                href="/inventory?{{ http_build_query(array_merge(
+                    request()->except('page'),
+                    ['page' => $inventoryItems->currentPage() + 1]
+                )) }}"
+                class="page-btn"
+            >
+                Next
+            </a>
+        @else
+            <span class="page-btn disabled">
+                Next
+            </span>
+        @endif
+    </div>
+</div>
 
   {{-- ADD MODAL --}}
   <div class="modal-overlay" id="addModal">
@@ -299,7 +316,7 @@
       </div>
 
       <form
-        action="{{ route('inventory.store') }}"
+        action="/inventory"
         method="POST"
         data-confirm-form
         data-confirm-title="Add Inventory Item?"
@@ -328,7 +345,7 @@
 
           <div class="form-group">
             <label>Quantity Available</label>
-            <input type="number" name="quantity_available" min="0" required>
+            <input type="number" name="on_hand" min="0" required>
           </div>
 
           <div class="form-group">
@@ -380,7 +397,7 @@
         data-confirm-message="Are you sure you want to update this inventory item?"
         data-confirm-button="Yes, Update Item"
         data-confirm-type="update"
-      >
+    >
         @csrf
         @method('PUT')
 
@@ -403,7 +420,7 @@
 
           <div class="form-group">
             <label>Quantity Available</label>
-            <input type="number" name="quantity_available" id="edit_quantity" min="0" required>
+            <input type="number" name="on_hand" id="edit_quantity" min="0" required>
           </div>
 
           <div class="form-group">
@@ -518,7 +535,7 @@
       </div>
 
       <form
-        action="{{ route('inventory.import') }}"
+        action="/inventory/import"
         method="POST"
         enctype="multipart/form-data"
         data-confirm-form

@@ -81,3 +81,13 @@ Thumbs.db
 
 # Temporary import files
 *.csv
+
+ca.pem
+
+# Python engine
+python_engine/.venv/
+python_engine/venv/
+python_engine/**/__pycache__/
+python_engine/**/*.pyc
+python_engine/uploads/*
+!python_engine/uploads/.gitkeep

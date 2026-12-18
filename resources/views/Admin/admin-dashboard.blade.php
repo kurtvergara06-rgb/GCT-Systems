@@ -25,7 +25,7 @@
 
     <div class="app">
 
-       <x-layout.sidebar
+      <x-layout.sidebar
     department="Admin"
     subtitle="Administration Module"
     icon="fa-user-shield"

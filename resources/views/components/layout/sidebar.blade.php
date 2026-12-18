@@ -242,23 +242,36 @@
 
                         @foreach($item['children'] as $child)
 
-                            @if(isset($child['route']))
+                            @if(isset($child['route']) && Route::has($child['route']))
 
                                 <a
-                                    href="{{ route($child['route']) }}"
+                                    href="{{ route($child['route'], [], false) }}"
                                     class="submenu-item {{ request()->routeIs($child['route']) ? 'active' : '' }}"
                                     title="{{ $child['label'] ?? 'Submenu' }}"
                                 >
 
-                                    <i
-                                        class="fa-solid {{ $child['icon'] ?? 'fa-circle' }}"
-                                    ></i>
+                                    <i class="fa-solid {{ $child['icon'] ?? 'fa-circle' }}"></i>
 
                                     <span>
                                         {{ $child['label'] ?? 'Submenu' }}
                                     </span>
 
                                 </a>
+
+                            @elseif(!isset($child['route']))
+
+                                <div
+                                    class="submenu-item submenu-item-disabled"
+                                    title="{{ $child['label'] ?? 'Submenu' }}"
+                                >
+
+                                    <i class="fa-solid {{ $child['icon'] ?? 'fa-circle' }}"></i>
+
+                                    <span>
+                                        {{ $child['label'] ?? 'Submenu' }}
+                                    </span>
+
+                                </div>
 
                             @endif
 
@@ -277,7 +290,7 @@
                 @if($itemRoute)
 
                     <a
-                        href="{{ route($itemRoute) }}"
+                        href="{{ route($item['route'], [], false) }}"
                         class="menu-item {{ $isParentActive ? 'active' : '' }}"
                         title="{{ $item['label'] ?? 'Menu' }}"
                     >
@@ -392,7 +405,7 @@
             )
 
                 <a
-                    href="{{ route('settings') }}"
+                    href="{{ route('settings', [], false) }}"
                     class="profile-menu-item"
                 >
 
@@ -431,7 +444,7 @@
             )
 
                 <form
-                    action="{{ route('logout') }}"
+                    action="{{ route('logout', [], false) }}"
                     method="POST"
                     class="profile-logout-form"
                 >

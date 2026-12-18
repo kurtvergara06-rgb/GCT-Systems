@@ -3,20 +3,32 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\Admin\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class LoginController extends Controller
 {
+    /**
+     * Authenticate the user and redirect them to the correct dashboard.
+     */
     public function login(Request $request): RedirectResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
-            'password' => ['required'],
+            'email' => [
+                'required',
+                'email',
+            ],
+            'password' => [
+                'required',
+                'string',
+            ],
         ]);
 
-        if (! Auth::attempt($credentials, $request->boolean('remember'))) {
+        $remember = $request->boolean('remember');
+
+        if (! Auth::attempt($credentials, $remember)) {
             return back()
                 ->withInput($request->only('email'))
                 ->with('error', 'Invalid email or password.');
@@ -24,10 +36,10 @@ class LoginController extends Controller
 
         $request->session()->regenerate();
 
-        /** @var \App\Models\User $user */
-            $user = Auth::user();
-    
-        if (($user->status ?? 'Active') !== 'Active') {
+        /** @var User|null $authenticatedUser */
+        $authenticatedUser = Auth::user();
+
+        if ($authenticatedUser === null) {
             Auth::logout();
 
             $request->session()->invalidate();
@@ -35,16 +47,72 @@ class LoginController extends Controller
 
             return redirect()
                 ->route('login')
-                ->with('error', 'Your account is not active. Please contact the system administrator.');
+                ->with('error', 'Authentication failed. Please try again.');
         }
 
-        $user->forceFill([
+        /*
+        |--------------------------------------------------------------------------
+        | Account Status Check
+        |--------------------------------------------------------------------------
+        */
+
+        $status = strtolower(
+            trim((string) ($authenticatedUser->status ?? 'Active'))
+        );
+
+        if ($status !== 'active') {
+            Auth::logout();
+
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()
+                ->route('login')
+                ->with(
+                    'error',
+                    'Your account is not active. Please contact the system administrator.'
+                );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Update Last Login
+        |--------------------------------------------------------------------------
+        */
+
+        $authenticatedUser->forceFill([
             'last_login_at' => now(),
         ])->save();
 
-        return redirect()->intended($this->redirectByDepartmentAndRole($user->department, $user->role));
+        /*
+        |--------------------------------------------------------------------------
+        | Determine Redirect Path
+        |--------------------------------------------------------------------------
+        */
+
+        $redirectPath = $this->redirectByDepartmentAndRole(
+            $authenticatedUser->department ?? null,
+            $authenticatedUser->role ?? null
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Remove Old Intended URL
+        |--------------------------------------------------------------------------
+        |
+        | This prevents Laravel from reusing malformed session URLs such as:
+        | /https:/admin/dashboard
+        |
+        */
+
+        $request->session()->forget('url.intended');
+
+        return redirect($redirectPath);
     }
 
+    /**
+     * Log the authenticated user out.
+     */
     public function logout(Request $request): RedirectResponse
     {
         Auth::logout();
@@ -55,40 +123,113 @@ class LoginController extends Controller
         return redirect()->route('login');
     }
 
-    private function redirectByDepartmentAndRole(?string $department, ?string $role): string
-    {
-        $department = strtolower(trim($department ?? ''));
-        $role = strtolower(trim($role ?? ''));
-
-        $department = str_replace(['_', '-'], ' ', $department);
-        $role = str_replace(['_', '-'], ' ', $role);
+    /**
+     * Determine the correct relative landing page based on department and role.
+     */
+    private function redirectByDepartmentAndRole(
+        ?string $department,
+        ?string $role
+    ): string {
+        $department = $this->normalizeValue($department);
+        $role = $this->normalizeValue($role);
 
         /*
-          Admin role is removed.
-          Admin account should be:
-          department = Admin
-          role = head
+        |--------------------------------------------------------------------------
+        | Admin Department
+        |--------------------------------------------------------------------------
         */
-        if ($department === 'admin' && in_array($role, ['head', 'staff'], true)) {
-            return route('admin.dashboard');
+
+        $adminRoles = [
+            'head',
+            'staff',
+            'admin',
+            'system admin',
+            'system administrator',
+        ];
+
+        if (
+            in_array($department, ['admin', 'administration'], true) &&
+            in_array($role, $adminRoles, true)
+        ) {
+            return route('admin.dashboard', [], false);
         }
 
-        if ($department === 'maintenance' && in_array($role, ['head', 'staff'], true)) {
-            return route('maintenance-dashboard');
+        /*
+        |--------------------------------------------------------------------------
+        | Maintenance Department
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $department === 'maintenance' &&
+            in_array($role, ['head', 'staff'], true)
+        ) {
+            return route('maintenance-dashboard', [], false);
         }
 
-        if (in_array($department, ['purchase', 'purchasing'], true) && in_array($role, ['head', 'staff'], true)) {
-            return route('purchase-orders');
+        /*
+        |--------------------------------------------------------------------------
+        | Purchase Department
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            in_array($department, ['purchase', 'purchasing'], true) &&
+            in_array($role, ['head', 'staff'], true)
+        ) {
+            return route('purchase-orders', [], false);
         }
 
-        if ($department === 'warehouse' && in_array($role, ['head', 'staff'], true)) {
-            return route('inventory');
+        /*
+        |--------------------------------------------------------------------------
+        | Warehouse Department
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $department === 'warehouse' &&
+            in_array($role, ['head', 'staff'], true)
+        ) {
+            return route('warehouse.dashboard', [], false);
         }
 
-        if ($department === 'operation' && in_array($role, ['head', 'staff'], true)) {
-            return route('dashboard-operation');
+        /*
+        |--------------------------------------------------------------------------
+        | Operation Department
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            in_array($department, ['operation', 'operations'], true) &&
+            in_array($role, ['head', 'staff'], true)
+        ) {
+            return route('dashboard-operation', [], false);
         }
 
-        return route('login');
+        /*
+        |--------------------------------------------------------------------------
+        | Unsupported Assignment
+        |--------------------------------------------------------------------------
+        */
+
+        Auth::logout();
+
+        return route('login', [], false);
+    }
+
+    /**
+     * Normalize department and role values.
+     */
+    private function normalizeValue(?string $value): string
+    {
+        $value = strtolower(trim($value ?? ''));
+
+        $value = str_replace(
+            ['_', '-'],
+            ' ',
+            $value
+        );
+
+        return preg_replace('/\s+/', ' ', $value) ?? '';
     }
 }

@@ -14,6 +14,10 @@ use App\Http\Controllers\Maintenance\PurchaseRequestController;
 use App\Http\Controllers\Operation\BusController;
 use App\Http\Controllers\Operation\DriverAttendanceController;
 use App\Http\Controllers\Operation\MechanicAttendanceController;
+use App\Http\Controllers\Operation\RouteController;
+use App\Http\Controllers\Operation\TripAssignmentController;
+use App\Http\Controllers\Operation\TripScheduleController;
+use App\Http\Controllers\Operation\AutoSchedulingController; 
 
 use App\Http\Controllers\Purchase\InventoryRestockController;
 use App\Http\Controllers\Purchase\MaintenanceRequestController;
@@ -414,11 +418,12 @@ Route::middleware('auth')->group(function () {
 
 
     /*
-    |--------------------------------------------------------------------------
-    | WAREHOUSE DEPARTMENT
-    |--------------------------------------------------------------------------
-    */
+|--------------------------------------------------------------------------
+| WAREHOUSE DEPARTMENT
+|--------------------------------------------------------------------------
+*/
 
+Route::middleware('auth')->group(function () {
 
     /*
     |--------------------------------------------------------------------------
@@ -427,11 +432,9 @@ Route::middleware('auth')->group(function () {
     */
 
     Route::view(
-        '/warehouse/dashboard',
-        'Warehouse.dashboard-warehouse'
-    )->name(
-        'dashboard-warehouse'
-    );
+    '/warehouse/dashboard',
+    'Warehouse.dashboard-warehouse'
+    )->name('warehouse.dashboard');
 
 
     /*
@@ -451,14 +454,12 @@ Route::middleware('auth')->group(function () {
                 'inventory'
             );
 
-
             Route::post(
                 '/',
                 'store'
             )->name(
                 'inventory.store'
             );
-
 
             Route::put(
                 '/{inventoryItem}',
@@ -467,14 +468,12 @@ Route::middleware('auth')->group(function () {
                 'inventory.update'
             );
 
-
             Route::delete(
                 '/{inventoryItem}',
                 'destroy'
             )->name(
                 'inventory.destroy'
             );
-
 
             Route::post(
                 '/import',
@@ -505,14 +504,12 @@ Route::middleware('auth')->group(function () {
                 'part-requests'
             );
 
-
             Route::post(
                 '/{purchaseRequest}/issue',
                 'issue'
             )->name(
                 'part-requests.issue'
             );
-
 
             Route::post(
                 '/{purchaseRequest}/send-to-purchase',
@@ -550,6 +547,8 @@ Route::middleware('auth')->group(function () {
     )->name(
         'incoming-deliveries'
     );
+
+});
 
 
     /*
@@ -960,18 +959,45 @@ Route::middleware('auth')->group(function () {
     );
 
 
-    /*
+/*
+|--------------------------------------------------------------------------
+| Routes & Stops
+|--------------------------------------------------------------------------
+*/
+
+Route::get(
+    '/operation/routes',
+    [RouteController::class, 'index']
+)->name('operation.routes');
+
+Route::post(
+    '/operation/routes',
+    [RouteController::class, 'store']
+)->name('operation.routes.store');
+
+Route::put(
+    '/operation/routes/{shuttleRoute}',
+    [RouteController::class, 'update']
+)->name('operation.routes.update');
+
+Route::delete(
+    '/operation/routes/{shuttleRoute}',
+    [RouteController::class, 'destroy']
+)->name('operation.routes.destroy');
+
+/*
     |--------------------------------------------------------------------------
-    | Routes & Stops
+    | Geoapify
     |--------------------------------------------------------------------------
     */
 
-    Route::view(
-        '/operation/routes',
-        'Operation.Routes.routes-stops'
-    )->name(
-        'operation.routes'
-    );
+Route::get('/operation/routes/location-search', [\App\Http\Controllers\Operation\RouteController::class, 'searchLocations'])
+    ->middleware('throttle:60,1')
+    ->name('operation.routes.location-search');
+
+Route::post('/operation/routes/calculate', [\App\Http\Controllers\Operation\RouteController::class, 'calculateRoute'])
+    ->middleware('throttle:60,1')
+    ->name('operation.routes.calculate');
 
 
     /*
@@ -980,12 +1006,31 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::view(
-        '/operation/trip-schedule',
-        'Operation.Scheduling_And_Dispatch.trip-schedule'
-    )->name(
-        'trip-schedule'
-    );
+   Route::controller(TripScheduleController::class)
+    ->prefix('operation/trip-schedule')
+    ->group(function () {
+
+        Route::get(
+            '/',
+            'index'
+        )->name('trip-schedule');
+
+        Route::post(
+            '/',
+            'store'
+        )->name('trip-schedule.store');
+
+        Route::put(
+            '/{tripSchedule}',
+            'update'
+        )->name('trip-schedule.update');
+
+        Route::delete(
+            '/{tripSchedule}',
+            'destroy'
+        )->name('trip-schedule.destroy');
+
+    });
 
 
     /*
@@ -994,31 +1039,65 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::view(
-        '/operation/driver-bus-assignment',
-        'Operation.Scheduling_And_Dispatch.driver-bus-assignment'
-    )->name(
-        'driver-bus-assignment'
-    );
+    Route::controller(TripAssignmentController::class)
+        ->prefix('operation/driver-bus-assignment')
+        ->group(function () {
+
+            Route::get(
+                '/',
+                'index'
+            )->name('driver-bus-assignment');
+
+            Route::post(
+                '/',
+                'store'
+            )->name('driver-bus-assignment.store');
+
+            Route::put(
+                '/{tripAssignment}',
+                'update'
+            )->name('driver-bus-assignment.update');
+
+            Route::delete(
+                '/{tripAssignment}',
+                'destroy'
+            )->name('driver-bus-assignment.destroy');
+
+        });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Auto Scheduling
-    |--------------------------------------------------------------------------
-    */
+   /*
+|--------------------------------------------------------------------------
+| Auto Scheduling
+|--------------------------------------------------------------------------
+*/
 
-    Route::view(
-        '/operation/auto-scheduling',
-        'Operation.Scheduling_And_Dispatch.auto-dispatch'
-    )->name(
-        'auto-scheduling'
-    );
+    Route::controller(
+        AutoSchedulingController::class
+    )
+        ->prefix('operation/auto-scheduling')
+        ->group(function () {
+
+            Route::get(
+                '/',
+                'index'
+            )->name(
+                'auto-scheduling'
+            );
+
+            Route::post(
+                '/generate',
+                'generate'
+            )->name(
+                'auto-scheduling.generate'
+            );
+
+        });
 
 
-    Route::view(
+    Route::redirect(
         '/operation/auto-dispatch',
-        'Operation.Scheduling_And_Dispatch.auto-dispatch'
+        '/operation/auto-scheduling'
     )->name(
         'auto-dispatch'
     );
@@ -1038,7 +1117,7 @@ Route::middleware('auth')->group(function () {
     );
 
 
-    /*
+    /*use
     |--------------------------------------------------------------------------
     | ADMIN DEPARTMENT
     |--------------------------------------------------------------------------
@@ -1059,66 +1138,68 @@ Route::middleware('auth')->group(function () {
     );
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | User Management
-    |--------------------------------------------------------------------------
-    */
 
-    Route::controller(
-        AdminUserController::class
-    )
-        ->prefix('admin/users')
-        ->group(function () {
+/*
+|--------------------------------------------------------------------------
+| ADMIN - USER MANAGEMENT
+|--------------------------------------------------------------------------
+*/
 
-            Route::get(
-                '/',
-                'index'
-            )->name(
-                'admin.users'
-            );
+Route::get(
+    '/admin/users',
+    [AdminUserController::class, 'index']
+)->name('admin.users');
+
+Route::post(
+    '/admin/users',
+    [AdminUserController::class, 'store']
+)->name('admin.users.store');
+
+Route::put(
+    '/admin/users/{user}',
+    [AdminUserController::class, 'update']
+)->name('admin.users.update');
+
+Route::delete(
+    '/admin/users/{user}',
+    [AdminUserController::class, 'destroy']
+)->name('admin.users.destroy');
+
+Route::post(
+    '/admin/users/{user}/reset-password',
+    [AdminUserController::class, 'resetPassword']
+)->name('admin.users.reset-password');
+
+Route::patch(
+    '/admin/users/{user}/status',
+    [AdminUserController::class, 'updateStatus']
+)->name('admin.users.update-status');
+
+Route::view(
+    '/admin/roles-permissions',
+    'Admin.User_Management.permissions'
+)->name('admin.roles-permissions');
+
+Route::view(
+    '/admin/account-requests',
+    'Admin.User_Management.account-requests'
+)->name('admin.account-requests');
+/*
+|--------------------------------------------------------------------------
+| ADMIN - SYSTEM MONITORING
+|--------------------------------------------------------------------------
+*/
+
+Route::view(
+    '/admin/activity-logs',
+    'Admin.System_Monitoring.activity-logs'
+)->name('admin.activity-logs');
 
 
-            Route::post(
-                '/',
-                'store'
-            )->name(
-                'admin.users.store'
-            );
-
-
-            Route::put(
-                '/{user}',
-                'update'
-            )->name(
-                'admin.users.update'
-            );
-
-
-            Route::patch(
-                '/{user}/status',
-                'updateStatus'
-            )->name(
-                'admin.users.update-status'
-            );
-
-
-            Route::patch(
-                '/{user}/reset-password',
-                'resetPassword'
-            )->name(
-                'admin.users.reset-password'
-            );
-
-
-            Route::delete(
-                '/{user}',
-                'destroy'
-            )->name(
-                'admin.users.destroy'
-            );
-
-        });
+Route::view(
+    '/admin/notifications',
+    'Admin.System_Monitoring.notifications'
+)->name('admin.notifications');
 
 
     /*

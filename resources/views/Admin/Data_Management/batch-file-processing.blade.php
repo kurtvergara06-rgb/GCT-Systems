@@ -4,7 +4,7 @@
         'resources/css/Main-styles/main.css',
         'resources/css/Main-styles/sidebar.css',
         'resources/css/Admin/Data_Management/batch-file-processing.css',
-        'resources/js/Admin/Data_Management/batch-file-processing.js'
+        'resources/js/Admin/Data_Management/batch-file-processing.js',
     ]"
 >
     @php
@@ -113,7 +113,7 @@
             : 'Select a processed uploaded file to view its structured trip records.';
     @endphp
 
-   <x-layout.sidebar
+  <x-layout.sidebar
     department="Admin"
     subtitle="Administration Module"
     icon="fa-user-shield"
@@ -255,7 +255,7 @@
 
             <section class="batch-top-grid">
                 <form
-                    action="{{ route('batch-file-processing.upload') }}"
+                    action="{{ route('batch-file-processing.upload', [], false) }}"
                     method="POST"
                     enctype="multipart/form-data"
                     class="upload-card"
@@ -426,7 +426,7 @@
                         @forelse($batches as $batch)
                             <div class="uploaded-file-row">
                                 <a
-                                    href="{{ route('batch-file-processing', ['batch_id' => $batch->id]) }}"
+                                    href="{{ route('batch-file-processing', ['batch_id' => $batch->id], false) }}"
                                     class="uploaded-file {{ $selectedBatchId == $batch->id ? 'active-file' : '' }}"
                                 >
                                     <div class="file-icon {{ strtolower($batch->file_type ?? 'csv') }}">
@@ -457,7 +457,7 @@
                                     class="delete-upload-btn"
                                     title="Delete uploaded file"
                                     data-delete-batch
-                                    data-delete-url="{{ route('batch-file-processing.destroy', $batch) }}"
+                                    data-delete-url="{{ route('batch-file-processing.destroy', $batch, false) }}"
                                     data-delete-name="{{ $batch->file_name }}"
                                 >
                                     <i class="fa-solid fa-trash"></i>
@@ -569,7 +569,7 @@
                     <div class="table-header-actions">
                         <form
                             method="GET"
-                            action="{{ route('batch-file-processing') }}"
+                            action="{{ route('batch-file-processing', [], false) }}"
                             class="batch-search-form"
                         >
                             @if($selectedBatch)
@@ -1229,12 +1229,13 @@
                     </p>
 
                     <form
-                        id="batchDeleteForm"
-                        method="POST"
-                        action=""
-                    >
-                        @csrf
-                        @method('DELETE')
+                    id="batchDeleteForm"
+                    method="POST"
+                    action=""
+                    data-index-url="{{ route('batch-file-processing', [], false) }}"
+                >
+                    @csrf
+                    @method('DELETE')
 
                         <div class="batch-delete-actions">
                             <button

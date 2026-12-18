@@ -22,7 +22,6 @@
     $recentPartRequests = $recentPartRequests ?? collect();
   @endphp>
 
-
   <div class="app warehouse-dashboard-page">
 
     {{-- =====================================================
@@ -34,9 +33,9 @@
       icon="fa-warehouse"
       :items="[
         [
-          'label' => 'Dashboard',
-          'route' => 'dashboard-warehouse',
-          'icon' => 'fa-table-cells-large'
+            'label' => 'Dashboard',
+            'route' => 'warehouse.dashboard',
+            'icon' => 'fa-table-cells-large',
         ],
         [
           'label' => 'Inventory',

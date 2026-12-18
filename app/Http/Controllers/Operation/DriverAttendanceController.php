@@ -7,6 +7,7 @@ use App\Models\Operation\DriverAttendance;
 use App\Traits\SystemDataUpdateBroadcaster;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
 use Throwable;
 
 class DriverAttendanceController extends Controller
@@ -21,7 +22,11 @@ class DriverAttendanceController extends Controller
 
     public function index(Request $request)
     {
-        $query = DriverAttendance::query();
+        $query = DriverAttendance::query()
+            ->with([
+                'tripAssignments.bus',
+                'tripAssignments.tripSchedule.shuttleRoute',
+            ]);
 
         /*
         |--------------------------------------------------------------------------
@@ -36,8 +41,27 @@ class DriverAttendanceController extends Controller
                 $q->where('driver_id', 'like', "%{$search}%")
                     ->orWhere('driver_name', 'like', "%{$search}%")
                     ->orWhere('shift', 'like', "%{$search}%")
-                    ->orWhere('bus_assignment', 'like', "%{$search}%")
-                    ->orWhere('status', 'like', "%{$search}%");
+                    ->orWhere('status', 'like', "%{$search}%")
+                    ->orWhereHas(
+                        'tripAssignments.bus',
+                        function ($busQuery) use ($search) {
+                            $busQuery->where(
+                                'bus_no',
+                                'like',
+                                "%{$search}%"
+                            );
+                        }
+                    )
+                    ->orWhereHas(
+                        'tripAssignments.tripSchedule',
+                        function ($tripQuery) use ($search) {
+                            $tripQuery->where(
+                                'trip_code',
+                                'like',
+                                "%{$search}%"
+                            );
+                        }
+                    );
             });
         }
 
@@ -65,7 +89,7 @@ class DriverAttendanceController extends Controller
 
         $driverAttendances = $query
             ->latest()
-            ->paginate(8)
+            ->paginate(10)
             ->withQueryString();
 
         /*
@@ -122,12 +146,11 @@ class DriverAttendanceController extends Controller
     |--------------------------------------------------------------------------
     */
 
-    public function store(Request $request)
+    public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
             'driver_name' => 'required|string|max:255',
             'shift' => 'required|string|max:255',
-            'bus_assignment' => 'nullable|string|max:255',
             'attendance_date' => 'required|date',
             'time_in' => 'nullable',
             'time_out' => 'nullable',
@@ -150,12 +173,12 @@ class DriverAttendanceController extends Controller
             'A driver attendance record was created.'
         );
 
-        return redirect()
-            ->route('driver-attendance')
-            ->with(
-                'success',
-                'Driver attendance record created successfully.'
-            );
+        session()->flash(
+            'success',
+            'Driver attendance record created successfully.'
+        );
+
+        return new RedirectResponse('/driver-attendance');
     }
 
     /*
@@ -167,11 +190,10 @@ class DriverAttendanceController extends Controller
     public function update(
         Request $request,
         DriverAttendance $driverAttendance
-    ) {
+    ): RedirectResponse {
         $validated = $request->validate([
             'driver_name' => 'required|string|max:255',
             'shift' => 'required|string|max:255',
-            'bus_assignment' => 'nullable|string|max:255',
             'attendance_date' => 'required|date',
             'time_in' => 'nullable',
             'time_out' => 'nullable',
@@ -190,12 +212,12 @@ class DriverAttendanceController extends Controller
             'A driver attendance record was updated.'
         );
 
-        return redirect()
-            ->route('driver-attendance')
-            ->with(
-                'success',
-                'Driver attendance record updated successfully.'
-            );
+        session()->flash(
+            'success',
+            'Driver attendance record updated successfully.'
+        );
+
+        return new RedirectResponse('/driver-attendance');
     }
 
     /*
@@ -206,7 +228,16 @@ class DriverAttendanceController extends Controller
 
     public function destroy(
         DriverAttendance $driverAttendance
-    ) {
+    ): RedirectResponse {
+        if ($driverAttendance->tripAssignments()->exists()) {
+            session()->flash(
+                'error',
+                'This attendance record cannot be deleted because it has a trip assignment.'
+            );
+
+            return new RedirectResponse('/driver-attendance');
+        }
+
         $attendanceId =
             $driverAttendance->id;
 
@@ -220,12 +251,12 @@ class DriverAttendanceController extends Controller
             'A driver attendance record was deleted.'
         );
 
-        return redirect()
-            ->route('driver-attendance')
-            ->with(
-                'success',
-                'Driver attendance record deleted successfully.'
-            );
+        session()->flash(
+            'success',
+            'Driver attendance record deleted successfully.'
+        );
+
+        return new RedirectResponse('/driver-attendance');
     }
 
     /*
@@ -234,7 +265,7 @@ class DriverAttendanceController extends Controller
     |--------------------------------------------------------------------------
     */
 
-    public function import(Request $request)
+    public function import(Request $request): RedirectResponse
     {
         $request->validate([
             'import_file' =>
@@ -253,12 +284,12 @@ class DriverAttendanceController extends Controller
             );
 
         if (! $handle) {
-            return redirect()
-                ->route('driver-attendance')
-                ->with(
-                    'error',
-                    'Unable to read the uploaded CSV file.'
-                );
+            session()->flash(
+                'error',
+                'Unable to read the uploaded CSV file.'
+            );
+
+            return new RedirectResponse('/driver-attendance');
         }
 
         try {
@@ -273,12 +304,12 @@ class DriverAttendanceController extends Controller
                 fgetcsv($handle);
 
             if (! $header) {
-                return redirect()
-                    ->route('driver-attendance')
-                    ->with(
-                        'error',
-                        'CSV file is empty.'
-                    );
+                session()->flash(
+                    'error',
+                    'CSV file is empty.'
+                );
+
+                return new RedirectResponse('/driver-attendance');
             }
 
             /*
@@ -307,7 +338,6 @@ class DriverAttendanceController extends Controller
             $requiredColumns = [
                 'driver_name',
                 'shift',
-                'bus_assignment',
                 'attendance_date',
                 'time_in',
                 'time_out',
@@ -324,14 +354,12 @@ class DriverAttendanceController extends Controller
                         true
                     )
                 ) {
-                    return redirect()
-                        ->route(
-                            'driver-attendance'
-                        )
-                        ->with(
-                            'error',
-                            "Invalid CSV format. Missing required column: {$column}"
-                        );
+                    session()->flash(
+                        'error',
+                        "Invalid CSV format. Missing required column: {$column}"
+                    );
+
+                    return new RedirectResponse('/driver-attendance');
                 }
             }
 
@@ -493,13 +521,6 @@ class DriverAttendanceController extends Controller
                                 ] ?? 'Morning'
                             ),
 
-                        'bus_assignment' =>
-                            trim(
-                                $data[
-                                    'bus_assignment'
-                                ] ?? ''
-                            ),
-
                         'attendance_date' =>
                             $attendanceDate,
 
@@ -520,15 +541,13 @@ class DriverAttendanceController extends Controller
                 ) {
                     $skipped++;
 
-                    return redirect()
-                        ->route(
-                            'driver-attendance'
-                        )
-                        ->with(
-                            'error',
-                            "Invalid CSV format on row {$rowNumber}. "
-                            . "Use date YYYY-MM-DD and time HH:MM:SS or 08:00 AM."
-                        );
+                    session()->flash(
+                        'error',
+                        "Invalid CSV format on row {$rowNumber}. "
+                        . "Use date YYYY-MM-DD and time HH:MM:SS or 08:00 AM."
+                    );
+
+                    return new RedirectResponse('/driver-attendance');
                 }
             }
 
@@ -539,14 +558,12 @@ class DriverAttendanceController extends Controller
             */
 
             if ($imported === 0) {
-                return redirect()
-                    ->route(
-                        'driver-attendance'
-                    )
-                    ->with(
-                        'error',
-                        'No driver attendance records were imported. Please check your CSV format.'
-                    );
+                session()->flash(
+                    'error',
+                    'No driver attendance records were imported. Please check your CSV format.'
+                );
+
+                return new RedirectResponse('/driver-attendance');
             }
 
             /*
@@ -577,27 +594,23 @@ class DriverAttendanceController extends Controller
                     " {$skipped} row(s) were skipped.";
             }
 
-            return redirect()
-                ->route(
-                    'driver-attendance'
-                )
-                ->with(
-                    'success',
-                    $message
-                );
+            session()->flash(
+                'success',
+                $message
+            );
+
+            return new RedirectResponse('/driver-attendance');
 
         } catch (
             Throwable $error
         ) {
 
-            return redirect()
-                ->route(
-                    'driver-attendance'
-                )
-                ->with(
-                    'error',
-                    'Unable to import the CSV file. Please check the file format and try again.'
-                );
+            session()->flash(
+                'error',
+                'Unable to import the CSV file. Please check the file format and try again.'
+            );
+
+            return new RedirectResponse('/driver-attendance');
 
         } finally {
 

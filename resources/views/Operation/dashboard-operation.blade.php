@@ -14,69 +14,68 @@
             SIDEBAR
         ====================================================== --}}
         <x-layout.sidebar
-            department="Operation"
-            subtitle="Operation Module"
-            icon="fa-bus"
-            :items="[
-                [
-                    'label' => 'Dashboard',
-                    'route' => 'dashboard-operation',
-                    'icon' => 'fa-table-cells-large'
-                ],
+    department="Operation"
+    subtitle="Operation Module"
+    icon="fa-bus"
+    :items="[
+        [
+            'label' => 'Dashboard',
+            'route' => 'dashboard-operation',
+            'icon' => 'fa-table-cells-large',
+        ],
 
-                [
-                    'label' => 'Routes',
-                    'route' => 'operation.routes',
-                    'icon' => 'fa-route'
-                ],
+        [
+            'label' => 'Routes',
+            'route' => 'operation.routes',
+            'icon' => 'fa-route',
+        ],
 
+        [
+            'label' => 'Scheduling',
+            'icon' => 'fa-calendar-days',
+            'children' => [
                 [
-                    'label' => 'Scheduling',
+                    'label' => 'Trip Schedule',
+                    'route' => 'trip-schedule',
                     'icon' => 'fa-calendar-days',
-                    'children' => [
-                        [
-                            'label' => 'Trip Schedule',
-                            'route' => 'trip-schedule',
-                            'icon' => 'fa-calendar-days'
-                        ],
-                        [
-                            'label' => 'Driver & Bus Assignment',
-                            'route' => 'driver-bus-assignment',
-                            'icon' => 'fa-user-tie'
-                        ],
-                        [
-                            'label' => 'Auto Scheduling',
-                            'route' => 'auto-scheduling',
-                            'icon' => 'fa-wand-magic-sparkles'
-                        ],
-                    ]
                 ],
-
                 [
-                    'label' => 'Attendance',
-                    'icon' => 'fa-calendar-check',
-                    'children' => [
-                        [
-                            'label' => 'Driver Attendance',
-                            'route' => 'driver-attendance',
-                            'icon' => 'fa-id-card'
-                        ],
-                        [
-                            'label' => 'Mechanic Attendance',
-                            'route' => 'mechanic-attendance',
-                            'icon' => 'fa-users-gear'
-                        ],
-                    ]
+                    'label' => 'Driver & Bus Assignment',
+                    'route' => 'driver-bus-assignment',
+                    'icon' => 'fa-user-tie',
                 ],
-
                 [
-                    'label' => 'Bus Master List',
-                    'route' => 'bus-master-list',
-                    'icon' => 'fa-bus'
+                    'label' => 'Auto Scheduling',
+                    'route' => 'auto-scheduling',
+                    'icon' => 'fa-wand-magic-sparkles',
                 ],
-            ]"
-        />
+            ],
+        ],
 
+        [
+            'label' => 'Attendance',
+            'icon' => 'fa-calendar-check',
+            'children' => [
+                [
+                    'label' => 'Driver Attendance',
+                    'route' => 'driver-attendance',
+                    'icon' => 'fa-id-card',
+                ],
+                [
+                    'label' => 'Mechanic Attendance',
+                    'route' => 'mechanic-attendance',
+                    'icon' => 'fa-users-gear',
+                ],
+            ],
+        ],
+
+        [
+            'label' => 'Bus Master List',
+            'route' => 'bus-master-list',
+            'icon' => 'fa-bus',
+        ],
+    ]"
+/>
 
         <main class="main">
 
@@ -157,7 +156,7 @@
                         </div>
 
                         <a
-                            href="{{ route('trip-schedule') }}"
+                            href="{{ route('trip-schedule', [], false) }}"
                             class="view-all-link"
                         >
                             View Schedule
@@ -328,7 +327,7 @@
                         </div>
 
                         <a
-                            href="{{ route('bus-master-list') }}"
+                            href="{{ route('bus-master-list', [], false) }}"
                             class="view-all-link"
                         >
                             View Fleet
@@ -440,7 +439,7 @@
                         </div>
 
                         <a
-                            href="{{ route('driver-attendance') }}"
+                            href="{{ route('driver-attendance', [], false) }}"
                             class="view-all-link"
                         >
                             View Attendance
@@ -535,7 +534,7 @@
                         </div>
 
                         <a
-                            href="{{ route('mechanic-attendance') }}"
+                            href="{{ route('mechanic-attendance', [], false) }}"
                             class="view-all-link"
                         >
                             View Mechanics
@@ -628,7 +627,7 @@
                     <div class="quick-actions">
 
                         <a
-                            href="{{ route('trip-schedule') }}"
+                            href="{{ route('trip-schedule', [], false) }}"
                             class="quick-action-item"
                         >
 
@@ -647,7 +646,7 @@
 
 
                         <a
-                            href="{{ route('driver-bus-assignment') }}"
+                            href="{{ route('driver-bus-assignment', [], false) }}"
                             class="quick-action-item"
                         >
 
@@ -666,7 +665,7 @@
 
 
                         <a
-                            href="{{ route('bus-master-list') }}"
+                            href="{{ route('bus-master-list', [], false) }}"
                             class="quick-action-item"
                         >
 

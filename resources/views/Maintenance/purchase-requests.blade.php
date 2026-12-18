@@ -1,1502 +1,1537 @@
-<x-layout.app
-    title="FROMS - Purchase Requests"
-
-    :assets="[
-        'resources/css/Main-styles/main.css',
-        'resources/css/Main-styles/sidebar.css',
-        'resources/css/Main-styles/form-components.css',
-        'resources/css/Maintenance/purchase-requests.css',
-        'resources/js/Main-js/sidebar.js',
-        'resources/js/Maintenance/purchase-requests.js'
-    ]"
->
-
-    @php
-
-        /*
-        |--------------------------------------------------------------------------
-        | STATUS ORDER
-        |--------------------------------------------------------------------------
-        |
-        | Rejected is a branch:
-        |
-        | Submitted → Rejected → Revise → Submitted
-        | Submitted → Approved → For Purchase → Ordered
-        | → Pick-up / Delivery → Issued
-        |
-        */
-
-        $statuses = [
-            'Submitted',
-            'Rejected',
-            'Approved',
-            'For Purchase',
-            'Ordered',
-            'For Pick-up',
-            'Picked Up',
-            'For Delivery',
-            'Delivered',
-            'Issued',
-        ];
-
-
-        $submitted =
-            $submitted ?? 0;
-
-        $rejected =
-            $rejected ?? 0;
-
-        $approved =
-            $approved ?? 0;
-
-        $forPurchase =
-            $forPurchase ?? 0;
+  <x-layout.app
+      title="FROMS - Purchase Requests"
+
+      :assets="[
+          'resources/css/Main-styles/main.css',
+          'resources/css/Main-styles/sidebar.css',
+          'resources/css/Main-styles/form-components.css',
+          'resources/css/Maintenance/purchase-requests.css',
+          'resources/js/Main-js/sidebar.js',
+          'resources/js/Maintenance/purchase-requests.js'
+      ]"
+  >
+
+      @php
+
+          /*
+          |--------------------------------------------------------------------------
+          | STATUS ORDER
+          |--------------------------------------------------------------------------
+          |
+          | Rejected is a branch:
+          |
+          | Submitted → Rejected → Revise → Submitted
+          | Submitted → Approved → For Purchase → Ordered
+          | → Pick-up / Delivery → Issued
+          |
+          */
+
+          $statuses = [
+              'Submitted',
+              'Rejected',
+              'Approved',
+              'For Purchase',
+              'Ordered',
+              'For Pick-up',
+              'Picked Up',
+              'For Delivery',
+              'Delivered',
+              'Issued',
+          ];
+
+
+          $submitted =
+              $submitted ?? 0;
+
+          $rejected =
+              $rejected ?? 0;
+
+          $approved =
+              $approved ?? 0;
+
+          $forPurchase =
+              $forPurchase ?? 0;
 
-        $isMaintenanceAdmin =
-            $isMaintenanceAdmin ?? false;
+          $isMaintenanceAdmin =
+              $isMaintenanceAdmin ?? false;
 
 
-        /*
-        |--------------------------------------------------------------------------
-        | AVAILABLE JOB ORDERS FOR NEW PR
-        |--------------------------------------------------------------------------
-        |
-        | Controller still protects this on backend.
-        | This also keeps existing PR JOs out of the dropdown.
-        |
-        */
+          /*
+          |--------------------------------------------------------------------------
+          | AVAILABLE JOB ORDERS FOR NEW PR
+          |--------------------------------------------------------------------------
+          |
+          | Controller still protects this on backend.
+          | This also keeps existing PR JOs out of the dropdown.
+          |
+          */
 
-        $availablePrJobOrders =
-            $jobOrders->filter(function ($jobOrder) {
+          $availablePrJobOrders =
+              $jobOrders->filter(function ($jobOrder) {
 
-                if (
-                    empty($jobOrder->assigned_mechanic) ||
-                    empty($jobOrder->part_needed) ||
-                    $jobOrder->status === 'Completed'
-                ) {
-                    return false;
-                }
+                  if (
+                      empty($jobOrder->assigned_mechanic) ||
+                      empty($jobOrder->part_needed) ||
+                      $jobOrder->status === 'Completed'
+                  ) {
+                      return false;
+                  }
 
 
-                return !\App\Models\Maintenance\PurchaseRequest::query()
-                    ->where(
-                        'job_order_no',
-                        $jobOrder->job_order_no
-                    )
-                    ->where(
-                        'pr_no',
-                        'not like',
-                        '%-P'
-                    )
-                    ->where(function ($query) {
+                  return !\App\Models\Maintenance\PurchaseRequest::query()
+                      ->where(
+                          'job_order_no',
+                          $jobOrder->job_order_no
+                      )
+                      ->where(
+                          'pr_no',
+                          'not like',
+                          '%-P'
+                      )
+                      ->where(function ($query) {
 
-                        $query
-                            ->whereNull(
-                                'source_type'
-                            )
-                            ->orWhere(
-                                'source_type',
-                                'Maintenance Request'
-                            );
+                          $query
+                              ->whereNull(
+                                  'source_type'
+                              )
+                              ->orWhere(
+                                  'source_type',
+                                  'Maintenance Request'
+                              );
 
-                    })
-                    ->exists();
+                      })
+                      ->exists();
 
-            })
-            ->values();
+              })
+              ->values();
 
-    @endphp
+      @endphp
 
 
-    {{-- =========================================================
-        VALIDATION ERROR
-    ========================================================== --}}
-    @if($errors->any())
+      {{-- =========================================================
+          VALIDATION ERROR
+      ========================================================== --}}
+      @if($errors->any())
 
-        <div
-            id="validationErrorModal"
-            class="modal-overlay show active"
-        >
+          <div
+              id="validationErrorModal"
+              class="modal-overlay show active"
+          >
 
-            <div class="modal-card delete-modal-box">
+              <div class="modal-card delete-modal-box">
 
-                <div class="delete-icon">
+                  <div class="delete-icon">
 
-                    <i class="fa-solid fa-triangle-exclamation"></i>
+                      <i class="fa-solid fa-triangle-exclamation"></i>
 
-                </div>
+                  </div>
 
 
-                <h2>
-                    Form Error
-                </h2>
+                  <h2>
+                      Form Error
+                  </h2>
 
 
-                <p>
-                    Please check the form. Some required information is missing.
-                </p>
+                  <p>
+                      Please check the form. Some required information is missing.
+                  </p>
 
 
-                <ul class="form-error-list">
+                  <ul class="form-error-list">
 
-                    @foreach($errors->all() as $error)
+                      @foreach($errors->all() as $error)
 
-                        <li>
-                            {{ $error }}
-                        </li>
+                          <li>
+                              {{ $error }}
+                          </li>
 
-                    @endforeach
+                      @endforeach
 
-                </ul>
+                  </ul>
 
 
-                <div class="delete-modal-actions">
+                  <div class="delete-modal-actions">
 
-                    <button
-                        type="button"
-                        id="closeValidationErrorModal"
-                        class="secondary-btn cancel-delete-btn"
-                    >
-                        Okay
-                    </button>
+                      <button
+                          type="button"
+                          id="closeValidationErrorModal"
+                          class="secondary-btn cancel-delete-btn"
+                      >
+                          Okay
+                      </button>
 
-                </div>
+                  </div>
 
-            </div>
+              </div>
 
-        </div>
+          </div>
 
-    @endif
+      @endif
 
 
-    <div class="app">
 
-        {{-- =====================================================
-            SIDEBAR
-        ====================================================== --}}
-        <x-layout.sidebar
-            department="Maintenance"
+      <div class="app">
 
-            subtitle="Department Module"
+          {{-- =====================================================
+              SIDEBAR
+          ====================================================== --}}
+          <x-layout.sidebar
+              department="Maintenance"
 
-            icon="fa-truck"
+              subtitle="Department Module"
 
-            :items="[
-                [
-                    'label' => 'Dashboard',
-                    'route' => 'maintenance-dashboard',
-                    'icon' => 'fa-table-cells-large'
-                ],
-                [
-                    'label' => 'Job Orders',
-                    'route' => 'job-orders',
-                    'icon' => 'fa-clipboard-list'
-                ],
-                [
-                    'label' => 'Mechanic List',
-                    'route' => 'mechanic-list',
-                    'icon' => 'fa-bus'
-                ],
-                [
-                    'label' => 'PMS Scheduling',
-                    'route' => 'PMS-Scheduling',
-                    'icon' => 'fa-calendar-check'
-                ],
-                [
-                    'label' => 'Purchase Requests',
-                    'route' => 'purchase-requests',
-                    'icon' => 'fa-file-invoice'
-                ],
-                [
-                    'label' => 'Fuel Reports',
-                    'route' => 'fuel-reports',
-                    'icon' => 'fa-gas-pump'
-                ],
-            ]"
-        />
+              icon="fa-truck"
 
+              :items="[
+                  [
+                      'label' => 'Dashboard',
+                      'route' => 'maintenance-dashboard',
+                      'icon' => 'fa-table-cells-large'
+                  ],
+                  [
+                      'label' => 'Job Orders',
+                      'route' => 'job-orders',
+                      'icon' => 'fa-clipboard-list'
+                  ],
+                  [
+                      'label' => 'Mechanic List',
+                      'route' => 'mechanic-list',
+                      'icon' => 'fa-bus'
+                  ],
+                  [
+                      'label' => 'PMS Scheduling',
+                      'route' => 'PMS-Scheduling',
+                      'icon' => 'fa-calendar-check'
+                  ],
+                  [
+                      'label' => 'Purchase Requests',
+                      'route' => 'purchase-requests',
+                      'icon' => 'fa-file-invoice'
+                  ],
+                  [
+                      'label' => 'Fuel Reports',
+                      'route' => 'fuel-reports',
+                      'icon' => 'fa-gas-pump'
+                  ],
+              ]"
+          />
 
-        <main class="main purchase-page">
 
-            {{-- =====================================================
-                TOPBAR
-            ====================================================== --}}
-            <x-layout.topbar
-                title="Purchase Requests"
+          <main class="main purchase-page">
 
-                subtitle="Manage requested parts and maintenance purchasing records"
+              {{-- =====================================================
+                  TOPBAR
+              ====================================================== --}}
+              <x-layout.topbar
+                  title="Purchase Requests"
 
-                notification-count="6"
-            />
+                  subtitle="Manage requested parts and maintenance purchasing records"
 
+                  notification-count="6"
+              />
 
-            {{-- =====================================================
-                SUMMARY
-            ====================================================== --}}
-            <section class="stats-grid purchase-stats-grid">
 
-                <x-ui.summary-card
-                    label="Submitted"
+              {{-- =====================================================
+                  SUMMARY
+              ====================================================== --}}
+              <section class="stats-grid purchase-stats-grid">
 
-                    value="{{ $submitted }}"
+                  <x-ui.summary-card
+                      label="Submitted"
 
-                    small="Waiting approval"
+                      value="{{ $submitted }}"
 
-                    icon="fa-paper-plane"
+                      small="Waiting approval"
 
-                    color="blue"
-                />
+                      icon="fa-paper-plane"
 
+                      color="blue"
+                  />
 
-                <x-ui.summary-card
-                    label="Rejected"
 
-                    value="{{ $rejected }}"
+                  <x-ui.summary-card
+                      label="Rejected"
 
-                    small="Needs revision"
+                      value="{{ $rejected }}"
 
-                    icon="fa-xmark"
+                      small="Needs revision"
 
-                    color="red"
-                />
+                      icon="fa-xmark"
 
+                      color="red"
+                  />
 
-                <x-ui.summary-card
-                    label="Approved"
 
-                    value="{{ $approved }}"
+                  <x-ui.summary-card
+                      label="Approved"
 
-                    small="Approved requests"
+                      value="{{ $approved }}"
 
-                    icon="fa-check"
+                      small="Approved requests"
 
-                    color="purple"
-                />
+                      icon="fa-check"
 
+                      color="purple"
+                  />
 
-                <x-ui.summary-card
-                    label="For Purchase"
 
-                    value="{{ $forPurchase }}"
+                  <x-ui.summary-card
+                      label="For Purchase"
 
-                    small="Ready to purchase"
+                      value="{{ $forPurchase }}"
 
-                    icon="fa-cart-shopping"
+                      small="Ready to purchase"
 
-                    color="blue"
-                />
+                      icon="fa-cart-shopping"
 
-            </section>
+                      color="blue"
+                  />
 
+              </section>
 
-            {{-- =====================================================
-                TABLE CARD
-            ====================================================== --}}
-            <section class="table-card purchase-request-card">
 
-                <div class="section-header">
+              {{-- =====================================================
+                  TABLE CARD
+              ====================================================== --}}
+              <section class="table-card purchase-request-card">
 
-                    <div>
+                  <div class="section-header">
 
-                        <h2>
-                            Purchase Request Records
-                        </h2>
+                      <div>
 
+                          <h2>
+                              Purchase Request Records
+                          </h2>
 
-                        <p>
-                            Track requested parts, approval status,
-                            warehouse issuance, and purchasing progress
-                        </p>
 
-                    </div>
+                          <p>
+                              Track requested parts, approval status,
+                              warehouse issuance, and purchasing progress
+                          </p>
 
-                </div>
+                      </div>
 
+                  </div>
 
-                {{-- =================================================
-                    TOOLBAR
-                ================================================== --}}
-                <form
-                    action="{{ route('purchase-requests') }}"
 
-                    method="GET"
+                  {{-- =================================================
+                      TOOLBAR
+                  ================================================== --}}
+                  <form
+                      action="{{ route('purchase-requests') }}"
 
-                    class="toolbar purchase-toolbar"
-                >
+                      method="GET"
 
-                    {{-- SEARCH --}}
-                    <div class="search-box">
+                      class="toolbar purchase-toolbar"
+                  >
 
-                        <i class="fa-solid fa-magnifying-glass"></i>
+                      {{-- SEARCH --}}
+                      <div class="search-box">
 
+                          <i class="fa-solid fa-magnifying-glass"></i>
 
-                        <input
-                            type="text"
 
-                            name="search"
+                          <input
+                              type="text"
 
-                            value="{{ request('search') }}"
+                              name="search"
 
-                            placeholder="Search PR no., JO no., bus no., item..."
-                        >
+                              value="{{ request('search') }}"
 
-                    </div>
+                              placeholder="Search PR no., JO no., bus no., item..."
+                          >
 
+                      </div>
 
-                    {{-- STATUS --}}
-                    <div class="filter-group">
 
-                        <label for="prStatusFilter">
-                            Status
-                        </label>
+                      {{-- STATUS --}}
+                      <div class="filter-group">
 
+                          <label for="prStatusFilter">
+                              Status
+                          </label>
 
-                        <select
-                            name="status"
 
-                            id="prStatusFilter"
+                          <select
+                              name="status"
 
-                            class="pr-status-select"
+                              id="prStatusFilter"
 
-                            onchange="this.form.requestSubmit()"
-                        >
+                              class="pr-status-select"
 
-                            <option
-                                value="All Statuses"
+                              onchange="this.form.requestSubmit()"
+                          >
 
-                                @selected(
-                                    request(
-                                        'status',
-                                        'All Statuses'
-                                    ) === 'All Statuses'
-                                )
-                            >
-                                All Statuses
-                            </option>
+                              <option
+                                  value="All Statuses"
 
+                                  @selected(
+                                      request(
+                                          'status',
+                                          'All Statuses'
+                                      ) === 'All Statuses'
+                                  )
+                              >
+                                  All Statuses
+                              </option>
 
-                            @foreach($statuses as $status)
 
-                                <option
-                                    value="{{ $status }}"
+                              @foreach($statuses as $status)
 
-                                    @selected(
-                                        request('status')
-                                        === $status
-                                    )
-                                >
-                                    {{ $status }}
-                                </option>
+                                  <option
+                                      value="{{ $status }}"
 
-                            @endforeach
+                                      @selected(
+                                          request('status')
+                                          === $status
+                                      )
+                                  >
+                                      {{ $status }}
+                                  </option>
 
-                        </select>
+                              @endforeach
 
-                    </div>
+                          </select>
 
+                      </div>
 
-                    {{-- NEW PR --}}
-                    <button
-                        type="button"
 
-                        id="openPrModal"
+                      {{-- NEW PR --}}
+                      <button
+                          type="button"
 
-                        class="primary-btn compact-new-pr-btn"
-                    >
+                          id="openPrModal"
 
-                        <i class="fa-solid fa-plus"></i>
+                          class="primary-btn compact-new-pr-btn"
+                      >
 
-                        New PR
+                          <i class="fa-solid fa-plus"></i>
 
-                    </button>
+                          New PR
 
-                </form>
+                      </button>
 
+                  </form>
 
-                {{-- =================================================
-                    TABLE
-                ================================================== --}}
-                <div class="table-wrap purchase-table-wrap">
 
-                    <table class="purchase-request-table">
+                  {{-- =================================================
+                      TABLE
+                  ================================================== --}}
+                  <div class="table-wrap purchase-table-wrap">
 
-                        <thead>
+                      <table class="purchase-request-table">
 
-                            <tr>
+                          <thead>
 
-                                <th>
-                                    PR #
-                                </th>
+                              <tr>
 
-                                <th>
-                                    Bus #
-                                </th>
+                                  <th>
+                                      PR #
+                                  </th>
 
-                                <th>
-                                    Requested Item / Part
-                                </th>
+                                  <th>
+                                      Bus #
+                                  </th>
 
-                                <th>
-                                    Qty
-                                </th>
+                                  <th>
+                                      Requested Item / Part
+                                  </th>
 
-                                <th>
-                                    Status
-                                </th>
+                                  <th>
+                                      Qty
+                                  </th>
 
-                                <th>
-                                    Created
-                                </th>
+                                  <th>
+                                      Status
+                                  </th>
 
-                                <th>
-                                    Actions
-                                </th>
+                                  <th>
+                                      Created
+                                  </th>
 
-                            </tr>
+                                  <th>
+                                      Actions
+                                  </th>
 
-                        </thead>
+                              </tr>
 
+                          </thead>
 
-                        <tbody>
 
-                            @forelse($purchaseRequests as $pr)
+                          <tbody>
 
-                                @php
+                              @forelse($purchaseRequests as $pr)
 
-                                    /*
-                                    |--------------------------------------------------------------------------
-                                    | FIRST ITEM FOR TABLE
-                                    |--------------------------------------------------------------------------
-                                    */
+                                  @php
 
-                                    $firstRequestedItem =
-                                        trim(
-                                            explode(
-                                                ',',
-                                                $pr->item ?? ''
-                                            )[0] ?? ''
-                                        );
+                                      /*
+                                      |--------------------------------------------------------------------------
+                                      | FIRST ITEM FOR TABLE
+                                      |--------------------------------------------------------------------------
+                                      */
 
+                                      $firstRequestedItem =
+                                          trim(
+                                              explode(
+                                                  ',',
+                                                  $pr->item ?? ''
+                                              )[0] ?? ''
+                                          );
 
-                                    if (
-                                        str_contains(
-                                            $firstRequestedItem,
-                                            ' - Qty:'
-                                        )
-                                    ) {
 
-                                        $firstRequestedItem =
-                                            trim(
-                                                explode(
-                                                    ' - Qty:',
-                                                    $firstRequestedItem
-                                                )[0]
-                                                ?? $firstRequestedItem
-                                            );
+                                      if (
+                                          str_contains(
+                                              $firstRequestedItem,
+                                              ' - Qty:'
+                                          )
+                                      ) {
 
-                                    }
+                                          $firstRequestedItem =
+                                              trim(
+                                                  explode(
+                                                      ' - Qty:',
+                                                      $firstRequestedItem
+                                                  )[0]
+                                                  ?? $firstRequestedItem
+                                              );
 
+                                      }
 
-                                    /*
-                                    |--------------------------------------------------------------------------
-                                    | PR STATE
-                                    |--------------------------------------------------------------------------
-                                    */
 
-                                    $isSubmitted =
-                                        $pr->status === 'Submitted';
+                                      /*
+                                      |--------------------------------------------------------------------------
+                                      | PR STATE
+                                      |--------------------------------------------------------------------------
+                                      */
 
+                                      $isSubmitted =
+                                          $pr->status === 'Submitted';
 
-                                    $isRejected =
-                                        $pr->status === 'Rejected';
 
+                                      $isRejected =
+                                          $pr->status === 'Rejected';
 
-                                    $isProcessed =
-                                        in_array(
-                                            $pr->status,
-                                            [
-                                                'Approved',
-                                                'For Purchase',
-                                                'Ordered',
-                                                'For Pick-up',
-                                                'Picked Up',
-                                                'For Delivery',
-                                                'Delivered',
-                                                'Issued',
-                                            ],
-                                            true
-                                        );
 
+                                      $isProcessed =
+                                          in_array(
+                                              $pr->status,
+                                              [
+                                                  'Approved',
+                                                  'For Purchase',
+                                                  'Ordered',
+                                                  'For Pick-up',
+                                                  'Picked Up',
+                                                  'For Delivery',
+                                                  'Delivered',
+                                                  'Issued',
+                                              ],
+                                              true
+                                          );
 
-                                    /*
-                                    |--------------------------------------------------------------------------
-                                    | EDIT
-                                    |--------------------------------------------------------------------------
-                                    |
-                                    | Submitted = normal Edit
-                                    | Rejected  = Revise & Resubmit
-                                    | Processed = locked
-                                    |
-                                    */
 
-                                    $canEdit =
-                                        $isSubmitted ||
-                                        $isRejected;
+                                      /*
+                                      |--------------------------------------------------------------------------
+                                      | EDIT
+                                      |--------------------------------------------------------------------------
+                                      |
+                                      | Submitted = normal Edit
+                                      | Rejected  = Revise & Resubmit
+                                      | Processed = locked
+                                      |
+                                      */
 
+                                      $canEdit =
+                                          $isSubmitted ||
+                                          $isRejected;
 
-                                    /*
-                                    |--------------------------------------------------------------------------
-                                    | APPROVE / REJECT
-                                    |--------------------------------------------------------------------------
-                                    */
 
-                                    $canApproveOrReject =
-                                        $isMaintenanceAdmin &&
-                                        $isSubmitted;
+                                      /*
+                                      |--------------------------------------------------------------------------
+                                      | APPROVE / REJECT
+                                      |--------------------------------------------------------------------------
+                                      */
 
+                                      $canApproveOrReject =
+                                          $isMaintenanceAdmin &&
+                                          $isSubmitted;
 
-                                    /*
-                                    |--------------------------------------------------------------------------
-                                    | DELETE
-                                    |--------------------------------------------------------------------------
-                                    |
-                                    | Only Submitted may be deleted.
-                                    |
-                                    | Rejected must remain for history
-                                    | and be revised/resubmitted.
-                                    |
-                                    */
 
-                                    $canDelete =
-                                        $isSubmitted;
+                                      /*
+                                      |--------------------------------------------------------------------------
+                                      | DELETE
+                                      |--------------------------------------------------------------------------
+                                      |
+                                      | Only Submitted may be deleted.
+                                      |
+                                      | Rejected must remain for history
+                                      | and be revised/resubmitted.
+                                      |
+                                      */
 
-                                @endphp
+                                      $canDelete =
+                                          $isSubmitted;
 
+                                  @endphp
 
-                                <tr>
 
-                                    {{-- PR --}}
-                                    <td>
-                                        {{ $pr->pr_no }}
-                                    </td>
+                                  <tr>
 
+                                      {{-- PR --}}
+                                      <td>
+                                          {{ $pr->pr_no }}
+                                      </td>
 
-                                    {{-- BUS --}}
-                                    <td>
-                                        {{ $pr->bus_no }}
-                                    </td>
 
+                                      {{-- BUS --}}
+                                      <td>
+                                          {{ $pr->bus_no }}
+                                      </td>
 
-                                    {{-- ITEM --}}
-                                    <td class="requested-part-cell">
 
-                                        {{
-                                            $firstRequestedItem
-                                                ?: '—'
-                                        }}
+                                      {{-- ITEM --}}
+                                      <td class="requested-part-cell">
 
-                                    </td>
+                                          {{
+                                              $firstRequestedItem
+                                                  ?: '—'
+                                          }}
 
+                                      </td>
 
-                                    {{-- QTY --}}
-                                    <td>
-                                        {{ $pr->quantity }}
-                                    </td>
 
+                                      {{-- QTY --}}
+                                      <td>
+                                          {{ $pr->quantity }}
+                                      </td>
 
-                                    {{-- STATUS --}}
-                                    <td class="status-col">
 
-                                        <x-ui.status-badge
-                                            :status="$pr->status"
+                                      {{-- STATUS --}}
+                                      <td class="status-col">
 
-                                            type="purchase"
-                                        />
+                                          <x-ui.status-badge
+                                              :status="$pr->status"
 
-                                    </td>
+                                              type="purchase"
+                                          />
 
+                                      </td>
 
-                                    {{-- CREATED --}}
-                                    <td class="created-cell">
 
-                                        {{
-                                            $pr->created_at
-                                                ? $pr->created_at
-                                                    ->format(
-                                                        'm/d/y | h:i A'
-                                                    )
-                                                : '—'
-                                        }}
+                                      {{-- CREATED --}}
+                                      <td class="created-cell">
 
-                                    </td>
+                                          {{
+                                              $pr->created_at
+                                                  ? $pr->created_at
+                                                      ->format(
+                                                          'm/d/y | h:i A'
+                                                      )
+                                                  : '—'
+                                          }}
 
+                                      </td>
 
-                                    {{-- ACTIONS --}}
-                                    <td>
 
-                                        <div class="actions">
+                                      {{-- ACTIONS --}}
+                                      <td>
 
-                                            {{-- =================================
-                                                VIEW
-                                            ================================== --}}
-                                            <x-ui.action-button
-                                                type="view"
+                                          <div class="actions">
 
-                                                title="View Purchase Request"
+                                              {{-- =================================
+                                                  VIEW
+                                              ================================== --}}
+                                              <x-ui.action-button
+                                                  type="view"
 
-                                                class="open-view-pr-modal"
+                                                  title="View Purchase Request"
 
-                                                data-id="{{
-                                                    $pr->id
-                                                }}"
+                                                  class="open-view-pr-modal"
 
-                                                data-pr-no="{{
-                                                    $pr->pr_no
-                                                }}"
+                                                  data-id="{{
+                                                      $pr->id
+                                                  }}"
 
-                                                data-job-order-no="{{
-                                                    $pr->job_order_no
-                                                }}"
+                                                  data-pr-no="{{
+                                                      $pr->pr_no
+                                                  }}"
 
-                                                data-bus-no="{{
-                                                    $pr->bus_no
-                                                }}"
+                                                  data-job-order-no="{{
+                                                      $pr->job_order_no
+                                                  }}"
 
-                                                data-item="{{
-                                                    $pr->item
-                                                }}"
+                                                  data-bus-no="{{
+                                                      $pr->bus_no
+                                                  }}"
 
-                                                data-quantity="{{
-                                                    $pr->quantity
-                                                }}"
+                                                  data-item="{{
+                                                      $pr->item
+                                                  }}"
 
-                                                data-status="{{
-                                                    $pr->status
-                                                }}"
+                                                  data-quantity="{{
+                                                      $pr->quantity
+                                                  }}"
 
-                                                data-remarks="{{
-                                                    $pr->remarks
-                                                }}"
+                                                  data-status="{{
+                                                      $pr->status
+                                                  }}"
 
-                                                data-update-url="{{
-                                                    route(
-                                                        'purchase-requests.update',
-                                                        $pr->id
-                                                    )
-                                                }}"
+                                                  data-remarks="{{
+                                                      $pr->remarks
+                                                  }}"
 
-                                                data-resubmit-url="{{
-                                                    route(
-                                                        'purchase-requests.resubmit',
-                                                        $pr->id
-                                                    )
-                                                }}"
-                                            />
-
-
-                                            {{-- =================================
-                                                EDIT / REVISE
-                                            ================================== --}}
-                                            @if($canEdit)
-
-                                                <x-ui.action-button
-                                                    type="edit"
-
-                                                    title="{{
-                                                        $isRejected
-                                                            ? 'Revise and Resubmit Purchase Request'
-                                                            : 'Edit Purchase Request'
-                                                    }}"
-
-                                                    class="
-                                                        open-edit-pr-modal
-                                                        {{
-                                                            $isRejected
-                                                                ? 'revise-pr-action'
-                                                                : ''
-                                                        }}
-                                                    "
-
-                                                    data-id="{{
-                                                        $pr->id
-                                                    }}"
-
-                                                    data-pr-no="{{
-                                                        $pr->pr_no
-                                                    }}"
-
-                                                    data-job-order-no="{{
-                                                        $pr->job_order_no
-                                                    }}"
-
-                                                    data-bus-no="{{
-                                                        $pr->bus_no
-                                                    }}"
-
-                                                    data-item="{{
-                                                        $pr->item
-                                                    }}"
-
-                                                    data-quantity="{{
-                                                        $pr->quantity
-                                                    }}"
-
-                                                    data-status="{{
-                                                        $pr->status
-                                                    }}"
-
-                                                    data-remarks="{{
-                                                        $pr->remarks
-                                                    }}"
-
-                                                    data-update-url="{{
+                                                  data-update-url="{{
                                                         route(
                                                             'purchase-requests.update',
-                                                            $pr->id
+                                                            $pr->id,
+                                                            false
                                                         )
                                                     }}"
 
                                                     data-resubmit-url="{{
                                                         route(
                                                             'purchase-requests.resubmit',
-                                                            $pr->id
+                                                            $pr->id,
+                                                            false
                                                         )
                                                     }}"
-                                                />
+                                              />
 
-                                            @else
 
-                                                <x-ui.action-button
-                                                    type="edit"
+                                              {{-- =================================
+                                                  EDIT / REVISE
+                                              ================================== --}}
+                                              @if($canEdit)
 
-                                                    title="This Purchase Request can no longer be edited."
+                                                  <x-ui.action-button
+                                                      type="edit"
 
-                                                    class="disabled-pr-edit-btn"
+                                                      title="{{
+                                                          $isRejected
+                                                              ? 'Revise and Resubmit Purchase Request'
+                                                              : 'Edit Purchase Request'
+                                                      }}"
 
-                                                    :disabled="true"
-                                                />
+                                                      class="
+                                                          open-edit-pr-modal
+                                                          {{
+                                                              $isRejected
+                                                                  ? 'revise-pr-action'
+                                                                  : ''
+                                                          }}
+                                                      "
 
-                                            @endif
+                                                      data-id="{{
+                                                          $pr->id
+                                                      }}"
 
+                                                      data-pr-no="{{
+                                                          $pr->pr_no
+                                                      }}"
 
-                                            {{-- =================================
-                                                APPROVE / REJECT
-                                            ================================== --}}
-                                            @if($canApproveOrReject)
+                                                      data-job-order-no="{{
+                                                          $pr->job_order_no
+                                                      }}"
 
-                                                <x-ui.action-button
-                                                    type="approve"
+                                                      data-bus-no="{{
+                                                          $pr->bus_no
+                                                      }}"
 
-                                                    title="Approve Purchase Request"
+                                                      data-item="{{
+                                                          $pr->item
+                                                      }}"
 
-                                                    class="open-pr-confirmation"
+                                                      data-quantity="{{
+                                                          $pr->quantity
+                                                      }}"
 
-                                                    data-action="approve"
+                                                      data-status="{{
+                                                          $pr->status
+                                                      }}"
 
-                                                    data-pr-no="{{
-                                                        $pr->pr_no
-                                                    }}"
+                                                      data-remarks="{{
+                                                          $pr->remarks
+                                                      }}"
 
-                                                    data-action-url="{{
-                                                        route(
-                                                            'purchase-requests.approve',
-                                                            $pr->id
-                                                        )
-                                                    }}"
-                                                />
+                                                      data-update-url="{{ route('purchase-requests.update', $pr->id, false) }}"
 
+                                                      ddata-resubmit-url="{{ route('purchase-requests.resubmit', $pr->id, false) }}"
 
-                                                <x-ui.action-button
-                                                    type="reject"
+                                                  />
 
-                                                    title="Reject Purchase Request"
+                                              @else
 
-                                                    class="open-pr-confirmation"
+                                                  <x-ui.action-button
+                                                      type="edit"
 
-                                                    data-action="reject"
+                                                      title="This Purchase Request can no longer be edited."
 
-                                                    data-pr-no="{{
-                                                        $pr->pr_no
-                                                    }}"
+                                                      class="disabled-pr-edit-btn"
 
-                                                    data-action-url="{{
-                                                        route(
-                                                            'purchase-requests.reject',
-                                                            $pr->id
-                                                        )
-                                                    }}"
-                                                />
+                                                      :disabled="true"
+                                                  />
 
-                                            @endif
+                                              @endif
 
 
-                                            {{-- =================================
-                                                DELETE
-                                            ================================== --}}
-                                            <form
-                                                id="deletePrForm-{{ $pr->id }}"
+                                              {{-- =================================
+                                                  APPROVE / REJECT
+                                              ================================== --}}
+                                              @if($canApproveOrReject)
 
-                                                action="{{
-                                                    route(
-                                                        'purchase-requests.destroy',
-                                                        $pr->id
-                                                    )
-                                                }}"
+                                                  <x-ui.action-button
+                                                      type="approve"
 
-                                                method="POST"
-                                            >
+                                                      title="Approve Purchase Request"
 
-                                                @csrf
-                                                @method('DELETE')
+                                                      class="open-pr-confirmation"
 
+                                                      data-action="approve"
 
-                                                @if($canDelete)
+                                                      data-pr-no="{{
+                                                          $pr->pr_no
+                                                      }}"
 
-                                                    <x-ui.action-button
-                                                        type="delete"
+                                                      data-action-url="{{
+                                                          route(
+                                                              'purchase-requests.approve',
+                                                              $pr->id
+                                                          )
+                                                      }}"
+                                                  />
 
-                                                        title="Delete Purchase Request"
 
-                                                        class="open-delete-pr-modal"
+                                                  <x-ui.action-button
+                                                      type="reject"
 
-                                                        data-id="{{
-                                                            $pr->id
-                                                        }}"
+                                                      title="Reject Purchase Request"
 
-                                                        data-pr-no="{{
-                                                            $pr->pr_no
-                                                        }}"
-                                                    />
+                                                      class="open-pr-confirmation"
 
-                                                @else
+                                                      data-action="reject"
 
-                                                    <x-ui.action-button
-                                                        type="delete"
+                                                      data-pr-no="{{
+                                                          $pr->pr_no
+                                                      }}"
 
-                                                        title="{{
-                                                            $isRejected
-                                                                ? 'Rejected PR cannot be deleted. Revise and resubmit it.'
-                                                                : 'This PR can no longer be deleted because it is already being processed.'
-                                                        }}"
+                                                      data-action-url="{{
+                                                          route(
+                                                              'purchase-requests.reject',
+                                                              $pr->id
+                                                          )
+                                                      }}"
+                                                  />
 
-                                                        :disabled="true"
-                                                    />
+                                              @endif
 
-                                                @endif
 
-                                            </form>
+                                              {{-- =================================
+                                                  DELETE
+                                              ================================== --}}
+                                              <form
+                                                  id="deletePrForm-{{ $pr->id }}"
 
-                                        </div>
+                                                  action="{{
+                                                      route(
+                                                          'purchase-requests.destroy',
+                                                          $pr->id
+                                                      )
+                                                  }}"
 
-                                    </td>
+                                                  method="POST"
+                                              >
 
-                                </tr>
+                                                  @csrf
+                                                  @method('DELETE')
 
 
-                            @empty
+                                                  @if($canDelete)
 
-                                <x-ui.empty-row
-                                    colspan="7"
+                                                      <x-ui.action-button
+                                                          type="delete"
 
-                                    message="No purchase requests found."
-                                />
+                                                          title="Delete Purchase Request"
 
-                            @endforelse
+                                                          class="open-delete-pr-modal"
 
-                        </tbody>
+                                                          data-id="{{
+                                                              $pr->id
+                                                          }}"
 
-                    </table>
+                                                          data-pr-no="{{
+                                                              $pr->pr_no
+                                                          }}"
+                                                      />
 
-                </div>
+                                                  @else
 
+                                                      <x-ui.action-button
+                                                          type="delete"
 
-                <x-ui.table-footer
-                    :items="$purchaseRequests"
-                />
+                                                          title="{{
+                                                              $isRejected
+                                                                  ? 'Rejected PR cannot be deleted. Revise and resubmit it.'
+                                                                  : 'This PR can no longer be deleted because it is already being processed.'
+                                                          }}"
 
-            </section>
+                                                          :disabled="true"
+                                                      />
 
-        </main>
+                                                  @endif
 
-    </div>
+                                              </form>
 
+                                          </div>
 
-    {{-- =============================================================
-        NEW PURCHASE REQUEST
-    ============================================================== --}}
-    <x-ui.form-modal
-        id="prModal"
+                                      </td>
 
-        title="New Purchase Request"
+                                  </tr>
 
-        description="Create a purchase request from an inspected Job Order."
 
-        icon="fa-file-circle-plus"
+                              @empty
 
-        size="large"
+                                  <x-ui.empty-row
+                                      colspan="7"
 
-        form-id="newPrForm"
+                                      message="No purchase requests found."
+                                  />
 
-        :action="route(
-            'purchase-requests.store'
-        )"
+                              @endforelse
 
-        method="POST"
+                          </tbody>
 
-        submit-text="Create PR"
+                      </table>
 
-        submit-id="createPrBtn"
+                  </div>
 
-        submit-icon="fa-file-circle-plus"
 
-        close-id="closePrModal"
+                  <x-ui.table-footer
+                      :items="$purchaseRequests"
+                  />
 
-        cancel-id="cancelPrModal"
+              </section>
 
-        :confirm="true"
+          </main>
 
-        confirm-title="Create Purchase Request?"
+      </div>
 
-        confirm-message="Are you sure you want to create this Purchase Request?"
 
-        confirm-button="Yes, Create PR"
+      {{-- =============================================================
+          NEW PURCHASE REQUEST
+      ============================================================== --}}
+      <x-ui.form-modal
+          id="prModal"
 
-        confirm-type="create"
+          title="New Purchase Request"
 
-        class="{{
-            isset($selectedJobOrder) &&
-            $selectedJobOrder
-                ? 'show active'
-                : ''
-        }}"
-    >
+          description="Create a purchase request from an inspected Job Order."
 
-        {{-- =====================================================
-            PR INFORMATION
-        ====================================================== --}}
-        <x-ui.form-section
-            title="Purchase Request Information"
+          icon="fa-file-circle-plus"
 
-            subtitle="Only Job Orders with an assigned mechanic and requested parts can create a PR."
+          size="large"
 
-            icon="fa-file-invoice"
-        >
+          form-id="newPrForm"
 
-            <div class="ui-form-grid">
+          :action="route(
+              'purchase-requests.store'
+          )"
 
-                {{-- PR NO --}}
-                <x-ui.form-field
-                    label="PR No."
+          method="POST"
 
-                    name="display_pr_no"
+          submit-text="Create PR"
 
-                    id="newPrNo"
+          submit-id="createPrBtn"
 
-                    :value="$nextPrNo"
+          submit-icon="fa-file-circle-plus"
 
-                    icon="fa-hashtag"
+          close-id="closePrModal"
 
-                    readonly
-                />
+          cancel-id="cancelPrModal"
 
+          :confirm="true"
 
-                <div class="ui-form-group">
+          confirm-title="Create Purchase Request?"
 
-    <label for="jobOrderSelect">
-        Job Order
+          confirm-message="Are you sure you want to create this Purchase Request?"
 
-        <span class="ui-required">
-            *
-        </span>
-    </label>
+          confirm-button="Yes, Create PR"
 
-    <div class="pr-select-control">
+          confirm-type="create"
 
-        <i class="fa-solid fa-clipboard-list"></i>
+          class="{{
+              isset($selectedJobOrder) &&
+              $selectedJobOrder
+                  ? 'show active'
+                  : ''
+          }}"
+      >
 
-        <select
-            name="job_order_no"
-            id="jobOrderSelect"
-            required
-        >
-            <option value="">
-                Select Job Order
-            </option>
+          {{-- =====================================================
+              PR INFORMATION
+          ====================================================== --}}
+          <x-ui.form-section
+              title="Purchase Request Information"
 
-            @foreach($availablePrJobOrders as $jobOrder)
+              subtitle="Only Job Orders with an assigned mechanic and requested parts can create a PR."
 
-                <option
-                    value="{{ $jobOrder->job_order_no }}"
+              icon="fa-file-invoice"
+          >
 
-                    data-bus="{{ $jobOrder->bus_no }}"
+              <div class="ui-form-grid">
 
-                    data-parts="{{ $jobOrder->part_needed }}"
+                  {{-- PR NO --}}
+                  <x-ui.form-field
+                      label="PR No."
 
-                    @selected(
-                        old(
-                            'job_order_no',
-                            $selectedJobOrder?->job_order_no
-                        ) === $jobOrder->job_order_no
-                    )
-                >
-                    {{ $jobOrder->job_order_no }}
-                    - {{ $jobOrder->bus_no }}
-                </option>
+                      name="display_pr_no"
 
-            @endforeach
+                      id="newPrNo"
 
-        </select>
+                      :value="$nextPrNo"
 
-    </div>
+                      icon="fa-hashtag"
 
-</div>
+                      readonly
+                  />
 
 
-                {{-- BUS --}}
-                <x-ui.form-field
-                    label="Bus #"
+                  <div class="ui-form-group">
 
-                    name="bus_no"
+      <label for="jobOrderSelect">
+          Job Order
 
-                    id="busNoInput"
+          <span class="ui-required">
+              *
+          </span>
+      </label>
 
-                    value="{{
-                        old(
-                            'bus_no',
-                            $selectedJobOrder
-                                ?->bus_no
-                        )
-                    }}"
+      <div class="pr-select-control">
 
-                    icon="fa-bus"
+          <i class="fa-solid fa-clipboard-list"></i>
 
-                    readonly
+          <select
+              name="job_order_no"
+              id="jobOrderSelect"
+              required
+          >
+              <option value="">
+                  Select Job Order
+              </option>
 
-                    required
-                />
+              @foreach($availablePrJobOrders as $jobOrder)
 
-            </div>
+                  <option
+                      value="{{ $jobOrder->job_order_no }}"
 
-        </x-ui.form-section>
+                      data-bus="{{ $jobOrder->bus_no }}"
 
+                      data-parts="{{ $jobOrder->part_needed }}"
 
-        {{-- =====================================================
-            REQUESTED PARTS
-        ====================================================== --}}
-        <x-ui.form-section
-            title="Requested Parts"
+                      @selected(
+                          old(
+                              'job_order_no',
+                              $selectedJobOrder?->job_order_no
+                          ) === $jobOrder->job_order_no
+                      )
+                  >
+                      {{ $jobOrder->job_order_no }}
+                      - {{ $jobOrder->bus_no }}
+                  </option>
 
-            subtitle="Review the parts identified during the mechanic inspection."
+              @endforeach
 
-            icon="fa-gears"
-        >
+          </select>
 
-            <x-slot:action>
+      </div>
 
-                <button
-                    type="button"
+  </div>
 
-                    id="addNewPrPartBtn"
 
-                    class="ui-btn-small"
-                >
+                  {{-- BUS --}}
+                  <x-ui.form-field
+                      label="Bus #"
 
-                    <i class="fa-solid fa-plus"></i>
+                      name="bus_no"
 
-                    Add Part
+                      id="busNoInput"
 
-                </button>
+                      value="{{
+                          old(
+                              'bus_no',
+                              $selectedJobOrder
+                                  ?->bus_no
+                          )
+                      }}"
 
-            </x-slot:action>
+                      icon="fa-bus"
 
+                      readonly
 
-            <div
-                id="newPrPartsContainer"
+                      required
+                  />
 
-                class="pr-parts-container"
+              </div>
 
-                data-initial-parts="{{
-                    old(
-                        'job_order_no'
-                    )
-                        ? (
-                            optional(
-                                $jobOrders->firstWhere(
-                                    'job_order_no',
-                                    old('job_order_no')
-                                )
-                            )->part_needed
-                            ?? ''
-                        )
-                        : (
-                            $selectedJobOrder
-                                ?->part_needed
-                            ?? ''
-                        )
-                }}"
-            >
-            </div>
+          </x-ui.form-section>
 
-        </x-ui.form-section>
 
+          {{-- =====================================================
+              REQUESTED PARTS
+          ====================================================== --}}
+          <x-ui.form-section
+              title="Requested Parts"
 
-        {{-- =====================================================
-            REMARKS
-        ====================================================== --}}
-        <div class="ui-form-group ui-form-full">
+              subtitle="Review the parts identified during the mechanic inspection."
 
-            <label for="newPrRemarks">
-                Remarks
-            </label>
+              icon="fa-gears"
+          >
 
+              <x-slot:action>
 
-            <textarea
-                name="remarks"
+                  <button
+                      type="button"
 
-                id="newPrRemarks"
+                      id="addNewPrPartBtn"
 
-                placeholder="Optional remarks..."
-            >{{ old('remarks') }}</textarea>
+                      class="ui-btn-small"
+                  >
 
-        </div>
+                      <i class="fa-solid fa-plus"></i>
 
-    </x-ui.form-modal>
+                      Add Part
 
+                  </button>
 
-    {{-- =============================================================
-        EDIT / VIEW / REVISE PR
-    ============================================================== --}}
-    <x-ui.form-modal
-        id="editPrModal"
+              </x-slot:action>
 
-        title="Purchase Request Details"
 
-        title-id="editPrModalTitle"
+              <div
+                  id="newPrPartsContainer"
 
-        description="Review the selected purchase request."
+                  class="pr-parts-container"
 
-        icon="fa-file-invoice"
+                  data-initial-parts="{{
+                      old(
+                          'job_order_no'
+                      )
+                          ? (
+                              optional(
+                                  $jobOrders->firstWhere(
+                                      'job_order_no',
+                                      old('job_order_no')
+                                  )
+                              )->part_needed
+                              ?? ''
+                          )
+                          : (
+                              $selectedJobOrder
+                                  ?->part_needed
+                              ?? ''
+                          )
+                  }}"
+              >
+              </div>
 
-        size="large"
+          </x-ui.form-section>
 
-        form-id="editPrForm"
 
-        action="#"
+          {{-- =====================================================
+              REMARKS
+          ====================================================== --}}
+          <div class="ui-form-group ui-form-full">
 
-        method="PUT"
+              <label for="newPrRemarks">
+                  Remarks
+              </label>
 
-        close-id="closeEditPrModal"
 
-        :show-actions="false"
+              <textarea
+                  name="remarks"
 
-        :confirm="true"
+                  id="newPrRemarks"
 
-        confirm-title="Save Purchase Request Changes?"
+                  placeholder="Optional remarks..."
+              >{{ old('remarks') }}</textarea>
 
-        confirm-message="Are you sure you want to save these Purchase Request changes?"
+          </div>
 
-        confirm-button="Yes, Save Changes"
+      </x-ui.form-modal>
 
-        confirm-type="update"
-    >
 
-        {{-- =====================================================
-            INFORMATION
-        ====================================================== --}}
-        <x-ui.form-section
-            title="Purchase Request Information"
+      {{-- =============================================================
+          EDIT / VIEW / REVISE PR
+      ============================================================== --}}
+      <x-ui.form-modal
+          id="editPrModal"
 
-            subtitle="Review the source Job Order and PR status."
+          title="Purchase Request Details"
 
-            icon="fa-file-lines"
-        >
+          title-id="editPrModalTitle"
 
-            <div class="ui-form-grid">
+          description="Review the selected purchase request."
 
-                {{-- PR --}}
-                <x-ui.form-field
-                    label="PR No."
+          icon="fa-file-invoice"
 
-                    name="pr_no"
+          size="large"
 
-                    id="edit_pr_no"
+          form-id="editPrForm"
 
-                    icon="fa-hashtag"
+          action="#"
 
-                    readonly
-                />
+          method="PUT"
 
+          close-id="closeEditPrModal"
 
-                {{-- JO --}}
-                <x-ui.form-field
-                    label="JO No."
+          :show-actions="false"
 
-                    name="job_order_no"
+          :confirm="true"
 
-                    id="edit_job_order_no"
+          confirm-title="Save Purchase Request Changes?"
 
-                    icon="fa-clipboard-list"
+          confirm-message="Are you sure you want to save these Purchase Request changes?"
 
-                    readonly
+          confirm-button="Yes, Save Changes"
 
-                    required
-                />
+          confirm-type="update"
+      >
 
+          {{-- =====================================================
+              INFORMATION
+          ====================================================== --}}
+          <x-ui.form-section
+              title="Purchase Request Information"
 
-                {{-- BUS --}}
-                <x-ui.form-field
-                    label="Bus #"
+              subtitle="Review the source Job Order and PR status."
 
-                    name="bus_no"
+              icon="fa-file-lines"
+          >
 
-                    id="edit_bus_no"
+              <div class="ui-form-grid">
 
-                    icon="fa-bus"
+                  {{-- PR --}}
+                  <x-ui.form-field
+                      label="PR No."
 
-                    readonly
+                      name="pr_no"
 
-                    required
-                />
+                      id="edit_pr_no"
 
+                      icon="fa-hashtag"
 
-                {{-- STATUS --}}
-                <x-ui.form-field
-                    label="Status"
+                      readonly
+                  />
 
-                    name="status_display"
 
-                    id="edit_status_display"
+                  {{-- JO --}}
+                  <x-ui.form-field
+                      label="JO No."
 
-                    icon="fa-circle-info"
+                      name="job_order_no"
 
-                    readonly
-                />
+                      id="edit_job_order_no"
 
-            </div>
+                      icon="fa-clipboard-list"
 
-        </x-ui.form-section>
+                      readonly
 
+                      required
+                  />
 
-        {{-- =====================================================
-            PARTS
-        ====================================================== --}}
-        <x-ui.form-section
-            title="Requested Parts"
 
-            subtitle="Revise the requested parts before resubmitting a rejected PR."
+                  {{-- BUS --}}
+                  <x-ui.form-field
+                      label="Bus #"
 
-            icon="fa-gears"
-        >
+                      name="bus_no"
 
-            <x-slot:action>
+                      id="edit_bus_no"
 
-                <button
-                    type="button"
+                      icon="fa-bus"
 
-                    id="addEditPrPartBtn"
+                      readonly
 
-                    class="ui-btn-small"
-                >
+                      required
+                  />
 
-                    <i class="fa-solid fa-plus"></i>
 
-                    Add Part
+                  {{-- STATUS --}}
+                  <x-ui.form-field
+                      label="Status"
 
-                </button>
+                      name="status_display"
 
-            </x-slot:action>
+                      id="edit_status_display"
 
+                      icon="fa-circle-info"
 
-            <p
-                id="editPrDescription"
+                      readonly
+                  />
 
-                class="pr-edit-description"
-            >
-                Review the purchase request information.
-            </p>
+              </div>
 
+          </x-ui.form-section>
 
-            <div
-                id="editPrPartsContainer"
 
-                class="pr-parts-container"
-            >
-            </div>
+          {{-- =====================================================
+              PARTS
+          ====================================================== --}}
+          <x-ui.form-section
+              title="Requested Parts"
 
-        </x-ui.form-section>
+              subtitle="Revise the requested parts before resubmitting a rejected PR."
 
+              icon="fa-gears"
+          >
 
-        {{-- =====================================================
-            REMARKS
-        ====================================================== --}}
-        <div class="ui-form-group ui-form-full">
+              <x-slot:action>
 
-            <label for="edit_remarks">
-                Remarks
-            </label>
+                  <button
+                      type="button"
 
+                      id="addEditPrPartBtn"
 
-            <textarea
-                name="remarks"
+                      class="ui-btn-small"
+                  >
 
-                id="edit_remarks"
+                      <i class="fa-solid fa-plus"></i>
 
-                placeholder="Optional remarks..."
-            ></textarea>
+                      Add Part
 
-        </div>
+                  </button>
 
+              </x-slot:action>
 
-        {{-- =====================================================
-            EDIT / RESUBMIT ACTIONS
-        ====================================================== --}}
-        <div
-            class="ui-form-actions"
 
-            id="editPrMainActions"
-        >
+              <p
+                  id="editPrDescription"
 
-            <button
-                type="button"
+                  class="pr-edit-description"
+              >
+                  Review the purchase request information.
+              </p>
 
-                id="cancelEditPrModal"
 
-                class="
-                    ui-form-btn
-                    ui-form-btn-cancel
-                "
-            >
-                Cancel
-            </button>
+              <div
+                  id="editPrPartsContainer"
 
+                  class="pr-parts-container"
+              >
+              </div>
 
-            <button
-                type="submit"
+          </x-ui.form-section>
 
-                id="submitEditPrBtn"
 
-                class="
-                    ui-form-btn
-                    ui-form-btn-primary
-                "
-            >
+          {{-- =====================================================
+              REMARKS
+          ====================================================== --}}
+          <div class="ui-form-group ui-form-full">
 
-                <i
-                    id="submitEditPrIcon"
+              <label for="edit_remarks">
+                  Remarks
+              </label>
 
-                    class="fa-solid fa-floppy-disk"
-                ></i>
 
+              <textarea
+                  name="remarks"
 
-                <span id="submitEditPrText">
-                    Save Changes
-                </span>
+                  id="edit_remarks"
 
-            </button>
+                  placeholder="Optional remarks..."
+              ></textarea>
 
-        </div>
+          </div>
 
 
-        {{-- =====================================================
-            VIEW ONLY
-        ====================================================== --}}
-        <div
-            class="ui-form-actions"
+          {{-- =====================================================
+              EDIT / RESUBMIT ACTIONS
+          ====================================================== --}}
+          <div
+              class="ui-form-actions"
 
-            id="viewOnlyActions"
+              id="editPrMainActions"
+          >
 
-            style="display: none;"
-        >
+              <button
+                  type="button"
 
-            <button
-                type="button"
+                  id="cancelEditPrModal"
 
-                id="closeViewOnlyPr"
+                  class="
+                      ui-form-btn
+                      ui-form-btn-cancel
+                  "
+              >
+                  Cancel
+              </button>
 
-                class="
-                    ui-form-btn
-                    ui-form-btn-cancel
-                "
-            >
-                Close
-            </button>
 
-        </div>
+              <button
+                  type="submit"
 
-    </x-ui.form-modal>
+                  id="submitEditPrBtn"
 
+                  class="
+                      ui-form-btn
+                      ui-form-btn-primary
+                  "
+              >
 
-    {{-- =============================================================
-        APPROVE
-    ============================================================== --}}
-    <form
-        id="approvePrForm"
+                  <i
+                      id="submitEditPrIcon"
 
-        action="#"
+                      class="fa-solid fa-floppy-disk"
+                  ></i>
 
-        method="POST"
 
-        class="hidden"
-    >
+                  <span id="submitEditPrText">
+                      Save Changes
+                  </span>
 
-        @csrf
+              </button>
 
-    </form>
+          </div>
 
 
-    {{-- =============================================================
-        REJECT
-    ============================================================== --}}
-    <form
-        id="rejectPrForm"
+          {{-- =====================================================
+              VIEW ONLY
+          ====================================================== --}}
+          <div
+              class="ui-form-actions"
 
-        action="#"
+              id="viewOnlyActions"
 
-        method="POST"
+              style="display: none;"
+          >
 
-        class="hidden"
-    >
+              <button
+                  type="button"
 
-        @csrf
+                  id="closeViewOnlyPr"
 
+                  class="
+                      ui-form-btn
+                      ui-form-btn-cancel
+                  "
+              >
+                  Close
+              </button>
 
-        <input
-            type="hidden"
+          </div>
 
-            name="remarks"
+      </x-ui.form-modal>
 
-            value="Rejected by Maintenance Head"
-        >
 
-    </form>
+      {{-- =============================================================
+          APPROVE
+      ============================================================== --}}
+      <form
+          id="approvePrForm"
 
+          action="#"
 
-    {{-- =============================================================
-        GLOBAL APPROVE / REJECT CONFIRMATION
-    ============================================================== --}}
-    <x-ui.action-buttom-modal
-        mode="global-confirmation"
-    />
+          method="POST"
 
+          class="hidden"
+      >
 
-    {{-- =============================================================
-        DELETE
-    ============================================================== --}}
-    <x-ui.action-buttom-modal
-        mode="delete"
+          @csrf
 
-        id="deletePrModal"
+      </form>
 
-        delete-title="Delete Purchase Request?"
 
-        delete-message="Are you sure you want to delete"
+      {{-- =============================================================
+          REJECT
+      ============================================================== --}}
+      <form
+          id="rejectPrForm"
 
-        name-id="deletePrNo"
+          action="#"
 
-        cancel-id="cancelDeletePr"
+          method="POST"
 
-        confirm-id="confirmDeletePr"
-    />
+          class="hidden"
+      >
 
+          @csrf
 
-</x-layout.app>
+
+          <input
+              type="hidden"
+
+              name="remarks"
+
+              value="Rejected by Maintenance Head"
+          >
+
+      </form>
+
+
+      {{-- =============================================================
+          GLOBAL APPROVE / REJECT CONFIRMATION
+      ============================================================== --}}
+      <x-ui.action-buttom-modal
+          mode="global-confirmation"
+      />
+
+
+      {{-- =============================================================
+          DELETE
+      ============================================================== --}}
+      <x-ui.action-buttom-modal
+          mode="delete"
+
+          id="deletePrModal"
+
+          delete-title="Delete Purchase Request?"
+
+          delete-message="Are you sure you want to delete"
+
+          name-id="deletePrNo"
+
+          cancel-id="cancelDeletePr"
+
+          confirm-id="confirmDeletePr"
+      />
+
+@if(session('success'))
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const message = @json(session('success'));
+
+            if (typeof window.showSystemToast === 'function') {
+                window.showSystemToast(
+                    message,
+                    'success',
+                    'Success',
+                    {
+                        timeout: 5000,
+                    }
+                );
+            } else {
+                console.log(message);
+            }
+        });
+    </script>
+@endif
+
+@if(session('error'))
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const message = @json(session('error'));
+
+            if (typeof window.showSystemToast === 'function') {
+                window.showSystemToast(
+                    message,
+                    'error',
+                    'Action Failed',
+                    {
+                        timeout: 7000,
+                    }
+                );
+            } else {
+                console.error(message);
+            }
+        });
+    </script>
+@endif
+
+  </x-layout.app>

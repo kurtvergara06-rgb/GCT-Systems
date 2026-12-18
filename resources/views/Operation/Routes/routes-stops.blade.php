@@ -70,70 +70,69 @@
         {{-- =====================================================
             SIDEBAR
         ====================================================== --}}
-        <x-layout.sidebar
-            department="Operation"
-            subtitle="Operation Module"
-            icon="fa-bus"
-            :items="[
-                [
-                    'label' => 'Dashboard',
-                    'route' => 'dashboard-operation',
-                    'icon' => 'fa-table-cells-large'
-                ],
+      <x-layout.sidebar
+    department="Operation"
+    subtitle="Operation Module"
+    icon="fa-bus"
+    :items="[
+        [
+            'label' => 'Dashboard',
+            'route' => 'dashboard-operation',
+            'icon' => 'fa-table-cells-large',
+        ],
 
-                [
-                    'label' => 'Routes',
-                    'route' => 'operation.routes',
-                    'icon' => 'fa-route'
-                ],
+        [
+            'label' => 'Routes',
+            'route' => 'operation.routes',
+            'icon' => 'fa-route',
+        ],
 
+        [
+            'label' => 'Scheduling',
+            'icon' => 'fa-calendar-days',
+            'children' => [
                 [
-                    'label' => 'Scheduling',
+                    'label' => 'Trip Schedule',
+                    'route' => 'trip-schedule',
                     'icon' => 'fa-calendar-days',
-                    'children' => [
-                        [
-                            'label' => 'Trip Schedule',
-                            'route' => 'trip-schedule',
-                            'icon' => 'fa-calendar-days'
-                        ],
-                        [
-                            'label' => 'Driver & Bus Assignment',
-                            'route' => 'driver-bus-assignment',
-                            'icon' => 'fa-user-tie'
-                        ],
-                        [
-                            'label' => 'Auto Scheduling',
-                            'route' => 'auto-scheduling',
-                            'icon' => 'fa-wand-magic-sparkles'
-                        ],
-                    ]
                 ],
-
                 [
-                    'label' => 'Attendance',
-                    'icon' => 'fa-calendar-check',
-                    'children' => [
-                        [
-                            'label' => 'Driver Attendance',
-                            'route' => 'driver-attendance',
-                            'icon' => 'fa-id-card'
-                        ],
-                        [
-                            'label' => 'Mechanic Attendance',
-                            'route' => 'mechanic-attendance',
-                            'icon' => 'fa-users-gear'
-                        ],
-                    ]
+                    'label' => 'Driver & Bus Assignment',
+                    'route' => 'driver-bus-assignment',
+                    'icon' => 'fa-user-tie',
                 ],
-
                 [
-                    'label' => 'Bus Master List',
-                    'route' => 'bus-master-list',
-                    'icon' => 'fa-bus'
+                    'label' => 'Auto Scheduling',
+                    'route' => 'auto-scheduling',
+                    'icon' => 'fa-wand-magic-sparkles',
                 ],
-            ]"
-        />
+            ],
+        ],
 
+        [
+            'label' => 'Attendance',
+            'icon' => 'fa-calendar-check',
+            'children' => [
+                [
+                    'label' => 'Driver Attendance',
+                    'route' => 'driver-attendance',
+                    'icon' => 'fa-id-card',
+                ],
+                [
+                    'label' => 'Mechanic Attendance',
+                    'route' => 'mechanic-attendance',
+                    'icon' => 'fa-users-gear',
+                ],
+            ],
+        ],
+
+        [
+            'label' => 'Bus Master List',
+            'route' => 'bus-master-list',
+            'icon' => 'fa-bus',
+        ],
+    ]"
+/>
 
         <main class="main routes-page">
 
@@ -142,49 +141,49 @@
             ====================================================== --}}
             <x-layout.topbar
                 title="Routes"
-                subtitle="Manage shuttle routes, destinations, stops, distance, and estimated travel time"
-                notification-count="4"
+                subtitle="Manage shuttle routes, stops, distances, and estimated travel times for scheduling and dispatch"
+                notification-count="6"
             />
 
 
             {{-- =====================================================
-                SUMMARY CARDS
+                ROUTE SUMMARY
             ====================================================== --}}
-            <section class="stats-grid routes-summary-grid">
 
-                <x-ui.summary-card
-                    label="Total Routes"
-                    value="{{ $totalRoutes ?? 0 }}"
-                    small="Registered shuttle routes"
-                    icon="fa-route"
-                    color="blue"
-                />
 
-                <x-ui.summary-card
-                    label="Active Routes"
-                    value="{{ $activeRoutes ?? 0 }}"
-                    small="Currently available"
-                    icon="fa-circle-check"
-                    color="green"
-                />
+<section class="route-summary-grid" aria-label="Route summary">
+    <x-ui.summary-card
+        label="Total Routes"
+        :value="$routeStats['total']"
+        small="All registered routes"
+        icon="fa-route"
+        color="blue"
+    />
 
-                <x-ui.summary-card
-                    label="Total Stops"
-                    value="{{ $totalStops ?? 0 }}"
-                    small="Across all routes"
-                    icon="fa-location-dot"
-                    color="purple"
-                />
+    <x-ui.summary-card
+        label="Active Routes"
+        :value="$routeStats['active']"
+        small="Available for scheduling"
+        icon="fa-circle-check"
+        color="green"
+    />
 
-                <x-ui.summary-card
-                    label="Route Coverage"
-                    value="{{ number_format((float) ($routeCoverage ?? 0), 1) }} KM"
-                    small="Combined route distance"
-                    icon="fa-road"
-                    color="yellow"
-                />
+    <x-ui.summary-card
+        label="Inactive Routes"
+        :value="$routeStats['inactive']"
+        small="Currently unavailable"
+        icon="fa-circle-pause"
+        color="orange"
+    />
 
-            </section>
+    <x-ui.summary-card
+        label="Total Stops"
+        :value="$routeStats['stops']"
+        small="Stops in loaded routes"
+        icon="fa-location-dot"
+        color="purple"
+    />
+</section>
 
 
             {{-- =====================================================
@@ -215,7 +214,7 @@
                 ================================================== --}}
                 <form
                     method="GET"
-                    action="{{ route('operation.routes') }}"
+                    action="{{ route('operation.routes', [], false) }}"
                     class="toolbar routes-toolbar"
                 >
 
@@ -240,7 +239,6 @@
                             for="routeStatusFilter"
                             class="visually-hidden"
                         >
-                            Status
                         </label>
 
                         <select
@@ -319,7 +317,13 @@
                                 @php
                                     $stopsJson = $route
                                         ->stops
-                                        ->pluck('stop_name')
+                                        ->map(fn ($stop) => [
+                                            'name' => $stop->stop_name,
+                                            'address' => $stop->address,
+                                            'latitude' => $stop->latitude,
+                                            'longitude' => $stop->longitude,
+                                            'source' => $stop->location_source,
+                                        ])
                                         ->values()
                                         ->toJson();
 
@@ -366,6 +370,15 @@
                                             data-route-name="{{ $route->route_name }}"
                                             data-origin="{{ $route->origin }}"
                                             data-destination="{{ $route->destination }}"
+                                                data-origin-address="{{ $route->origin_address }}"
+                                                data-origin-latitude="{{ $route->origin_latitude }}"
+                                                data-origin-longitude="{{ $route->origin_longitude }}"
+                                                data-origin-source="{{ $route->origin_source }}"
+                                                data-destination-address="{{ $route->destination_address }}"
+                                                data-destination-latitude="{{ $route->destination_latitude }}"
+                                                data-destination-longitude="{{ $route->destination_longitude }}"
+                                                data-destination-source="{{ $route->destination_source }}"
+                                                data-route-geometry='@json($route->route_geometry)'
                                             data-distance="{{ $route->distance_km }}"
                                             data-time="{{ $route->estimated_time_minutes }}"
                                             data-status="{{ $route->status }}"
@@ -437,6 +450,15 @@
                                                 data-route-name="{{ $route->route_name }}"
                                                 data-origin="{{ $route->origin }}"
                                                 data-destination="{{ $route->destination }}"
+                                                data-origin-address="{{ $route->origin_address }}"
+                                                data-origin-latitude="{{ $route->origin_latitude }}"
+                                                data-origin-longitude="{{ $route->origin_longitude }}"
+                                                data-origin-source="{{ $route->origin_source }}"
+                                                data-destination-address="{{ $route->destination_address }}"
+                                                data-destination-latitude="{{ $route->destination_latitude }}"
+                                                data-destination-longitude="{{ $route->destination_longitude }}"
+                                                data-destination-source="{{ $route->destination_source }}"
+                                                data-route-geometry='@json($route->route_geometry)'
                                                 data-distance="{{ $route->distance_km }}"
                                                 data-time="{{ $route->estimated_time_minutes }}"
                                                 data-status="{{ $route->status }}"
@@ -457,13 +479,19 @@
                                                 data-route-name="{{ $route->route_name }}"
                                                 data-origin="{{ $route->origin }}"
                                                 data-destination="{{ $route->destination }}"
+                                                data-origin-address="{{ $route->origin_address }}"
+                                                data-origin-latitude="{{ $route->origin_latitude }}"
+                                                data-origin-longitude="{{ $route->origin_longitude }}"
+                                                data-origin-source="{{ $route->origin_source }}"
+                                                data-destination-address="{{ $route->destination_address }}"
+                                                data-destination-latitude="{{ $route->destination_latitude }}"
+                                                data-destination-longitude="{{ $route->destination_longitude }}"
+                                                data-destination-source="{{ $route->destination_source }}"
+                                                data-route-geometry='@json($route->route_geometry)'
                                                 data-distance="{{ $route->distance_km }}"
                                                 data-time="{{ $route->estimated_time_minutes }}"
                                                 data-status="{{ $route->status }}"
-                                                data-update-url="{{ route(
-                                                    'operation.routes.update',
-                                                    $route->id
-                                                ) }}"
+                                                data-update-url="{{ route('operation.routes.update', $route->id, false) }}"
                                                 data-stops="{{ $stopsJson }}"
                                             >
                                                 <i class="fa-solid fa-pen-to-square"></i>
@@ -473,10 +501,7 @@
                                             {{-- DELETE --}}
                                             <form
                                                 id="deleteRouteForm-{{ $route->id }}"
-                                                action="{{ route(
-                                                    'operation.routes.destroy',
-                                                    $route->id
-                                                ) }}"
+                                                action="{{ route('operation.routes.destroy', $route->id, false) }}"
                                                 method="POST"
                                                 class="route-delete-form"
                                             >
@@ -560,7 +585,7 @@
 
         form-id="routeForm"
 
-        :action="route('operation.routes.store')"
+        :action="route('operation.routes.store', [], false)"
 
         submit-text="Save Route"
         submit-text-id="saveRouteText"
@@ -648,6 +673,23 @@
                 required
             />
 
+            <input type="hidden" name="origin_address" id="routeOriginAddress">
+            <input type="hidden" name="origin_latitude" id="routeOriginLatitude">
+            <input type="hidden" name="origin_longitude" id="routeOriginLongitude">
+            <input type="hidden" name="origin_source" id="routeOriginSource">
+
+            <input type="hidden" name="destination_address" id="routeDestinationAddress">
+            <input type="hidden" name="destination_latitude" id="routeDestinationLatitude">
+            <input type="hidden" name="destination_longitude" id="routeDestinationLongitude">
+            <input type="hidden" name="destination_source" id="routeDestinationSource">
+
+            <input type="hidden" name="calculated_distance_km" id="routeCalculatedDistance">
+            <input type="hidden" name="calculated_time_minutes" id="routeCalculatedTime">
+            <input type="hidden" name="distance_source" id="routeDistanceSource">
+            <input type="hidden" name="distance_is_manual" id="routeDistanceManual" value="0">
+            <input type="hidden" name="time_is_manual" id="routeTimeManual" value="0">
+            <input type="hidden" name="route_geometry" id="routeGeometry">
+
 
             {{-- DISTANCE --}}
             <x-ui.form-field
@@ -663,7 +705,7 @@
                 unit="KM"
 
                 min="0"
-                step="0.1"
+                step="0.01"
             />
 
 
@@ -746,12 +788,19 @@
                             </div>
 
 
-                            <input
-                                type="text"
-                                name="stops[]"
-                                value="{{ $stop }}"
-                                placeholder="Enter stop name"
-                            >
+                            <div class="route-stop-location-field">
+                                <input
+                                    type="text"
+                                    name="stops[]"
+                                    value="{{ $stop }}"
+                                    placeholder="Search or enter a stop"
+                                    autocomplete="off"
+                                >
+                                <input type="hidden" name="stop_addresses[]" value="{{ old('stop_addresses.' . $index) }}">
+                                <input type="hidden" name="stop_latitudes[]" value="{{ old('stop_latitudes.' . $index) }}">
+                                <input type="hidden" name="stop_longitudes[]" value="{{ old('stop_longitudes.' . $index) }}">
+                                <input type="hidden" name="stop_sources[]" value="{{ old('stop_sources.' . $index) }}">
+                            </div>
 
 
                             <button
@@ -779,11 +828,18 @@
                         </div>
 
 
-                        <input
-                            type="text"
-                            name="stops[]"
-                            placeholder="Enter stop name"
-                        >
+                        <div class="route-stop-location-field">
+                            <input
+                                type="text"
+                                name="stops[]"
+                                placeholder="Search or enter a stop"
+                                autocomplete="off"
+                            >
+                            <input type="hidden" name="stop_addresses[]">
+                            <input type="hidden" name="stop_latitudes[]">
+                            <input type="hidden" name="stop_longitudes[]">
+                            <input type="hidden" name="stop_sources[]">
+                        </div>
 
 
                         <button
@@ -805,163 +861,311 @@
 
         </x-ui.form-section>
 
+        <x-ui.form-section
+            title="Route Map Preview"
+            subtitle="Select GPS or map-search suggestions, or pin the active location manually."
+            icon="fa-map-location-dot"
+        >
+            <div class="route-form-map-toolbar">
+                <div class="route-map-active-field" id="routeMapActiveField">
+                    <i class="fa-solid fa-location-crosshairs"></i>
+                    Click an Origin, Stop, or Destination field first.
+                </div>
+
+                <button type="button" class="route-form-map-tool-btn" id="pinActiveLocationBtn" disabled>
+                    <i class="fa-solid fa-thumbtack"></i>
+                    Pin Active Field
+                </button>
+
+                <button type="button" class="route-form-map-tool-btn" id="recalculateRouteBtn" disabled>
+                    <i class="fa-solid fa-rotate"></i>
+                    Recalculate
+                </button>
+
+                <button type="button" class="route-form-fit-map-btn" id="fitRouteFormGpsMap" disabled>
+                    <i class="fa-solid fa-expand"></i>
+                    Fit Route
+                </button>
+            </div>
+
+            <div class="route-form-map-message" id="routeFormGpsMapMessage" role="status" aria-live="polite">
+                Select confirmed locations to build the road route.
+            </div>
+
+            <div class="route-calculation-summary" id="routeCalculationSummary" hidden>
+                <span id="routeCalculatedDistanceText">—</span>
+                <span id="routeCalculatedTimeText">—</span>
+                <button type="button" id="useCalculatedValuesBtn">Use calculated values</button>
+            </div>
+
+            <div class="route-form-gps-map" id="routeFormGpsMap" aria-label="Interactive route map preview"></div>
+
+            <p class="route-form-map-note">
+                Search results use OpenStreetMap data. Routing estimates use OSRM and do not include live traffic.
+            </p>
+        </x-ui.form-section>
+
     </x-ui.form-modal>
 
 
     {{-- =========================================================
         VIEW ROUTE MODAL
     ========================================================== --}}
-    <div
-        class="route-modal-overlay"
-        id="routeDetailsModal"
+    {{-- =========================================================
+    VIEW ROUTE MODAL
+========================================================= --}}
+<div
+    class="route-modal-overlay"
+    id="routeDetailsModal"
+    aria-hidden="true"
+>
+    <section
+        class="route-modal route-details-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="routeDetailsTitle"
     >
-
-        <div class="route-modal route-details-modal">
-
-            <div class="route-modal-header">
+        {{-- Modal Header --}}
+        <header class="route-details-header">
+            <div class="route-details-title-group">
+                <div class="route-details-header-icon">
+                    <i class="fa-solid fa-route"></i>
+                </div>
 
                 <div>
-
-                    <h2>
+                    <h2 id="routeDetailsTitle">
                         Route Details
                     </h2>
 
                     <p>
                         Route information and shuttle stop sequence.
                     </p>
+                </div>
+            </div>
 
+            <button
+                type="button"
+                class="route-modal-close"
+                data-close-route-details
+                aria-label="Close route details"
+            >
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </header>
+
+        {{-- Modal Body --}}
+        <div class="route-details-body">
+            <section class="route-details-grid">
+                {{-- Route ID --}}
+                <div class="route-detail-field">
+                    <span>Route ID</span>
+
+                    <strong id="viewRouteCode">
+                        —
+                    </strong>
                 </div>
 
-
-                <button
-                    type="button"
-                    class="route-modal-close"
-                    data-close-route-details
-                >
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-
-            </div>
-
-
-            <div class="route-details-body">
-
-                <section class="route-details-grid">
-
-                    <div>
-
-                        <span>
-                            Route ID
-                        </span>
-
-                        <strong id="viewRouteCode">
-                            —
-                        </strong>
-
-                    </div>
-
-
-                    <div>
-
-                        <span>
-                            Status
-                        </span>
-
-                        <div id="viewRouteStatus">
-                            —
-                        </div>
-
-                    </div>
-
-
-                    <div class="full">
-
-                        <span>
-                            Route Name
-                        </span>
-
-                        <strong id="viewRouteName">
-                            —
-                        </strong>
-
-                    </div>
-
-
-                    <div>
-
-                        <span>
-                            Origin
-                        </span>
-
-                        <strong id="viewRouteOrigin">
-                            —
-                        </strong>
-
-                    </div>
-
-
-                    <div>
-
-                        <span>
-                            Destination
-                        </span>
-
-                        <strong id="viewRouteDestination">
-                            —
-                        </strong>
-
-                    </div>
-
-
-                    <div>
-
-                        <span>
-                            Distance
-                        </span>
-
-                        <strong id="viewRouteDistance">
-                            —
-                        </strong>
-
-                    </div>
-
-
-                    <div>
-
-                        <span>
-                            Estimated Time
-                        </span>
-
-                        <strong id="viewRouteTime">
-                            —
-                        </strong>
-
-                    </div>
-
-                </section>
-
-
-                {{-- ROUTE PATH --}}
-                <section class="route-path">
-
-                    <h3>
-                        Route Path
-                    </h3>
-
+                {{-- Status --}}
+                <div class="route-detail-field">
+                    <span>Status</span>
 
                     <div
-                        class="route-path-list"
-                        id="viewRoutePath"
+                        class="route-detail-value route-status-value"
+                        id="viewRouteStatus"
                     >
+                        —
+                    </div>
+                </div>
+
+                {{-- Route Name --}}
+                <div class="route-detail-field full">
+                    <span>Route Name</span>
+
+                    <strong id="viewRouteName">
+                        —
+                    </strong>
+                </div>
+
+                {{-- Origin --}}
+                <div class="route-detail-field">
+                    <span>Origin</span>
+
+                    <strong id="viewRouteOrigin">
+                        —
+                    </strong>
+                </div>
+
+                {{-- Destination --}}
+                <div class="route-detail-field">
+                    <span>Destination</span>
+
+                    <strong id="viewRouteDestination">
+                        —
+                    </strong>
+                </div>
+
+                {{-- Distance --}}
+                <div class="route-detail-field">
+                    <span>Distance</span>
+
+                    <strong id="viewRouteDistance">
+                        —
+                    </strong>
+                </div>
+
+                {{-- Estimated Time --}}
+                <div class="route-detail-field">
+                    <span>Estimated Time</span>
+
+                    <strong id="viewRouteTime">
+                        —
+                    </strong>
+                </div>
+            </section>
+
+
+            {{-- =================================================
+                GPS TRIP MAP
+            ================================================== --}}
+            <section class="gps-map-section">
+                <div class="gps-map-heading">
+                    <div>
+                        <h3>GPS Trip Map</h3>
+                        <p>
+                            View processed GPS trip records and their
+                            recorded origin and destination coordinates.
+                        </p>
                     </div>
 
-                </section>
+                    <span
+                        class="gps-record-count"
+                        id="gpsRecordCount"
+                    >
+                        {{ $gpsTripRecords->count() }} GPS Records
+                    </span>
+                </div>
 
-            </div>
+                <div class="gps-map-toolbar">
+                    <div class="gps-map-field">
+                        <label for="gpsTripSelect">
+                            GPS Trip Record
+                        </label>
 
+                        <select id="gpsTripSelect">
+                            <option value="">
+                                Select a GPS trip
+                            </option>
+                        </select>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="gps-fit-map-btn"
+                        id="fitGpsMap"
+                        disabled
+                    >
+                        <i class="fa-solid fa-expand"></i>
+                        Fit Route
+                    </button>
+                </div>
+
+                <div
+                    class="gps-map-message"
+                    id="gpsMapMessage"
+                    role="status"
+                >
+                    Select a processed GPS trip to display it on the map.
+                </div>
+
+                <div
+                    class="gps-trip-map"
+                    id="gpsTripMap"
+                    aria-label="GPS trip route map"
+                ></div>
+
+                <div
+                    class="gps-trip-details"
+                    id="gpsTripDetails"
+                    hidden
+                >
+                    <article class="gps-detail-card">
+                        <span>Bus Number</span>
+                        <strong id="gpsDetailBus">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Route Grouping</span>
+                        <strong id="gpsDetailGrouping">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Beginning</span>
+                        <strong id="gpsDetailBeginning">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Ending</span>
+                        <strong id="gpsDetailEnding">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Initial Location</span>
+                        <strong id="gpsDetailOrigin">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Final Location</span>
+                        <strong id="gpsDetailDestination">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Mileage</span>
+                        <strong id="gpsDetailMileage">—</strong>
+                    </article>
+
+                    <article class="gps-detail-card">
+                        <span>Total Time</span>
+                        <strong id="gpsDetailDuration">—</strong>
+                    </article>
+                </div>
+
+                <p class="gps-map-note">
+                    The line connects the recorded beginning and ending
+                    coordinates. It is a reference line, not the exact
+                    road path traveled.
+                </p>
+            </section>
+
+            {{-- Horizontal Route Path --}}
+            <section class="route-path-section">
+                <div class="route-path-heading">
+                    <div>
+                        <h3>Route Path</h3>
+
+                        <p>
+                            Origin, intermediate shuttle stops, and destination.
+                        </p>
+                    </div>
+
+                    <span class="route-path-count" id="viewRouteStopCount">
+                        0 Stops
+                    </span>
+                </div>
+
+                <div class="horizontal-route-card">
+                    <div
+                        class="horizontal-route-path"
+                        id="viewRoutePath"
+                    >
+                        {{-- Generated through routes-stops.js --}}
+                    </div>
+                </div>
+            </section>
         </div>
+    </section>
+</div>
 
-    </div>
+
 
 
     {{-- =========================================================
@@ -981,21 +1185,48 @@
     />
 
 
-    {{-- =========================================================
-        SUCCESS FEEDBACK
-    ========================================================== --}}
-    @if(session('success'))
+ {{-- =========================================================
+    SUCCESS FEEDBACK
+========================================================== --}}
+@if(session('success'))
 
-        <x-ui.action-buttom-modal
-            mode="feedback"
+    <x-ui.action-buttom-modal
+        mode="feedback"
+        feedback-type="success"
+        :message="session('success')"
+        button-text="Okay"
+    />
 
-            feedback-type="success"
+@endif
 
-            :message="session('success')"
 
-            button-text="Okay"
-        />
+{{-- =========================================================
+    ROUTE MAP DATA CONSUMED BY routes-stops.js
+========================================================== --}}
 
-    @endif
+@php
+    $routeMapConfig = [
+        'searchUrl' => route('operation.routes.location-search', [], false),
+
+        'routingUrl' => route('operation.routes.calculate', [], false),
+
+        'csrfToken' => csrf_token(),
+    ];
+@endphp
+
+<script
+    type="application/json"
+    id="gpsTripRecordsData"
+>@json($gpsTripRecords ?? [])</script>
+
+<script
+    type="application/json"
+    id="gpsLocationSuggestionsData"
+>@json($gpsLocationSuggestions ?? [])</script>
+
+<script
+    type="application/json"
+    id="routeMapConfigData"
+>@json($routeMapConfig)</script>
 
 </x-layout.app>
