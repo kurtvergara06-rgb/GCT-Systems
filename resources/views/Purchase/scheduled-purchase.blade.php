@@ -4,12 +4,13 @@
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
     'resources/css/Purchase/scheduled-purchase.css',
+    'resources/css/Purchase/purchase-module-ui.css',
     'resources/js/Purchase/scheduled-purchase.js'
   ]"
 >
   <x-layout.sidebar department="Purchase" />
 
-  <main class="main">
+  <main class="main scheduled-purchase-page purchase-module-page records-page">
     <x-layout.topbar
       title="Scheduled Purchase"
       subtitle="Plan recurring purchases and create purchase orders when schedules become due"
@@ -23,41 +24,28 @@
       <x-ui.summary-card label="Due This Month" value="{{ $dueThisMonth }}" small="Upcoming purchases" icon="fa-clock" color="red" />
     </section>
 
-    <section data-ajax-region="records" class="table-card schedule-card">
+    <section data-ajax-region="records" class="table-card schedule-card records-card">
       <div class="section-header">
-        <div><h2>Recurring Purchase Schedules</h2><p>Track items, suppliers, frequency, due dates, and estimated costs.</p></div>
+        <div>
+          <span class="purchase-section-eyebrow">PROCUREMENT PLANNING</span>
+          <h2>Recurring Purchase Schedules</h2>
+          <p>Track items, suppliers, frequency, due dates, and estimated costs.</p>
+        </div>
+        <span class="purchase-section-count">{{ $schedules->total() }} schedules</span>
       </div>
 
-      <form method="GET" action="{{ route('scheduled-purchase') }}" class="toolbar schedule-toolbar">
-        <div class="search-box">
-          <i class="fa-solid fa-magnifying-glass"></i>
-          <input type="text" name="search" value="{{ request('search') }}" placeholder="Search schedule, supplier, item, or frequency...">
-        </div>
-
-        <div class="filter-group">
-          <label for="frequencyFilter">Frequency</label>
-          <select name="frequency" id="frequencyFilter">
-            <option value="All Frequencies" {{ request('frequency', 'All Frequencies') === 'All Frequencies' ? 'selected' : '' }}>All Frequencies</option>
-            @foreach($frequencies as $frequency)
-              <option value="{{ $frequency }}" {{ request('frequency') === $frequency ? 'selected' : '' }}>{{ $frequency }}</option>
-            @endforeach
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label for="statusFilter">Status</label>
-          <select name="status" id="statusFilter">
-            @foreach(['All Statuses','Active','Due Soon','Overdue','Paused','Completed'] as $status)
-              <option value="{{ $status }}" {{ request('status', 'All Statuses') === $status ? 'selected' : '' }}>{{ $status }}</option>
-            @endforeach
-          </select>
-        </div>
-
+      <div class="gct-table-toolbar-row">
+        <x-ui.table-toolbar action="{{ route('scheduled-purchase') }}" class="records-toolbar" data-server-filter="true" search-label="Search Purchase Schedules" search-placeholder="Search schedule, supplier, item, or frequency..." :filter-count="(int) (request()->filled('frequency') && request('frequency') !== 'All Frequencies') + (int) (request()->filled('status') && request('status') !== 'All Statuses')" filter-title="Filter Purchase Schedules" :sort-options="['next_purchase_date' => 'Next Purchase', 'schedule_name' => 'Schedule Name', 'supplier_name' => 'Supplier', 'estimated_cost' => 'Estimated Cost', 'status' => 'Status']" default-sort="next_purchase_date">
+          <x-slot:filters>
+            <x-ui.table-toolbar-field label="Frequency" name="frequency" default="All Frequencies"><option value="All Frequencies">All Frequencies</option>@foreach($frequencies as $frequency)<option value="{{ $frequency }}" @selected(request('frequency') === $frequency)>{{ $frequency }}</option>@endforeach</x-ui.table-toolbar-field>
+            <x-ui.table-toolbar-field label="Status" name="status" default="All Statuses">@foreach(['All Statuses','Active','Due Soon','Overdue','Paused','Completed'] as $status)<option value="{{ $status }}" @selected(request('status', 'All Statuses') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field>
+          </x-slot:filters>
+        </x-ui.table-toolbar>
         <button type="button" id="openScheduleModal" class="primary-btn"><i class="fa-solid fa-plus"></i> New Schedule</button>
-      </form>
+      </div>
 
-      <div class="table-wrap">
-        <table class="schedule-table">
+      <div class="table-wrap records-table-wrap">
+        <table class="schedule-table records-table">
           <thead>
             <tr>
               <th>Schedule</th><th>Supplier</th><th>Item</th><th class="center-text">Qty</th><th class="center-text">Frequency</th><th class="center-text">Next Purchase</th><th class="center-text">Estimated Cost</th><th class="center-text">Status</th><th class="center-text">Actions</th>
@@ -81,7 +69,7 @@
                 <td class="center-text amount-cell">₱{{ number_format((float) $schedule->estimated_cost, 2) }}</td>
                 <td class="center-text"><x-ui.status-badge :status="$displayStatus" /></td>
                 <td class="center-text">
-                  <div class="actions">
+                  <div class="actions record-actions">
                     <button type="button" class="action-btn view open-view-schedule" title="View" data-schedule='@json($schedule)'><i class="fa-solid fa-eye"></i></button>
                     <button type="button" class="action-btn edit open-edit-schedule" title="Edit" data-schedule='@json($schedule)' data-update-url="{{ route('scheduled-purchase.update', $schedule) }}"><i class="fa-solid fa-pen-to-square"></i></button>
 
@@ -107,13 +95,18 @@
                 </td>
               </tr>
             @empty
-              <x-ui.empty-row colspan="9" message="No scheduled purchases found." />
+              <x-ui.empty-row
+                colspan="9"
+                icon="fa-calendar-check"
+                message="No Scheduled Purchases Found"
+                description="Upcoming scheduled purchases and recurring vendor orders will appear here."
+              />
             @endforelse
           </tbody>
         </table>
       </div>
 
-      <x-ui.table-footer :items="$schedules" />
+      <x-ui.table-footer :items="$schedules" data-lazy-pagination="true" />
     </section>
   </main>
 

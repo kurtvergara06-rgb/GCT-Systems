@@ -847,6 +847,34 @@ tbody tr:last-child td {
   font-size: 13px;
 }
 
+.table-footer .table-loading-all {
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.table-footer .table-loading-all:not([hidden]) {
+  display: inline-flex;
+}
+
+.table-footer[data-lazy-pagination="true"][data-has-more="true"][data-lazy-loading="false"]::after {
+  content: "Scroll inside the table to load more records";
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 5px 9px;
+  border: 1px solid #dbe7f5;
+  border-radius: 999px;
+  background: #f8fbff;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .custom-pagination,
 .pagination {
   display: flex;
@@ -1336,6 +1364,32 @@ textarea[readonly] {
     0 20px 60px rgba(12, 35, 68, 0.25);
 
   position: relative;
+}
+
+.global-confirmation-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+
+  width: 34px;
+  height: 34px;
+
+  border: 1px solid #dce5f2;
+  border-radius: 9px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  background: #f8fafc;
+  color: #475569;
+
+  cursor: pointer;
+}
+
+.global-confirmation-close:hover {
+  background: #eef2f7;
+  color: var(--text);
 }
 
 
@@ -1976,4 +2030,420 @@ tr.gct-highlight-pulse td,
 .gct-highlight-pulse.prescriptive-queue-item,
 .gct-highlight-pulse.priority-finding {
   animation: gctHighlightRowPulseAnim 2.6s cubic-bezier(0.2, 0.8, 0.2, 1) forwards !important;
+}
+
+/* Server-filtered search updates only the table region, not the whole page. */
+.table-wrap.is-server-filtering {
+  opacity: 0.58;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.toolbar[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Hide only the browser page scrollbar; preserve table, modal and panel scrollbars. */
+html, body {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
+
+/* Slim GCT navy scrollbar for scrollable table containers.
+   The document scrollbar stays hidden; panels and modals keep their own styling. */
+:is(.table-wrap, .table-container, .table-responsive, .table-wrapper,
+    .attendance-table-wrap, .personnel-master-table-wrap, .bus-table-wrap) {
+  scrollbar-width: thin;
+  scrollbar-color: #24558c #edf2f7;
+}
+
+:is(.table-wrap, .table-container, .table-responsive, .table-wrapper,
+    .attendance-table-wrap, .personnel-master-table-wrap, .bus-table-wrap)::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+:is(.table-wrap, .table-container, .table-responsive, .table-wrapper,
+    .attendance-table-wrap, .personnel-master-table-wrap, .bus-table-wrap)::-webkit-scrollbar-track {
+  background: #edf2f7;
+  border-radius: 999px;
+}
+
+:is(.table-wrap, .table-container, .table-responsive, .table-wrapper,
+    .attendance-table-wrap, .personnel-master-table-wrap, .bus-table-wrap)::-webkit-scrollbar-thumb {
+  background: #24558c;
+  border-radius: 999px;
+}
+
+:is(.table-wrap, .table-container, .table-responsive, .table-wrapper,
+    .attendance-table-wrap, .personnel-master-table-wrap, .bus-table-wrap)::-webkit-scrollbar-thumb:hover {
+  background: #123b68;
+}
+
+/* Consistent operational shift, assignment and status chips across the
+   master lists and attendance pages; maintained in server-rendered markup
+   so AJAX table refreshes retain the same appearance. */
+.gct-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 25px;
+  padding: 3px 11px;
+  border: 1px solid #dce5ef;
+  border-radius: 999px;
+  background: #f3f6fa;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.gct-pill--shift-morning,
+.gct-pill--shift-afternoon,
+.gct-pill--unassigned {
+  background: #fff5cf !important;
+  border-color: #f7d876 !important;
+  color: #966000 !important;
+}
+.gct-pill--shift-night {
+  background: #e7e9ff !important;
+  border-color: #c5ceff !important;
+  color: #454cae !important;
+}
+.gct-pill--scheduled {
+  background: #e3edff !important;
+  border-color: #bcd2ff !important;
+  color: #1748ae !important;
+}
+.gct-pill--active,
+.gct-pill--attendance.present {
+  background: #dcfae7 !important;
+  border-color: #b3edc9 !important;
+  color: #127240 !important;
+}
+.gct-pill--inactive,
+.gct-pill--attendance.absent {
+  background: #ffe5e6 !important;
+  border-color: #ffc4c8 !important;
+  color: #ac2435 !important;
+}
+.gct-pill--attendance.late,
+.gct-pill.status-maintenance {
+  background: #fff0cc !important;
+  border-color: #ffda8a !important;
+  color: #986000 !important;
+}
+.gct-pill--attendance.duty {
+  background: #e3edff !important;
+  border-color: #bcd2ff !important;
+  color: #1748ae !important;
+}
+.gct-pill--attendance.leave {
+  background: #f0e7ff !important;
+  border-color: #d9c5ff !important;
+  color: #6c3aa3 !important;
+}
+
+/* Emphasize assignment chips without making table dates or times bold. */
+.gct-pill--unassigned,
+.gct-pill--scheduled,
+.gct-pill--shift-morning,
+.gct-pill--shift-afternoon,
+.gct-pill--shift-night {
+  font-weight: 800 !important;
+}
+
+/* Shared unavailable action behavior: visibly disabled, never clickable.
+   Preserve the icon shape and tooltips; do not hide restricted actions. */
+:is(.action-btn, .route-action, .fuel-action-btn, [data-ui-component="action-button"]):is(:disabled, [aria-disabled="true"], .gct-action-unavailable) {
+  background: #f1f5f9 !important;
+  border: 1px solid #dbe3ec !important;
+  color: #94a3b8 !important;
+  box-shadow: none !important;
+  opacity: 0.78 !important;
+  cursor: not-allowed !important;
+  transform: none !important;
+  filter: grayscale(1);
+}
+:is(.action-btn, .route-action, .fuel-action-btn, [data-ui-component="action-button"]):is(:disabled, [aria-disabled="true"], .gct-action-unavailable):hover {
+  background: #f1f5f9 !important;
+  border-color: #dbe3ec !important;
+  color: #94a3b8 !important;
+  transform: none !important;
+}
+:is(.action-btn, .route-action, .fuel-action-btn, [data-ui-component="action-button"]):is(:disabled, [aria-disabled="true"], .gct-action-unavailable) i {
+  color: #94a3b8 !important;
+  pointer-events: none;
+}
+
+/* Shared GCT record-card Add/New action: place in section header, outside filters. */
+.gct-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.gct-section-header > :first-child { min-width: 0; }
+.gct-section-new-button {
+  min-height: 38px;
+  padding: 0 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid #e8a500;
+  border-radius: 9px;
+  background: #ffbd00;
+  color: #102442;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(255, 181, 0, .15);
+}
+.gct-section-new-button:hover { background: #f4af00; }
+.gct-section-new-button:focus-visible { outline: 2px solid #0b40b5; outline-offset: 2px; }
+.gct-section-new-button:disabled,
+.gct-section-new-button[aria-disabled="true"] {
+  background: #f1f5f9; border-color: #dbe3ec; color: #94a3b8;
+  cursor: not-allowed; box-shadow: none;
+}
+@media (max-width: 650px) { .gct-section-header { flex-wrap: wrap; } }
+
+/* Shared table action hover feedback (visual only; never applies to status badges). */
+:is(table, .table-wrap, .table-card) :is(.actions, .table-actions, .action-buttons) :is(button, a):is(.action-btn, .view-btn, .edit-btn, .delete-btn):not(:disabled):not([aria-disabled="true"]) {
+  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+  transform-origin: center;
+}
+:is(table, .table-wrap, .table-card) :is(.actions, .table-actions, .action-buttons) :is(button, a):is(.action-btn, .view-btn, .edit-btn, .delete-btn):not(:disabled):not([aria-disabled="true"]):hover {
+  transform: translateY(-2px) scale(1.06);
+  box-shadow: 0 5px 12px rgba(15, 35, 70, .18);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(table, .table-wrap, .table-card) :is(.actions, .table-actions, .action-buttons) :is(button, a):is(.action-btn, .view-btn, .edit-btn, .delete-btn) {
+    transition: none;
+    transform: none;
+  }
+}
+
+
+/* Shared table empty-state presentation (Operation-style, reusable). */
+tr.gct-empty-table-row > td.gct-empty-cell,
+tr.gct-search-empty-row > td,
+tr.empty-row > td.empty-row {
+  text-align: center;
+  padding: 48px 20px;
+  background: transparent;
+  border-bottom: 0;
+}
+.gct-empty-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto;
+  max-width: 440px;
+  color: #64748b;
+  line-height: 1.5;
+  text-align: center;
+}
+.gct-empty-content .gct-empty-icon {
+  font-size: 32px;
+  color: #cbd5e1;
+  line-height: 1;
+}
+.gct-empty-content .gct-empty-title {
+  color: #0b2344;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.gct-empty-content .gct-empty-description {
+  font-size: 13px;
+  color: #64748b;
+  max-width: 420px;
+  line-height: 1.5;
+  margin: 0 auto;
+}
+
+/* Operation section actions sit alongside the title, never in search/filter rows. */
+.attendance-card > .section-header,
+.routes-card > .section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.attendance-card > .section-header > div:first-child,
+.routes-card > .section-header > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.attendance-card > .section-header > .primary-btn,
+.attendance-card > .section-header > .personnel-add-btn,
+.routes-card > .section-header > .new-route-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  .attendance-card > .section-header > .primary-btn,
+  .routes-card > .section-header > .new-route-btn {
+    margin-left: 0;
+  }
+}
+
+
+/* Consistent Operation master-record navigation: title/action, tabs, filters. */
+.gct-record-tabs,
+.table-card > .bus-fleet-tabs,
+.inc-card > .inc-segmented-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid #e5eaf1;
+}
+.gct-record-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 7px 16px;
+  border: 1px solid #dbe3ed;
+  border-radius: 8px;
+  background: #fff;
+  color: #53647d;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.gct-record-tab:hover { background: #f4f7fb; color: #062b4f; }
+.gct-record-tab.is-active {
+  background: #062b4f;
+  border-color: #062b4f;
+  color: #fff;
+}
+.inc-card > .inc-card-header,
+.table-card > .section-header,
+.routes-card > .section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.inc-card > .inc-card-header > div:first-child { flex: 1 1 260px; }
+.inc-card > .inc-card-header > .inc-new-btn { margin-left: auto; }
+
+
+/* Unified compact table actions — Image 2 visual standard.
+   Applies to row actions only; modal/footer/toolbar buttons are unchanged. */
+table .actions,
+table .trip-actions,
+table .table-action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+table .actions form,
+table .table-action-group form {
+  display: inline-flex;
+  margin: 0;
+}
+table .actions > button,
+table .actions > a,
+table .actions > form > button,
+table .actions > form > a,
+table .actions .action-btn,
+table .trip-actions .trip-action,
+table .table-action-group .table-action-btn {
+  box-sizing: border-box;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #2563eb;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  vertical-align: middle;
+  box-shadow: none;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+table .actions :is(button, a) > i,
+table .trip-actions .trip-action > i,
+table .table-action-group .table-action-btn > i {
+  font-size: 13px;
+  line-height: 1;
+  flex: none;
+}
+table .actions :is(button, a):hover:not(:disabled),
+table .trip-actions .trip-action:hover:not(:disabled),
+table .table-action-group .table-action-btn:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  transform: none;
+}
+table .actions :is(.delete, .danger, .deactivate),
+table .trip-actions :is(.delete, .danger),
+table .table-action-group :is(.delete, .danger) {
+  color: #dc2626;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+table .actions :is(.delete, .danger, .deactivate):hover:not(:disabled),
+table .trip-actions :is(.delete, .danger):hover:not(:disabled),
+table .table-action-group :is(.delete, .danger):hover:not(:disabled) {
+  color: #b91c1c;
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+table .actions :is(button, a):disabled,
+table .actions :is(button, a).disabled,
+table .actions :is(button, a)[aria-disabled="true"],
+table .trip-actions :is(button, a):disabled,
+table .trip-actions :is(button, a).disabled,
+table .table-action-group :is(button, a):disabled,
+table .table-action-group :is(button, a).disabled {
+  color: #9ca3af;
+  background: #e5e7eb;
+  border-color: #d1d5db;
+  cursor: not-allowed;
+  pointer-events: none;
+  opacity: 1;
+  transform: none;
+}
+table .actions :is(button, a):focus-visible,
+table .trip-actions .trip-action:focus-visible,
+table .table-action-group .table-action-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }

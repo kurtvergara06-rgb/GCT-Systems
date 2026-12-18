@@ -1,4 +1,27 @@
-document.addEventListener('DOMContentLoaded', () => {
+window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment', '.assignment-page', () => {
+    // Resource filters are page-local and never change assignment eligibility.
+    // Re-evaluate after AJAX region refreshes without introducing a page reload.
+    const applyResourceFilter = (toolbar) => {
+        if (!toolbar) return;
+        const group = toolbar.dataset.resourceFilter;
+        const query = (toolbar.querySelector('input[type="search"]')?.value || '').trim().toLowerCase();
+        const category = (toolbar.querySelector('select')?.value || '').trim().toLowerCase();
+        const card = toolbar.closest('.resource-card');
+        card?.querySelectorAll('[data-resource-row]').forEach((row) => {
+            if (row.dataset.resourceRow !== group) return;
+            row.hidden = !(String(row.dataset.resourceText || '').includes(query)
+                && (!category || String(row.dataset.resourceCategory || '') === category));
+        });
+    };
+    document.addEventListener('input', (event) => {
+        const toolbar = event.target.closest?.('[data-resource-filter]');
+        if (toolbar) applyResourceFilter(toolbar);
+    });
+    document.addEventListener('change', (event) => {
+        const toolbar = event.target.closest?.('[data-resource-filter]');
+        if (toolbar) applyResourceFilter(toolbar);
+    });
+
     /*
     |--------------------------------------------------------------------------
     | Modal Elements
@@ -42,6 +65,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const assignmentBus =
         document.getElementById('assignmentBus');
 
+    const assignmentEditId =
+        document.getElementById('assignmentEditId');
+
+    const assignmentRestoreState =
+        document.getElementById('assignmentRestoreState');
+
 
     /*
     |--------------------------------------------------------------------------
@@ -74,10 +103,10 @@ document.addEventListener('DOMContentLoaded', () => {
             'assignmentDriverSearch'
         );
 
-    const assignmentDriverOptions =
-        document.querySelectorAll(
-            '.assignment-driver-option'
-        );
+    const assignmentDriverOptionsContainer =
+        document.getElementById('assignmentDriverOptions');
+
+    let assignmentDriverOptions = [];
 
 
     /*
@@ -111,10 +140,11 @@ document.addEventListener('DOMContentLoaded', () => {
             'assignmentBusSearch'
         );
 
-    const assignmentBusOptions =
-        document.querySelectorAll(
-            '.assignment-combobox-option'
-        );
+    const assignmentBusOptionsContainer =
+        document.getElementById('assignmentBusOptions');
+
+    let assignmentBusOptions = [];
+    let availabilityController = null;
 
 
     /*
@@ -168,11 +198,6 @@ document.addEventListener('DOMContentLoaded', () => {
     | Other Elements
     |--------------------------------------------------------------------------
     */
-
-    const openAssignmentModal =
-        document.getElementById(
-            'openAssignmentModal'
-        );
 
     const closeAssignmentModal =
         document.getElementById(
@@ -272,6 +297,150 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         return fallback;
+    }
+
+
+    function setAvailabilityMessage(message) {
+        const markup = `<p class="assignment-combobox-empty">${escapeHtml(message)}</p>`;
+
+        if (assignmentDriverOptionsContainer) {
+            assignmentDriverOptionsContainer.innerHTML = markup;
+        }
+
+        if (assignmentBusOptionsContainer) {
+            assignmentBusOptionsContainer.innerHTML = markup;
+        }
+
+        assignmentDriverOptions = [];
+        assignmentBusOptions = [];
+    }
+
+
+    function renderAvailability(data) {
+        const drivers = Array.isArray(data?.drivers) ? data.drivers : [];
+        const buses = Array.isArray(data?.buses) ? data.buses : [];
+
+        if (assignmentDriverOptionsContainer) {
+            assignmentDriverOptionsContainer.innerHTML = drivers.length
+                ? drivers.map((driver) => {
+                    const label = driver.name;
+                    const search = `${driver.driver_id} ${driver.name} ${driver.status}`.toLowerCase();
+                    const authorizedBuses = Array.isArray(driver.authorized_bus_ids)
+                        ? driver.authorized_bus_ids.join(',')
+                        : '';
+
+                    return `<button type="button" class="assignment-combobox-option assignment-driver-option" data-value="${escapeHtml(driver.id)}" data-label="${escapeHtml(label)}" data-authorized-buses="${escapeHtml(authorizedBuses)}" data-search="${escapeHtml(search)}"><span><strong>${escapeHtml(driver.name)}</strong><small>${escapeHtml(driver.driver_id)} — ${escapeHtml(driver.status)}</small></span><i class="fa-solid fa-check"></i></button>`;
+                }).join('')
+                : '<p class="assignment-combobox-empty">No eligible drivers are available for this trip.</p>';
+        }
+
+        if (assignmentBusOptionsContainer) {
+            assignmentBusOptionsContainer.innerHTML = buses.length
+                ? buses.map((bus) => {
+                    const busIdentifier = bus.bus_no || 'Bus ID not recorded';
+                    const label = bus.model ? `${busIdentifier} — ${bus.model}` : busIdentifier;
+                    const search = `${bus.bus_no} ${bus.model || ''} ${bus.plate_no || ''}`.toLowerCase();
+
+                    return `<button type="button" class="assignment-combobox-option assignment-bus-option" data-value="${escapeHtml(bus.id)}" data-label="${escapeHtml(label)}" data-search="${escapeHtml(search)}"><span><strong>${escapeHtml(busIdentifier)}</strong><small>${escapeHtml(bus.model || 'Operational bus')}</small></span><i class="fa-solid fa-check"></i></button>`;
+                }).join('')
+                : '<p class="assignment-combobox-empty">No active buses are available for this trip.</p>';
+        }
+
+        assignmentDriverOptions = Array.from(
+            assignmentDriverOptionsContainer?.querySelectorAll('.assignment-driver-option') || []
+        );
+        assignmentBusOptions = Array.from(
+            assignmentBusOptionsContainer?.querySelectorAll('.assignment-bus-option') || []
+        );
+    }
+
+
+    function ensureTripOption(tripId, label, availabilityUrl) {
+        if (!assignmentTrip || !tripId) return null;
+
+        let option = assignmentTrip.querySelector(
+            `option[value="${CSS.escape(String(tripId))}"]`
+        );
+
+        if (!option) {
+            option = document.createElement('option');
+            option.value = tripId;
+            option.textContent = label || `Trip ${tripId}`;
+            option.dataset.editOnly = 'true';
+            assignmentTrip.appendChild(option);
+        }
+
+        if (availabilityUrl) {
+            option.dataset.availabilityUrl = availabilityUrl;
+        }
+
+        return option;
+    }
+
+
+    async function loadAvailability(tripId, explicitUrl = '') {
+        const pendingSlotInput = document.getElementById('assignmentPendingSlot');
+        const lockedTripInput = document.getElementById('assignmentLockedTrip');
+        const pendingContext = document.getElementById('assignmentPendingSlotContext');
+        if (pendingSlotInput) { pendingSlotInput.disabled = true; pendingSlotInput.value = ''; }
+        if (lockedTripInput) { lockedTripInput.disabled = true; lockedTripInput.value = ''; }
+        if (pendingContext) { pendingContext.hidden = true; pendingContext.textContent = ''; }
+
+        resetDriverSelection();
+        resetBusSelection();
+        availabilityController?.abort();
+
+        const option = assignmentTrip?.querySelector(
+            `option[value="${CSS.escape(String(tripId || ''))}"]`
+        );
+        const url = explicitUrl || option?.dataset.availabilityUrl;
+
+        if (!tripId || !url) {
+            setAvailabilityMessage('Select a trip to load available resources.');
+            return false;
+        }
+
+        const controller = new AbortController();
+        availabilityController = controller;
+        setAvailabilityMessage('Loading available resources…');
+
+        try {
+            const response = await fetch(url, {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                cache: 'no-store',
+                signal: controller.signal,
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                const message = Object.values(data?.errors || {})
+                    .flat()
+                    .find(Boolean) || 'Unable to load available resources.';
+                throw new Error(message);
+            }
+
+            if (availabilityController !== controller) {
+                return false;
+            }
+
+            renderAvailability(data);
+            return true;
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                return false;
+            }
+
+            setAvailabilityMessage(error?.message || 'Unable to load available resources.');
+            return false;
+        } finally {
+            if (availabilityController === controller) {
+                availabilityController = null;
+            }
+        }
     }
 
 
@@ -406,6 +575,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         );
 
+        const allowed = assignmentDriverOptions.find(
+            (option) => String(option.dataset.value) === String(value)
+        )?.dataset.authorizedBuses?.split(',').filter(Boolean) || [];
+        if (assignmentBus?.value && !allowed.includes(String(assignmentBus.value))) {
+            resetBusSelection();
+        }
+        filterBusOptions(assignmentBusSearch?.value || '');
         closeDriverDropdown();
     }
 
@@ -500,7 +676,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         normalizedSearch
                     );
 
-                option.hidden = !shouldShow;
+                const selectedDriver = assignmentDriverOptions.find(
+                    (driverOption) => String(driverOption.dataset.value) === String(assignmentDriver?.value || '')
+                );
+                const allowed = selectedDriver
+                    ? (selectedDriver.dataset.authorizedBuses || '').split(',').filter(Boolean)
+                    : null;
+                const busAuthorized = !allowed || allowed.includes(String(option.dataset.value));
+
+                option.hidden = !shouldShow || !busAuthorized;
             }
         );
     }
@@ -603,6 +787,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         assignmentForm.reset();
+        assignmentTrip?.querySelectorAll('option[data-edit-only="true"]')
+            .forEach((option) => option.remove());
 
         assignmentForm.setAttribute(
             'action',
@@ -613,6 +799,10 @@ document.addEventListener('DOMContentLoaded', () => {
             assignmentFormMethod.disabled = true;
         }
 
+        if (assignmentEditId) {
+            assignmentEditId.value = '';
+        }
+
         if (assignmentTrip) {
             assignmentTrip.disabled = false;
             assignmentTrip.required = true;
@@ -620,6 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         resetDriverSelection();
         resetBusSelection();
+        setAvailabilityMessage('Select a trip to load available resources.');
 
         if (assignmentModalTitle) {
             assignmentModalTitle.textContent =
@@ -639,37 +830,134 @@ document.addEventListener('DOMContentLoaded', () => {
     |--------------------------------------------------------------------------
     */
 
-    if (openAssignmentModal) {
-        openAssignmentModal.addEventListener(
-            'click',
-            () => {
-                resetAssignmentForm();
-                openModal(assignmentModal);
+    document.addEventListener('click', async (event) => {
+        const newButton = event.target.closest('#openAssignmentModal');
+
+        if (newButton && !newButton.disabled) {
+            resetAssignmentForm();
+            openModal(assignmentModal);
+            return;
+        }
+
+        const assignButton = event.target.closest('.open-assignment');
+
+        if (assignButton && !assignButton.disabled) {
+            resetAssignmentForm();
+
+            const tripId = assignButton.dataset.tripId || '';
+            const slotNumber = assignButton.dataset.slotNumber || '';
+            if (assignmentTrip) {
+                assignmentTrip.value = tripId;
             }
-        );
-    }
-
-
-    document
-        .querySelectorAll('.open-assignment')
-        .forEach((button) => {
-            button.addEventListener(
-                'click',
-                () => {
-                    resetAssignmentForm();
-
-                    if (assignmentTrip) {
-                        assignmentTrip.value =
-                            button.dataset.tripId
-                            || '';
-                    }
-
-                    openModal(
-                        assignmentModal
-                    );
+            const pendingSlotInput = document.getElementById('assignmentPendingSlot');
+            const lockedTripInput = document.getElementById('assignmentLockedTrip');
+            const pendingContext = document.getElementById('assignmentPendingSlotContext');
+            if (slotNumber) {
+                if (pendingSlotInput) { pendingSlotInput.value = slotNumber; pendingSlotInput.disabled = false; }
+                if (lockedTripInput) { lockedTripInput.value = tripId; lockedTripInput.disabled = false; }
+                if (assignmentTrip) { assignmentTrip.disabled = true; assignmentTrip.required = false; }
+                if (pendingContext) {
+                    pendingContext.textContent = (assignButton.dataset.tripLabel || 'Trip') + ' — Slot ' + slotNumber + ' awaiting assignment';
+                    pendingContext.hidden = false;
                 }
+                if (assignmentModalTitle) assignmentModalTitle.textContent = 'Assign Pending Slot';
+                if (assignmentSubmitText) assignmentSubmitText.textContent = 'Confirm Assignment';
+            }
+
+            // Open immediately: loading availability must never block the modal.
+            openModal(assignmentModal);
+            try {
+                await loadAvailability(tripId, assignButton.dataset.availabilityUrl || '');
+            } catch (error) {
+                setAvailabilityMessage('Unable to load available resources. Please try again.');
+                console.error('Assignment availability load failed:', error);
+            }
+            return;
+        }
+
+        const editButton = event.target.closest('.edit-assignment');
+
+        if (editButton && !editButton.disabled) {
+            if (!assignmentForm) return;
+
+            resetAssignmentForm();
+
+            const assignmentId = editButton.dataset.assignmentId;
+
+            ensureTripOption(
+                editButton.dataset.tripId,
+                editButton.dataset.tripLabel,
+                editButton.dataset.availabilityUrl
             );
-        });
+
+            if (assignmentEditId) {
+                assignmentEditId.value = assignmentId || '';
+            }
+
+            const fallbackUrl =
+                `/operation/driver-bus-assignment/${assignmentId}`;
+
+            assignmentForm.setAttribute(
+                'action',
+                normalizePath(editButton.dataset.updateUrl, fallbackUrl)
+            );
+
+            if (assignmentFormMethod) {
+                assignmentFormMethod.disabled = false;
+                assignmentFormMethod.value = 'PUT';
+            }
+
+            if (assignmentTrip) {
+                assignmentTrip.value = editButton.dataset.tripId || '';
+                assignmentTrip.disabled = true;
+                assignmentTrip.required = false;
+            }
+
+            await loadAvailability(
+                editButton.dataset.tripId || '',
+                editButton.dataset.availabilityUrl || ''
+            );
+
+            selectDriverById(editButton.dataset.driverId || '');
+            selectBusById(editButton.dataset.busId || '');
+
+            if (assignmentModalTitle) {
+                assignmentModalTitle.textContent = 'Edit Assignment';
+            }
+
+            if (assignmentSubmitText) {
+                assignmentSubmitText.textContent = 'Update Assignment';
+            }
+
+            openModal(assignmentModal);
+            return;
+        }
+
+        const viewButton = event.target.closest('.view-assignment');
+
+        if (viewButton && !viewButton.disabled) {
+            renderAssignmentDetails(
+                parseAssignmentDetails(viewButton.dataset.details)
+            );
+            openModal(viewAssignmentModal);
+            return;
+        }
+
+        const removeButton = event.target.closest('.remove-assignment');
+
+        if (removeButton && !removeButton.disabled) {
+            selectedRemoveForm = document.getElementById(
+                removeButton.dataset.formId
+            );
+
+            if (removeAssignmentName) {
+                removeAssignmentName.textContent =
+                    removeButton.dataset.tripCode || 'this trip';
+            }
+
+            openModal(removeAssignmentModal);
+        }
+    });
 
 
     /*
@@ -728,19 +1016,12 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
 
-    assignmentDriverOptions.forEach(
-        (option) => {
-            option.addEventListener(
-                'click',
-                () => {
-                    selectDriver(
-                        option.dataset.value,
-                        option.dataset.label
-                    );
-                }
-            );
-        }
-    );
+    assignmentDriverOptionsContainer?.addEventListener('click', (event) => {
+        const option = event.target.closest('.assignment-driver-option');
+        if (!option) return;
+
+        selectDriver(option.dataset.value, option.dataset.label);
+    });
 
 
     /*
@@ -776,19 +1057,16 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
 
-    assignmentBusOptions.forEach(
-        (option) => {
-            option.addEventListener(
-                'click',
-                () => {
-                    selectBus(
-                        option.dataset.value,
-                        option.dataset.label
-                    );
-                }
-            );
-        }
-    );
+    assignmentBusOptionsContainer?.addEventListener('click', (event) => {
+        const option = event.target.closest('.assignment-bus-option');
+        if (!option) return;
+
+        selectBus(option.dataset.value, option.dataset.label);
+    });
+
+    assignmentTrip?.addEventListener('change', () => {
+        void loadAvailability(assignmentTrip.value);
+    });
 
 
     /*
@@ -827,76 +1105,32 @@ document.addEventListener('DOMContentLoaded', () => {
     |--------------------------------------------------------------------------
     */
 
-    document
-        .querySelectorAll('.edit-assignment')
-        .forEach((button) => {
-            button.addEventListener(
-                'click',
-                () => {
-                    if (!assignmentForm) {
-                        return;
-                    }
+    assignmentForm?.addEventListener('submit', () => {
+        if (assignmentTrip) {
+            assignmentTrip.disabled = false;
+        }
+    });
 
-                    const assignmentId =
-                        button.dataset.assignmentId;
+    if (assignmentRestoreState?.dataset.hasErrors === 'true') {
+        const tripId = assignmentRestoreState.dataset.tripId || '';
+        const editId = assignmentEditId?.value || '';
+        const editButton = editId
+            ? document.querySelector(`.edit-assignment[data-assignment-id="${CSS.escape(editId)}"]`)
+            : null;
 
-                    const fallbackUrl =
-                        `/operation/driver-bus-assignment/${assignmentId}`;
-
-                    assignmentForm.setAttribute(
-                        'action',
-                        normalizePath(
-                            button.dataset.updateUrl,
-                            fallbackUrl
-                        )
-                    );
-
-                    if (assignmentFormMethod) {
-                        assignmentFormMethod.disabled =
-                            false;
-
-                        assignmentFormMethod.value =
-                            'PUT';
-                    }
-
-                    if (assignmentTrip) {
-                        assignmentTrip.value =
-                            button.dataset.tripId
-                            || '';
-
-                        assignmentTrip.disabled =
-                            true;
-
-                        assignmentTrip.required =
-                            false;
-                    }
-
-                    selectDriverById(
-                        button.dataset.driverId
-                        || ''
-                    );
-
-                    selectBusById(
-                        button.dataset.busId
-                        || ''
-                    );
-
-                    if (assignmentModalTitle) {
-                        assignmentModalTitle.textContent =
-                            'Edit Assignment';
-                    }
-
-                    if (assignmentSubmitText) {
-                        assignmentSubmitText.textContent =
-                            'Update Assignment';
-                    }
-
-                    openModal(
-                        assignmentModal
-                    );
-                }
-            );
-        });
+        if (editButton) {
+            editButton.click();
+        } else if (tripId) {
+            assignmentTrip.value = tripId;
+            void loadAvailability(tripId).then(() => {
+                selectDriverById(assignmentRestoreState.dataset.driverId || '');
+                selectBusById(assignmentRestoreState.dataset.busId || '');
+                openModal(assignmentModal);
+            });
+        } else {
+            openModal(assignmentModal);
+        }
+    }
 
 
     /*
@@ -904,29 +1138,6 @@ document.addEventListener('DOMContentLoaded', () => {
     | View Assignment
     |--------------------------------------------------------------------------
     */
-
-    document
-        .querySelectorAll('.view-assignment')
-        .forEach((button) => {
-            button.addEventListener(
-                'click',
-                () => {
-                    const details =
-                        parseAssignmentDetails(
-                            button.dataset.details
-                        );
-
-                    renderAssignmentDetails(
-                        details
-                    );
-
-                    openModal(
-                        viewAssignmentModal
-                    );
-                }
-            );
-        });
-
 
     function parseAssignmentDetails(rawData) {
         if (!rawData) {
@@ -1049,34 +1260,6 @@ document.addEventListener('DOMContentLoaded', () => {
     |--------------------------------------------------------------------------
     */
 
-    document
-        .querySelectorAll('.remove-assignment')
-        .forEach((button) => {
-            button.addEventListener(
-                'click',
-                () => {
-                    const formId =
-                        button.dataset.formId;
-
-                    selectedRemoveForm =
-                        document.getElementById(
-                            formId
-                        );
-
-                    if (removeAssignmentName) {
-                        removeAssignmentName.textContent =
-                            button.dataset.tripCode
-                            || 'this trip';
-                    }
-
-                    openModal(
-                        removeAssignmentModal
-                    );
-                }
-            );
-        });
-
-
     if (cancelRemoveAssignment) {
         cancelRemoveAssignment.addEventListener(
             'click',
@@ -1104,31 +1287,6 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         );
     }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Close Modal When Clicking Overlay
-    |--------------------------------------------------------------------------
-    */
-
-    document
-        .querySelectorAll(
-            '.ui-form-overlay, '
-            + '.delete-modal-overlay'
-        )
-        .forEach((modal) => {
-            modal.addEventListener(
-                'click',
-                (event) => {
-                    if (event.target === modal) {
-                        closeDriverDropdown();
-                        closeBusDropdown();
-                        closeModal(modal);
-                    }
-                }
-            );
-        });
 
 
     /*
@@ -1168,4 +1326,108 @@ document.addEventListener('DOMContentLoaded', () => {
             .replaceAll('"', '&quot;')
             .replaceAll("'", '&#039;');
     }
+
+    const applySource = () => {
+        const form = document.getElementById('assignmentForm');
+        const source = document.getElementById('assignmentSource');
+        const company = document.getElementById('companyAssignmentFields');
+        if (!form || !company) return;
+        if (source) source.value = 'company';
+        company.hidden = false;
+        company.style.display = '';
+        if (form.dataset.companyAction) form.action = form.dataset.companyAction;
+        for (const name of ['driver_id', 'bus_id']) {
+            const field = form.elements.namedItem(name);
+            if (field) { field.disabled = false; field.required = true; }
+        }
+        const submit = document.getElementById('assignmentSubmitText');
+        if (submit) submit.textContent = 'Confirm Assignment';
+    };
+    document.addEventListener('click', (event) => {
+        if (!event.target.closest('.open-assignment, #openAssignmentModal, .edit-assignment')) return;
+        const form = document.getElementById('assignmentForm');
+        if (form) form.dataset.companyAction = form.action;
+        applySource();
+    });
+    // Capture card clicks before generic modal handlers; cards are not form submits.
+    assignmentModal?.addEventListener('click', (event) => {
+        const choice = event.target.closest('[data-assignment-source]');
+        if (!choice) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const source = document.getElementById('assignmentSource');
+        if (!source) return;
+        source.value = choice.dataset.assignmentSource;
+        applySource();
+    }, true);
+    assignmentModal?.addEventListener('change', (event) => {
+        if (event.target?.id === 'assignmentSource') {
+            applySource();
+        }
+    });
 });
+
+if (!window.__gctAssignmentModalRefreshBound) {
+    window.__gctAssignmentModalRefreshBound = true;
+
+    window.addEventListener('system-regions-refreshed', (event) => {
+        const regions = Array.isArray(event.detail?.regions)
+            ? event.detail.regions
+            : [];
+
+        if (
+            document.querySelector('.assignment-page')
+            && regions.includes('assignment-modal')
+        ) {
+            window.dispatchEvent(new CustomEvent('gct:navigation-ready', {
+                detail: { source: 'realtime-assignment-modal' },
+            }));
+        }
+    });
+}
+
+
+/* Print the existing authenticated assignment sheet without a modal, iframe, or navigation. */
+(() => {
+    if (window.__gctAssignmentDirectPrintBound) return;
+    window.__gctAssignmentDirectPrintBound = true;
+
+    document.addEventListener('click', async (event) => {
+        const button = event.target.closest('[data-direct-assignment-print]');
+        if (!button) return;
+        event.preventDefault();
+        if (button.disabled || !button.dataset.printUrl) return;
+
+        button.disabled = true;
+        let sheet = null;
+        try {
+            const response = await fetch(button.dataset.printUrl, {
+                credentials: 'same-origin',
+                headers: { Accept: 'text/html' },
+            });
+            if (!response.ok) throw new Error('Assignment sheet request failed');
+            const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const sections = ['header', '.meta', 'table', '.signatures'];
+            if (sections.some((selector) => !parsed.body.querySelector(selector))) {
+                throw new Error('The printable assignment sheet is unavailable');
+            }
+            document.getElementById('assignmentPrintDocument')?.remove();
+            sheet = document.createElement('section');
+            sheet.id = 'assignmentPrintDocument';
+            sheet.setAttribute('aria-label', 'Printable Driver and Bus Assignment Sheet');
+            for (const selector of sections) {
+                sheet.appendChild(document.importNode(parsed.body.querySelector(selector), true));
+            }
+            document.body.appendChild(sheet);
+            document.body.classList.add('printing-assignment-sheet');
+            // Print the current document: no extra browser page or iframe is created.
+            window.print();
+        } catch (error) {
+            window.alert('Unable to print the assignment sheet. Please try again.');
+        } finally {
+            document.body.classList.remove('printing-assignment-sheet');
+            sheet?.remove();
+            button.disabled = false;
+        }
+    });
+})();

@@ -9,13 +9,17 @@
         'resources/js/Operation/Scheduling_And_Dispatch/driver-bus-assignment.js',
     ]"
 >
+    @php
+        $canEditOperation = auth()->user()?->hasSystemPermission('operation', 'edit') ?? false;
+    @endphp
+
     <div class="app">
        <x-layout.sidebar department="Operation" />
 
         <main class="main assignment-page">
             <x-layout.topbar
                 title="Driver & Bus Assignment"
-                subtitle="Assign available drivers and active buses to scheduled trips"
+                subtitle="View, manage, and print driver and bus assignments for scheduled trips"
                 notification-count="4"
             />
 
@@ -29,15 +33,15 @@
                 </div>
             @endif
 
-            <section class="assignment-summary-grid">
+            <section data-ajax-region="summary" class="assignment-summary-grid">
                 <article class="assignment-summary-card">
                     <div class="summary-icon blue">
                         <i class="fa-solid fa-calendar-days"></i>
                     </div>
                     <div>
-                        <p>Scheduled Trips</p>
-                        <h2>{{ $scheduledTripsToday }}</h2>
-                        <small>Trips for today</small>
+                        <p>Active Trips</p>
+                        <h2>{{ $scheduledTripsForDate }}</h2>
+                        <small>Scheduled or ready on {{ \Carbon\Carbon::parse($selectedTripDate)->format('M d') }}</small>
                     </div>
                 </article>
 
@@ -46,9 +50,9 @@
                         <i class="fa-solid fa-user-check"></i>
                     </div>
                     <div>
-                        <p>Available Drivers</p>
+                        <p>Eligible Drivers</p>
                         <h2>{{ $availableDrivers->total() }}</h2>
-                        <small>Present or late today</small>
+                        <small>Present only; checked against each trip time</small>
                     </div>
                 </article>
 
@@ -57,9 +61,9 @@
                         <i class="fa-solid fa-bus"></i>
                     </div>
                     <div>
-                        <p>Available Buses</p>
+                        <p>Eligible Buses</p>
                         <h2>{{ $availableBuses->total() }}</h2>
-                        <small>Active vehicles</small>
+                        <small>Active; checked against each trip time</small>
                     </div>
                 </article>
 
@@ -70,72 +74,64 @@
                     <div>
                         <p>Unassigned Trips</p>
                         <h2>{{ $pendingAssignments }}</h2>
-                        <small>Need assignment today</small>
+                        <small>Need assignment on selected date</small>
                     </div>
                 </article>
             </section>
 
-            <section class="assignment-card">
-                <div class="assignment-card-header">
-                    <div>
+            <section data-ajax-region="records" class="assignment-card">
+                <div class="assignment-card-header gct-section-header">
+                    <div class="assignment-card-heading">
+                        <span class="assignment-heading-icon" aria-hidden="true"><i class="fa-solid fa-calendar-check"></i></span>
+                        <div>
                         <h2>Trip Assignments</h2>
                         <p>Manage the driver and bus assigned to each trip schedule.</p>
+                        </div>
                     </div>
 
-                    <button
-                        type="button"
-                        class="new-assignment-btn"
-                        id="openAssignmentModal"
-                    >
-                        <i class="fa-solid fa-plus"></i>
-                        New Assignment
-                    </button>
+                    <div class="assignment-header-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <button type="button" data-direct-assignment-print
+                           data-print-url="{{ route('driver-bus-assignment.print', ['trip_date' => $selectedTripDate, 'embedded' => 1], false) }}"
+                           class="new-assignment-btn"
+                           style="display:inline-flex;align-items:center;gap:7px;background:#ffbf00;color:#10233f;border:1px solid #e9aa00;text-decoration:none;box-shadow:0 3px 9px rgba(180,125,0,.12);"
+                           title="Print saved assignments for {{ \Carbon\Carbon::parse($selectedTripDate)->format('M d, Y') }} (not all History records)">
+                            <i class="fa-solid fa-print" aria-hidden="true"></i> Print Assignment Sheet · {{ \Carbon\Carbon::parse($selectedTripDate)->format('M d') }}
+                        </button>
+                    </div>
                 </div>
 
-                <form
-                    method="GET"
-                    action="{{ route('driver-bus-assignment', [], false) }}"
-                    class="assignment-toolbar"
-                >
-                    <div class="assignment-search">
-                        <i class="fa-solid fa-magnifying-glass"></i>
-                        <input
-                            type="text"
-                            name="search"
-                            value="{{ request('search') }}"
-                            placeholder="Search trip, route, driver, bus..."
-                        >
-                    </div>
+                <div class="assignment-record-controls">
+                <x-ui.table-toolbar action="{{ route('driver-bus-assignment', [], false) }}" search-label="Search Assignments" search-placeholder="Search trip, route, driver, or bus..." :filter-count="1 + (int) (request()->filled('status') && request('status') !== 'all')" :show-filter-count="false" filter-title="Filter Assignments" :sort-options="['departure_time' => 'Schedule Time', 'trip_code' => 'Trip ID', 'status' => 'Trip Status']" default-sort="departure_time" data-server-filter-navigation="true">
+                    <x-slot:filters>
+                        <x-ui.table-toolbar-field label="Trip Date" name="trip_date" type="date" :value="$selectedTripDate" />
+                        <x-ui.table-toolbar-field label="Status" name="status" default="all"><option value="all">All Statuses</option>@foreach(['Ready', 'Assigned', 'Unassigned', 'Dispatched', 'Completed', 'Cancelled', 'Missed'] as $status)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field>
+                    </x-slot:filters>
+                </x-ui.table-toolbar>
+                </div>
 
-                    <div class="assignment-filter">
-                        <label>Date</label>
-                        <input
-                            type="date"
-                            name="trip_date"
-                            value="{{ request('trip_date') }}"
-                            onchange="this.form.requestSubmit()"
-                        >
+                @php
+                    $visibleAssignmentTrips = collect($trips->items());
+                    $directionGroups = [
+                        ['key' => 'incoming', 'title' => 'Incoming Trips', 'description' => 'Buses transporting employees to work', 'icon' => 'fa-arrow-down', 'style' => 'incoming'],
+                        ['key' => 'outgoing', 'title' => 'Outgoing Trips', 'description' => 'Buses transporting employees home', 'icon' => 'fa-arrow-up', 'style' => 'outgoing'],
+                    ];
+                    $otherDirectionTrips = $visibleAssignmentTrips->filter(fn ($trip) => !in_array(strtolower(trim((string) ($trip->direction ?? ''))), ['incoming', 'outgoing'], true));
+                    if ($otherDirectionTrips->isNotEmpty()) {
+                        $directionGroups[] = ['key' => 'other', 'title' => 'Direction Not Set', 'description' => 'Trips awaiting service-direction classification', 'icon' => 'fa-circle-question', 'style' => 'other'];
+                    }
+                @endphp
+                @foreach($directionGroups as $directionGroup)
+                @php
+                    $directionTrips = $directionGroup['key'] === 'other'
+                        ? $otherDirectionTrips
+                        : $visibleAssignmentTrips->filter(fn ($trip) => strtolower(trim((string) ($trip->direction ?? ''))) === $directionGroup['key']);
+                @endphp
+                <div class="assignment-direction-section assignment-direction-{{ $directionGroup['style'] }}">
+                    <div class="assignment-direction-heading">
+                        <span class="assignment-direction-icon"><i class="fa-solid {{ $directionGroup['icon'] }}" aria-hidden="true"></i></span>
+                        <div class="assignment-direction-title"><h3>{{ $directionGroup['title'] }}</h3><p>{{ $directionGroup['description'] }}</p></div>
+                        <span class="assignment-direction-count">{{ $directionTrips->count() }} {{ \Illuminate\Support\Str::plural('trip', $directionTrips->count()) }}</span>
                     </div>
-
-                    <div class="assignment-filter">
-                        <label>Status</label>
-                        <select
-                            name="status"
-                            onchange="this.form.requestSubmit()"
-                        >
-                            <option value="all">All Statuses</option>
-                            @foreach(['Ready', 'Assigned', 'Unassigned', 'Dispatched', 'Completed'] as $status)
-                                <option
-                                    value="{{ $status }}"
-                                    @selected(request('status') === $status)
-                                >
-                                    {{ $status }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                </form>
-
                 <div class="assignment-table-wrap">
                     <table class="assignment-table">
                         <thead>
@@ -151,163 +147,461 @@
                         </thead>
 
                         <tbody>
-                            @forelse($trips as $trip)
+                            @php
+                                $lastClientRouteKey = null;
+                                $sortedDirectionTrips = $directionTrips->sortBy(fn ($trip) => implode('|', [
+                                    strtolower(trim((string) ($trip->client_name ?: 'No Client Allocation'))),
+                                    strtolower((string) ($trip->shuttleRoute?->route_code ?? $trip->route_code_snapshot ?? '')),
+                                    (string) $trip->departure_time,
+                                    (string) $trip->id,
+                                ]));
+                            @endphp
+                            @forelse($sortedDirectionTrips as $trip)
                                 @php
+                                    $clientLabel = trim((string) ($trip->client_name ?? '')) ?: 'No Client Allocation';
+                                    $routeLabel = $trip->shuttleRoute?->route_code ?? $trip->route_code_snapshot ?? '—';
+                                    $routeNameLabel = $trip->shuttleRoute?->route_name ?? $trip->route_name_snapshot ?? 'Unknown route';
+                                    $clientRouteKey = strtolower($clientLabel) . '|' . strtolower((string) $routeLabel);
+                                    $showClientRouteHeading = $lastClientRouteKey !== $clientRouteKey;
+                                    $lastClientRouteKey = $clientRouteKey;
                                     $route = $trip->shuttleRoute;
-                                    $assignment = $trip->assignment;
-                                    $driver = $assignment?->driverAttendance;
-                                    $bus = $assignment?->bus;
-                                    $isLocked = in_array(
-                                        $trip->status,
-                                        ['Dispatched', 'Completed'],
-                                        true
-                                    );
-
-                                    $details = [
-                                        'tripCode' => $trip->trip_code,
-                                        'date' => $trip->trip_date?->format('M d, Y'),
-                                        'departure' => \Carbon\Carbon::parse($trip->departure_time)->format('g:i A'),
-                                        'arrival' => \Carbon\Carbon::parse($trip->estimated_arrival_time)->format('g:i A'),
-                                        'route' => trim(($route?->route_code ?? '') . ' - ' . ($route?->route_name ?? '')),
-                                        'driver' => $assignment?->driver_name,
-                                        'driverStatus' => $driver?->status,
-                                        'bus' => $bus?->bus_no,
-                                        'status' => $trip->status,
-                                        'assignmentStatus' => $trip->assignment_status,
-                                    ];
+                                    $departureDateTime = $trip->departureDateTime();
+                                    $arrivalDateTime = $trip->estimatedArrivalDateTime();
+                                    $arrivalDisplay = $arrivalDateTime->isSameDay($departureDateTime)
+                                        ? $arrivalDateTime->format('g:i A')
+                                        : $arrivalDateTime->format('M d · g:i A');
+                                    $isHistorical = $trip->hasDeparted();
+                                    $isScheduleEnded = $arrivalDateTime->lessThanOrEqualTo(now(config('app.business_timezone', 'Asia/Manila')));
+                                    $requiredCount = max(1, (int) ($trip->required_buses ?? 1));
+                                    $tripAssignments = $trip->assignments->isNotEmpty()
+                                        ? $trip->assignments
+                                        : ($trip->assignment ? collect([$trip->assignment]) : collect());
+                                    $assignedRentals = $trip->externalRentals->where('status', 'Assigned');
+                                    $assignedCount = $tripAssignments->count() + $assignedRentals->count();
+                                    $usedSlotNumbers = $tripAssignments
+                                        ->concat($assignedRentals)
+                                        ->pluck('slot_number')
+                                        ->filter(fn ($slot) => $slot !== null)
+                                        ->map(fn ($slot) => (int) $slot);
+                                    $nextOpenSlot = collect(range(1, $requiredCount))
+                                        ->first(fn ($slot) => !$usedSlotNumbers->contains($slot)) ?? ($assignedCount + 1);
+                                    $externalRental = $trip->externalRentals
+                                        ->whereIn('status', ['Pending', 'Confirmed'])
+                                        ->firstWhere('slot_number', $nextOpenSlot);
+                                    $pendingSlotDecision = $trip->slotDecisions
+                                        ->firstWhere('slot_number', $nextOpenSlot);
+                                    $pendingDecisionLabel = match ($pendingSlotDecision?->decision) {
+                                        'manual_later' => 'Pending Manual Assignment',
+                                        'external_bus' => 'External Bus Pending',
+                                        default => null,
+                                    };
+                                    if ($externalRental) {
+                                        $pendingDecisionLabel = $externalRental->status === 'Confirmed'
+                                            ? 'Rental Confirmed — Slot Pending'
+                                            : 'External Rental Pending';
+                                    }
+                                    $tripLocked = $isHistorical || in_array($trip->status, ['Cancelled', 'Dispatched', 'Completed'], true);
+                                    $tripDisplayStatus = match (true) {
+                                        $trip->status === 'Cancelled' => 'Cancelled',
+                                        $trip->status === 'Completed' => 'Completed',
+                                        $trip->status === 'Dispatched' => 'In Progress',
+                                        $trip->status === 'Pending DDR' => 'Pending DDR',
+                                        $trip->status === 'Missed' => 'Missed',
+                                        $isHistorical && $assignedCount === 0 => 'Missed',
+                                        $isHistorical && $assignedCount < $requiredCount => 'Partially Missed',
+                                        $assignedCount === 0 => 'Unassigned',
+                                        $assignedCount < $requiredCount => 'Partially Assigned',
+                                        default => $trip->status,
+                                    };
                                 @endphp
 
-                                <tr class="{{ $trip->assignment_status === 'Unassigned' ? 'unassigned-row' : '' }}">
-                                    <td><x-ui.id-badge :value="$trip->trip_code" /></td>
+                                @if($showClientRouteHeading)
+                                    <tr class="assignment-client-route-group">
+                                        <th colspan="7" scope="rowgroup">
+                                            <span>Client: {{ $clientLabel }}</span>
+                                            <strong>Route {{ $routeLabel }} · {{ $routeNameLabel }}</strong>
+                                        </th>
+                                    </tr>
+                                @endif
 
-                                    <td>
-                                        <div class="schedule-cell">
-                                            <strong>{{ \Carbon\Carbon::parse($trip->departure_time)->format('g:i A') }}</strong>
-                                            <span>{{ $trip->trip_date?->format('M d, Y') }}</span>
-                                        </div>
-                                    </td>
+                                @if($tripAssignments->isEmpty() && $assignedRentals->isEmpty())
+                                    <tr class="unassigned-row">
+                                        <td>
+                                            <x-ui.id-badge :value="$trip->trip_code" />
+                                            @if($requiredCount > 1)
+                                                <span class="assignment-slot-badge" style="display: block; font-size: 0.725rem; color: var(--assign-muted); margin-top: 2px;">
+                                                    0/{{ $requiredCount }} Buses
+                                                </span>
+                                            @endif
+                                            @if($pendingDecisionLabel)
+                                                <span class="assignment-slot-decision">
+                                                    <i class="fa-solid {{ ($externalRental || $pendingSlotDecision?->decision === 'external_bus') ? 'fa-building' : 'fa-user-gear' }}" aria-hidden="true"></i>
+                                                    {{ $pendingDecisionLabel }}
+                                                </span>
+                                            @endif
+                                        </td>
 
-                                    <td>
-                                        <div class="route-cell">
-                                            <strong>{{ $route?->route_code ?? '—' }}</strong>
-                                            <span>{{ $route?->route_name ?? 'Deleted route' }}</span>
-                                        </div>
-                                    </td>
-
-                                    <td>
-                                        @if($assignment)
-                                            <div class="driver-cell">
-                                                <div class="driver-avatar">
-                                                    {{ collect(explode(' ', $assignment->driver_name))
-                                                        ->filter()
-                                                        ->take(2)
-                                                        ->map(fn ($part) => strtoupper(substr($part, 0, 1)))
-                                                        ->implode('') }}
-                                                </div>
-                                                <div>
-                                                    <strong>{{ $assignment->driver_name }}</strong>
-                                                    <span>{{ $driver?->status ?? 'Recorded' }}</span>
-                                                </div>
+                                        <td>
+                                            <div class="schedule-cell">
+                                                <strong>{{ $departureDateTime->format('g:i A') }}</strong>
+                                                <span>{{ $trip->trip_date?->format('M d, Y') }}</span>
                                             </div>
-                                        @else
-                                            <span class="not-assigned">Not Assigned</span>
-                                        @endif
-                                    </td>
+                                        </td>
 
-                                    <td>
-                                        @if($bus)
-                                            <x-ui.id-badge :value="$bus->bus_no" />
-                                        @else
-                                            <span class="not-assigned">Not Assigned</span>
-                                        @endif
-                                    </td>
+                                        <td>
+                                            <div class="route-cell">
+                                                <strong>{{ $route?->route_code ?? '—' }}</strong>
+                                                <span>{{ $route?->route_name ?? 'Deleted route' }}</span>
+                                            </div>
+                                        </td>
 
-                                    <td>
-                                        <span class="assignment-status {{ strtolower($trip->assignment_status === 'Unassigned' ? 'unassigned' : $trip->status) }}">
-                                            {{ $trip->assignment_status === 'Unassigned' ? 'Unassigned' : $trip->status }}
-                                        </span>
-                                    </td>
+                                        <td>
+                                            <div class="assignment-resource-empty"><span class="assignment-resource-icon">—</span><strong>Not Assigned</strong></div>
+                                        </td>
 
-                                    <td>
-                                        <div class="assignment-actions">
-                                            <button
-                                                type="button"
-                                                class="assignment-action view view-assignment"
-                                                title="View"
-                                                data-details='@json($details)'
-                                            >
-                                                <i class="fa-solid fa-eye"></i>
-                                            </button>
+                                        <td>
+                                            <div class="assignment-resource-empty"><span class="assignment-resource-icon">—</span><strong>Not Assigned</strong></div>
+                                        </td>
 
-                                            @if(!$assignment)
-                                                <button
-                                                    type="button"
-                                                    class="assign-now-btn open-assignment"
-                                                    data-trip-id="{{ $trip->id }}"
-                                                >
-                                                    Assign
-                                                </button>
-                                            @elseif(!$isLocked)
-                                                <button
-                                                    type="button"
-                                                    class="assignment-action edit edit-assignment"
-                                                    title="Edit Assignment"
-                                                    data-assignment-id="{{ $assignment->id }}"
-                                                    data-trip-id="{{ $trip->id }}"
-                                                    data-driver-id="{{ $assignment->driver_attendance_id }}"
-                                                    data-bus-id="{{ $assignment->bus_id }}"
-                                                    data-update-url="{{ route('driver-bus-assignment.update', $assignment->id, false) }}"
-                                                >
-                                                    <i class="fa-solid fa-pen-to-square"></i>
-                                                </button>
+                                        <td>
+                                            <x-ui.status-badge
+                                                :status="$tripDisplayStatus"
+                                                :label="$tripDisplayStatus === 'Partially Assigned' ? 'Partial' : null"
+                                                class="assignment-status {{ \App\Support\StatusBadge::normalize($tripDisplayStatus) }}"
+                                                 :title="$tripDisplayStatus === 'Scheduled Done' ? 'The scheduled arrival time has passed. Actual trip completion is not verified.' : ($tripDisplayStatus === 'Missed' ? 'Departure time has already passed.' : null)"
+                                            />
+                                        </td>
 
-                                                <form
-                                                    id="removeAssignmentForm-{{ $assignment->id }}"
-                                                    method="POST"
-                                                    action="{{ route('driver-bus-assignment.destroy', $assignment->id, false) }}"
-                                                >
-                                                    @csrf
-                                                    @method('DELETE')
-
+                                        <td>
+                                            <div class="assignment-actions">
+                                                @if($canEditOperation && !$tripLocked && $trip->status === 'Scheduled')
                                                     <button
                                                         type="button"
-                                                        class="assignment-action remove remove-assignment"
-                                                        title="Remove Assignment"
-                                                        data-form-id="removeAssignmentForm-{{ $assignment->id }}"
-                                                        data-trip-code="{{ $trip->trip_code }}"
+                                                        class="assign-now-btn open-assignment"
+                                                        data-trip-id="{{ $trip->id }}"
+                                                        data-slot-number="{{ $nextOpenSlot }}"
+                                                        data-trip-label="{{ $trip->trip_code }}"
+                                                        data-rental-company="{{ $externalRental?->company_name }}"
+                                                        data-rental-contact="{{ $externalRental?->contact_details }}"
+                                                        data-rental-plate="{{ $externalRental?->plate_number }}"
+                                                        data-rental-driver="{{ $externalRental?->driver_name }}"
+                                                        data-rental-status="{{ $externalRental?->status ?? 'Pending' }}"
+                                                        data-rental-notes="{{ $externalRental?->notes }}"
+                                                        data-availability-url="{{ route('driver-bus-assignment.availability', $trip, false) }}"
                                                     >
-                                                        <i class="fa-solid fa-link-slash"></i>
+                                                        Assign
                                                     </button>
-                                                </form>
-                                            @endif
-                                        </div>
-                                    </td>
-                                </tr>
+                                                @else
+                                                    <button
+                                                        type="button"
+                                                        class="assign-now-btn assignment-action-disabled"
+                                                        disabled
+                                                        aria-disabled="true"
+                                                        title="{{ ($trip->daily_driver_reports_count ?? 0) > 0 || ($trip->incidents_count ?? 0) > 0 ? 'Unavailable: operational history is linked to this trip' : 'Unavailable for this trip status or departure time' }}"
+                                                    >
+                                                        Assign
+                                                    </button>
+                                                @endif
+                                            </div>
+                                        </td>
+                                    </tr>
+                                @else
+                                    @foreach($tripAssignments as $index => $assignment)
+                                        @php
+                                            $driver = $assignment->driverAttendance;
+                                            $bus = $assignment->bus;
+                                            $asgnHistory = ($assignment->daily_driver_reports_count ?? 0) > 0
+                                                || ($assignment->incidents_count ?? 0) > 0;
+                                            $isLocked = $tripLocked || $asgnHistory;
+                                            $details = [
+                                                'tripCode' => $trip->trip_code,
+                                                'date' => $trip->trip_date?->format('M d, Y'),
+                                                'departure' => $departureDateTime->format('g:i A'),
+                                                'arrival' => $arrivalDisplay,
+                                                'route' => trim(($route?->route_code ?? '') . ' - ' . ($route?->route_name ?? '')),
+                                                'driver' => $assignment->driver_name,
+                                                'driverStatus' => $driver?->status,
+                                                'bus' => $bus?->plate_no ?: $bus?->bus_no,
+                                                'status' => $trip->status,
+                                                'assignmentStatus' => $trip->assignment_status,
+                                            ];
+                                        @endphp
+                                        <tr>
+                                            <td>
+                                                <x-ui.id-badge :value="$trip->trip_code" />
+                                                @if($requiredCount > 1)
+                                                    <span class="assignment-slot-badge" style="display: block; font-size: 0.725rem; color: var(--assign-muted); margin-top: 2px;">
+                                                        Slot {{ $assignment->slot_number ?? ($index + 1) }} of {{ $requiredCount }}
+                                                    </span>
+                                                @endif
+                                            </td>
+
+                                            <td>
+                                                <div class="schedule-cell">
+                                                    <strong>{{ $departureDateTime->format('g:i A') }}</strong>
+                                                    <span>{{ $trip->trip_date?->format('M d, Y') }}</span>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <div class="route-cell">
+                                                    <strong>{{ $route?->route_code ?? '—' }}</strong>
+                                                    <span>{{ $route?->route_name ?? 'Deleted route' }}</span>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <div class="driver-cell">
+                                                    <div class="driver-avatar">
+                                                        {{ collect(explode(' ', $assignment->driver_name))
+                                                            ->filter()
+                                                            ->take(2)
+                                                            ->map(fn ($part) => strtoupper(substr($part, 0, 1)))
+                                                            ->implode('') }}
+                                                    </div>
+                                                    <div>
+                                                        <strong>{{ $assignment->driver_name }}</strong>
+                                                    </div>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <div class="assignment-bus-cell">
+                                                    <span class="assignment-resource-icon"><i class="fa-solid fa-bus" aria-hidden="true"></i></span>
+                                                    <div class="assignment-bus-info">
+                                                        <strong>{{ $bus ? trim(($bus->bus_no ?: '') . ($bus->plate_no ? ' · ' . $bus->plate_no : '')) : 'Plate not recorded' }}</strong>
+                                                        <span>{{ $bus?->bus_model ?: 'Model not recorded' }}</span>
+                                                        @php
+                                                            $slotBreakdown = $trip->incidents
+                                                                ->where('incident_type', 'Bus Breakdown')
+                                                                ->first(fn ($incident) =>
+                                                                    ($incident->trip_assignment_id && (int) $incident->trip_assignment_id === (int) $assignment->id)
+                                                                    || (! $incident->trip_assignment_id && (int) $incident->bus_id === (int) $assignment->bus_id)
+                                                                    || (! $incident->trip_assignment_id && $assignment->original_bus_id && (int) $incident->bus_id === (int) $assignment->original_bus_id)
+                                                                );
+                                                        @endphp
+                                                        @if($slotBreakdown)
+                                                            <a href="{{ route('incidents.show', ['incident' => $slotBreakdown->incident_no], false) }}"
+                                                               class="assignment-incident-indicator"
+                                                               title="Incident {{ $slotBreakdown->incident_no }} · {{ $slotBreakdown->status }} — original assignment remains recorded">
+                                                                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                                                {{ $slotBreakdown->replacement ? 'Reserve Deployed' : (in_array($slotBreakdown->status, ['Resolved', 'Cancelled']) ? 'Breakdown Recorded' : 'Breakdown Reported') }}
+                                                            </a>
+                                                        @endif
+                                                        @if($bus?->fleet_purpose === 'Reserve')
+                                                            @if($assignment->reserveApproval)
+                                                                <span class="assignment-oic-approved" title="OIC approval recorded through {{ $assignment->reserveApproval->approval_method }} on {{ $assignment->reserveApproval->approved_at?->format('M d, Y g:i A') }}">
+                                                                    <i class="fa-solid fa-shield-halved"></i> OIC Approved
+                                                                </span>
+                                                            @elseif($slotBreakdown?->replacement)
+                                                                <span class="assignment-oic-approved" title="OIC-authorized breakdown replacement recorded for Incident {{ $slotBreakdown->incident_no }} on {{ $slotBreakdown->replacement->dispatched_at?->format('M d, Y g:i A') }}">
+                                                                    <i class="fa-solid fa-shield-halved"></i> OIC Approved
+                                                                </span>
+                                                            @else
+                                                                <span class="assignment-oic-missing" title="No recorded OIC approval is linked to this historical or manual Reserve Bus assignment.">
+                                                                    <i class="fa-solid fa-triangle-exclamation"></i> Approval Not Recorded
+                                                                </span>
+                                                            @endif
+                                                        @endif
+                                                    </div>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <x-ui.status-badge
+                                                    :status="$tripDisplayStatus"
+                                                :label="$tripDisplayStatus === 'Partially Assigned' ? 'Partial' : null"
+                                                    class="assignment-status {{ \App\Support\StatusBadge::normalize($tripDisplayStatus) }}"
+                                                    :title="$tripDisplayStatus === 'Missed' ? 'Departure time has already passed.' : null"
+                                                />
+                                            </td>
+
+                                            <td>
+                                                <div class="assignment-actions">
+                                                    <button
+                                                        type="button"
+                                                        class="assignment-action view view-assignment"
+                                                        title="View"
+                                                        data-details='@json($details)'
+                                                    >
+                                                        <i class="fa-solid fa-eye"></i>
+                                                    </button>
+
+                                                    @if($canEditOperation && !$isLocked)
+                                                        <button
+                                                            type="button"
+                                                            class="assignment-action edit edit-assignment"
+                                                            title="Edit Assignment"
+                                                            data-assignment-id="{{ $assignment->id }}"
+                                                            data-trip-id="{{ $trip->id }}"
+                                                            data-trip-label="{{ $trip->trip_code }} — {{ $trip->trip_date?->format('M d, Y') }}"
+                                                            data-availability-url="{{ route('driver-bus-assignment.availability', $trip, false) }}"
+                                                            data-driver-id="{{ $assignment->driver_id }}"
+                                                            data-bus-id="{{ $assignment->bus_id }}"
+                                                            data-update-url="{{ route('driver-bus-assignment.update', $assignment->id, false) }}"
+                                                        >
+                                                            <i class="fa-solid fa-pen-to-square"></i>
+                                                        </button>
+
+                                                        <form
+                                                            id="removeAssignmentForm-{{ $assignment->id }}"
+                                                            method="POST"
+                                                            action="{{ route('driver-bus-assignment.destroy', $assignment->id, false) }}"
+                                                        >
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <input type="hidden" name="return_trip_date" value="{{ $selectedTripDate }}">
+                                                            <input type="hidden" name="return_search" value="{{ request('search') }}">
+                                                            <input type="hidden" name="return_status" value="{{ request('status', 'all') }}">
+                                                            <input type="hidden" name="trip_page" value="{{ request('trip_page') }}">
+                                                            <input type="hidden" name="driver_page" value="{{ request('driver_page') }}">
+                                                            <input type="hidden" name="bus_page" value="{{ request('bus_page') }}">
+
+                                                            <button
+                                                                type="button"
+                                                                class="assignment-action remove remove-assignment"
+                                                                title="Remove Assignment"
+                                                                data-form-id="removeAssignmentForm-{{ $assignment->id }}"
+                                                                data-trip-code="{{ $trip->trip_code }}"
+                                                            >
+                                                                <i class="fa-solid fa-link-slash"></i>
+                                                            </button>
+                                                        </form>
+                                                    @elseif($canEditOperation)
+                                                        <button
+                                                            type="button"
+                                                            class="assignment-action edit assignment-action-disabled"
+                                                            disabled
+                                                            aria-disabled="true"
+                                                            title="{{ $asgnHistory ? 'Unavailable: operational history is linked to this assignment' : 'Unavailable for this trip status or departure time' }}"
+                                                        >
+                                                            <i class="fa-solid fa-pen-to-square"></i>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="assignment-action remove assignment-action-disabled"
+                                                            disabled
+                                                            aria-disabled="true"
+                                                            title="{{ $asgnHistory ? 'Unavailable: operational history is linked to this assignment' : 'Unavailable for this trip status or departure time' }}"
+                                                        >
+                                                            <i class="fa-solid fa-link-slash"></i>
+                                                        </button>
+                                                    @endif
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+
+
+                                    @foreach($assignedRentals as $external)
+                                        <tr>
+                                            <td><x-ui.id-badge :value="$trip->trip_code" /><div class="assignment-slot-badge">Slot {{ $external->slot_number }} of {{ $requiredCount }}</div></td>
+                                            <td><div class="schedule-cell"><strong>{{ $departureDateTime->format('g:i A') }}</strong><span>{{ $trip->trip_date?->format('M d, Y') }}</span></div></td>
+                                            <td><div class="route-cell"><strong>{{ $route?->route_code ?? '—' }}</strong><span>{{ $route?->route_name ?? '—' }}</span></div></td>
+                                            <td><strong>{{ $external->driver_name }}</strong><div>External driver</div></td>
+                                            <td><strong>{{ $external->plate_number }}</strong><div>{{ $external->company_name }} · Rented Bus</div></td>
+                                            <td><x-ui.status-badge :status="$tripDisplayStatus"
+                                                :label="$tripDisplayStatus === 'Partially Assigned' ? 'Partial' : null" class="assignment-status {{ \App\Support\StatusBadge::normalize($tripDisplayStatus) }}" :title="$tripDisplayStatus === 'Scheduled Done' ? 'Scheduled trip window ended; actual completion is not verified.' : null" /></td>
+                                            <td><span title="External rental assignments are preserved for operational history">External Rental</span></td>
+                                        </tr>
+                                    @endforeach
+
+                                    @if($assignedCount < $requiredCount && $canEditOperation && !$tripLocked && in_array($trip->status, ['Scheduled', 'Ready'], true))
+                                        <tr class="unassigned-row">
+                                            <td>
+                                                <x-ui.id-badge :value="$trip->trip_code" />
+                                                <span class="assignment-slot-badge" style="display: block; font-size: 0.725rem; color: #b45309; font-weight: 600; margin-top: 2px;">
+                                                    Slot {{ $nextOpenSlot }} of {{ $requiredCount }} ({{ $pendingDecisionLabel ?? 'Pending' }})
+                                                </span>
+                                            </td>
+
+                                            <td>
+                                                <div class="schedule-cell">
+                                                    <strong>{{ $departureDateTime->format('g:i A') }}</strong>
+                                                    <span>{{ $trip->trip_date?->format('M d, Y') }}</span>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <div class="route-cell">
+                                                    <strong>{{ $route?->route_code ?? '—' }}</strong>
+                                                    <span>{{ $route?->route_name ?? 'Deleted route' }}</span>
+                                                </div>
+                                            </td>
+
+                                            <td>
+                                                <div class="assignment-resource-empty"><span class="assignment-resource-icon">—</span><strong>Not Assigned</strong></div>
+                                            </td>
+
+                                            <td>
+                                                <div class="assignment-resource-empty"><span class="assignment-resource-icon">—</span><strong>Not Assigned</strong></div>
+                                            </td>
+
+                                            <td>
+                                                <x-ui.status-badge
+                                                     :status="$tripDisplayStatus"
+                                                :label="$tripDisplayStatus === 'Partially Assigned' ? 'Partial' : null"
+                                                    class="assignment-status {{ \App\Support\StatusBadge::normalize($tripDisplayStatus) }}"
+                                                    :title="$tripDisplayStatus === 'Scheduled Done' ? 'Scheduled arrival time has passed; actual completion is not verified.' : 'Requires more buses to complete assignment.'"
+                                                />
+                                            </td>
+
+                                            <td>
+                                                <div class="assignment-actions">
+                                                    <button
+                                                        type="button"
+                                                        class="assign-now-btn open-assignment"
+                                                        data-trip-id="{{ $trip->id }}"
+                                                        data-slot-number="{{ $nextOpenSlot }}"
+                                                        data-trip-label="{{ $trip->trip_code }}"
+                                                        data-rental-company="{{ $externalRental?->company_name }}"
+                                                        data-rental-contact="{{ $externalRental?->contact_details }}"
+                                                        data-rental-plate="{{ $externalRental?->plate_number }}"
+                                                        data-rental-driver="{{ $externalRental?->driver_name }}"
+                                                        data-rental-status="{{ $externalRental?->status ?? 'Pending' }}"
+                                                        data-rental-notes="{{ $externalRental?->notes }}"
+                                                        data-availability-url="{{ route('driver-bus-assignment.availability', $trip, false) }}"
+                                                    >
+                                                        Assign
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    @endif
+                                @endif
                             @empty
                                 <x-ui.empty-row
                                     colspan="7"
-                                    message="No trip schedules found."
+                                    icon="fa-route"
+                                    message="No Trip Schedules Found"
+                                    description="No scheduled services match the selected date or filters."
                                 />
                             @endforelse
                         </tbody>
                     </table>
                 </div>
+                </div>
+                @endforeach
 
                 <x-ui.table-footer :items="$trips" />
             </section>
 
-            <section class="resource-grid">
+            <section data-ajax-region="resources" class="resource-grid">
                 <article class="resource-card">
                     <div class="resource-card-header">
-                        <div>
-                            <span>Workforce</span>
-                            <h2>Available Drivers</h2>
+                        <div class="resource-title-group">
+                            <span class="resource-header-icon workforce"><i class="fa-solid fa-users"></i></span>
+                            <div><span>Workforce</span><h2>Eligible Drivers</h2></div>
                         </div>
-                        <strong class="resource-total">{{ $availableDrivers->total() }}</strong>
+                        <strong class="resource-total resource-total--available">{{ $availableDrivers->total() }} Eligible</strong>
                     </div>
 
+                    <div class="resource-filter-bar" data-resource-filter="drivers">
+                        <label class="resource-filter-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" placeholder="Search driver name or ID..." aria-label="Search visible available drivers"></label>
+                    </div>
+                    <div class="resource-list-head resource-list-head--drivers" aria-hidden="true"><span>Driver</span><span>Authorized Buses</span><span>Scheduling Status</span></div>
                     @forelse($availableDrivers as $driver)
-                        <div class="resource-record">
+                        <div class="resource-record" data-resource-row="drivers" data-resource-text="{{ strtolower($driver->driver_name.' '.$driver->driver_id) }}">
                             <div class="driver-avatar">
                                 {{ collect(explode(' ', $driver->driver_name))
                                     ->filter()
@@ -318,15 +612,14 @@
 
                             <div class="resource-record-info">
                                 <strong>{{ $driver->driver_name }}</strong>
-                                <span>{{ $driver->shift }} Shift</span>
+                                <span class="resource-mobile-detail">{{ $driver->authorizedBuses?->count() ?? 0 }} authorized bus(es)</span>
                             </div>
+                            <span class="resource-row-detail">{{ $driver->authorizedBuses?->count() ?? 0 }} bus(es)</span>
 
-                            <span class="availability available">
-                                {{ $driver->status }}
-                            </span>
+                            <span class="gct-pill gct-pill--unassigned">Assumed Available</span>
                         </div>
                     @empty
-                        <p class="resource-empty">No available drivers today.</p>
+                        <p class="resource-empty">No eligible drivers for the selected date.</p>
                     @endforelse
 
                     <div class="resource-pagination">
@@ -336,28 +629,33 @@
 
                 <article class="resource-card">
                     <div class="resource-card-header">
-                        <div>
-                            <span>Fleet</span>
-                            <h2>Available Buses</h2>
+                        <div class="resource-title-group">
+                            <span class="resource-header-icon fleet"><i class="fa-solid fa-bus"></i></span>
+                            <div><span>Fleet</span><h2>Eligible Buses</h2></div>
                         </div>
-                        <strong class="resource-total">{{ $availableBuses->total() }}</strong>
+                        <strong class="resource-total resource-total--available">{{ $availableBuses->total() }} Eligible</strong>
                     </div>
 
+                    <div class="resource-filter-bar" data-resource-filter="buses">
+                        <label class="resource-filter-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" placeholder="Search plate number or model..." aria-label="Search visible unallocated buses"></label>
+                    </div>
+                    <div class="resource-list-head resource-list-head--buses" aria-hidden="true"><span>Bus ID · Plate</span><span>Model</span><span>Status</span></div>
                     @forelse($availableBuses as $bus)
-                        <div class="resource-record">
+                        <div class="resource-record" data-resource-row="buses" data-resource-text="{{ strtolower($bus->plate_no.' '.$bus->bus_model.' '.$bus->bus_no) }}" data-resource-category="{{ strtolower($bus->bus_model) }}">
                             <div class="bus-resource-icon">
                                 <i class="fa-solid fa-bus"></i>
                             </div>
 
                             <div class="resource-record-info">
-                                <strong>{{ $bus->bus_no }}</strong>
-                                <span>{{ $bus->bus_model ?: 'Operational bus' }}</span>
+                                <strong>{{ trim(($bus->bus_no ?: '') . ($bus->plate_no ? ' · ' . $bus->plate_no : '')) ?: 'Plate not recorded' }}</strong>
+                                <span class="resource-mobile-detail">{{ $bus->bus_model ?: 'Operational bus' }}</span>
                             </div>
+                            <span class="resource-row-detail">{{ $bus->bus_model ?: 'Operational bus' }}</span>
 
-                            <span class="availability available">Available</span>
+                            <x-ui.status-badge status="Active" class="availability available" />
                         </div>
                     @empty
-                        <p class="resource-empty">No active buses available.</p>
+                        <p class="resource-empty">No unallocated active buses for the selected date.</p>
                     @endforelse
 
                     <div class="resource-pagination">
@@ -368,6 +666,8 @@
         </main>
     </div>
 
+    <div data-ajax-region="assignment-modal">
+    @if($canEditOperation)
     <x-ui.form-modal
         id="assignmentModal"
         title="Driver & Bus Assignment"
@@ -392,8 +692,29 @@
             value="PUT"
             disabled
         >
+        <input
+            type="hidden"
+            name="trip_assignment_id"
+            id="assignmentEditId"
+            value="{{ old('trip_assignment_id') }}"
+        >
+        <input type="hidden" name="return_trip_date" value="{{ $selectedTripDate }}">
+        <input type="hidden" name="return_search" value="{{ request('search') }}">
+        <input type="hidden" name="return_status" value="{{ request('status', 'all') }}">
+        <input type="hidden" name="trip_page" value="{{ request('trip_page') }}">
+        <input type="hidden" name="driver_page" value="{{ request('driver_page') }}">
+        <input type="hidden" name="bus_page" value="{{ request('bus_page') }}">
+        <span
+            id="assignmentRestoreState"
+            hidden
+            data-has-errors="{{ $errors->any() ? 'true' : 'false' }}"
+            data-trip-id="{{ old('trip_schedule_id') }}"
+            data-driver-id="{{ old('driver_id', old('driver_attendance_id')) }}"
+            data-bus-id="{{ old('bus_id') }}"
+            data-method="{{ old('_method') }}"
+        ></span>
 
-        <div class="assignment-form-grid">
+        <div class="assignment-form-grid" id="companyAssignmentFields">
             <div class="ui-form-group ui-form-full">
                 <label for="assignmentTrip">
                     Trip
@@ -413,8 +734,16 @@
                         <option value="">Select unassigned trip</option>
 
                         @foreach($unassignedTrips as $trip)
-                            <option value="{{ $trip->id }}">
-                                {{ $trip->trip_code }}
+                            @php
+                                $tripAssignmentsCount = $trip->assignments->count() ?: ($trip->assignment ? 1 : 0);
+                                $reqBuses = max(1, (int) ($trip->required_buses ?? 1));
+                                $slotInfo = $reqBuses > 1 ? " ({$tripAssignmentsCount}/{$reqBuses} assigned)" : "";
+                            @endphp
+                            <option
+                                value="{{ $trip->id }}"
+                                data-availability-url="{{ route('driver-bus-assignment.availability', $trip, false) }}"
+                            >
+                                {{ $trip->trip_code }}{{ $slotInfo }}
                                 — {{ $trip->trip_date?->format('M d, Y') }}
                                 — {{ \Carbon\Carbon::parse($trip->departure_time)->format('g:i A') }}
                                 — {{ $trip->shuttleRoute?->route_code }}
@@ -436,7 +765,7 @@
     >
         <input
             type="hidden"
-            name="driver_attendance_id"
+            name="driver_id"
             id="assignmentDriver"
             required
         >
@@ -476,47 +805,10 @@
                 >
             </div>
 
-            <div class="assignment-combobox-options">
-                @forelse($driverOptions as $driver)
-                    @php
-                        $driverLabel = $driver->driver_name
-                            . ' — '
-                            . $driver->shift
-                            . ' Shift';
-                    @endphp
-
-                    <button
-                        type="button"
-                        class="assignment-combobox-option assignment-driver-option"
-                        data-value="{{ $driver->id }}"
-                        data-label="{{ $driverLabel }}"
-                        data-search="{{ strtolower(
-                            $driver->driver_id
-                            . ' '
-                            . $driver->driver_name
-                            . ' '
-                            . $driver->shift
-                            . ' '
-                            . $driver->status
-                        ) }}"
-                    >
-                        <span>
-                            <strong>{{ $driver->driver_name }}</strong>
-
-                            <small>
-                                {{ $driver->driver_id }}
-                                — {{ $driver->shift }} Shift
-                                — {{ $driver->status }}
-                            </small>
-                        </span>
-
-                        <i class="fa-solid fa-check"></i>
-                    </button>
-                @empty
-                    <p class="assignment-combobox-empty">
-                        No available drivers for today.
-                    </p>
-                @endforelse
+            <div class="assignment-combobox-options" id="assignmentDriverOptions">
+                <p class="assignment-combobox-empty">
+                    Select a trip to load eligible drivers.
+                </p>
             </div>
         </div>
     </div>
@@ -549,27 +841,8 @@
                             <input type="search" id="assignmentBusSearch" placeholder="Search bus number or model..." autocomplete="off">
                         </div>
 
-                        <div class="assignment-combobox-options">
-                            @forelse($busOptions as $bus)
-                                @php
-                                    $busLabel = $bus->bus_no . ($bus->bus_model ? ' — ' . $bus->bus_model : '');
-                                @endphp
-                                <button
-                                    type="button"
-                                    class="assignment-combobox-option"
-                                    data-value="{{ $bus->id }}"
-                                    data-label="{{ $busLabel }}"
-                                    data-search="{{ strtolower($bus->bus_no . ' ' . ($bus->bus_model ?? '') . ' ' . ($bus->plate_no ?? '')) }}"
-                                >
-                                    <span>
-                                        <strong>{{ $bus->bus_no }}</strong>
-                                        <small>{{ $bus->bus_model ?: 'Operational bus' }}</small>
-                                    </span>
-                                    <i class="fa-solid fa-check"></i>
-                                </button>
-                            @empty
-                                <p class="assignment-combobox-empty">No active buses available.</p>
-                            @endforelse
+                        <div class="assignment-combobox-options" id="assignmentBusOptions">
+                            <p class="assignment-combobox-empty">Select a trip to load available buses.</p>
                         </div>
                     </div>
                 </div>
@@ -591,6 +864,7 @@
             </div>
         </div>
     </x-ui.form-modal>
+    @endif
 
     <x-ui.form-modal
         id="viewAssignmentModal"
@@ -621,6 +895,7 @@
         </div>
     </x-ui.form-modal>
 
+    @if($canEditOperation)
     <x-ui.action-buttom-modal
         mode="delete"
         id="removeAssignmentModal"
@@ -630,4 +905,6 @@
         cancel-id="cancelRemoveAssignment"
         confirm-id="confirmRemoveAssignment"
     />
+    @endif
+    </div>
 </x-layout.app>

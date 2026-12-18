@@ -3,6 +3,7 @@
 namespace App\Services\Operation;
 
 use App\Models\Operation\DailyDriverReport;
+use App\Models\Operation\DailyDriverReportTripEntry;
 use App\Models\Operation\TripAssignment;
 use App\Models\Operation\TripSchedule;
 use Carbon\Carbon;
@@ -33,7 +34,7 @@ class DailyDriverReportScheduleMatchService
             && $report->trip_assignment_id
         ) {
             $assignment = TripAssignment::query()
-                ->with(['tripSchedule.shuttleRoute', 'tripSchedule.assignment'])
+                ->with(['tripSchedule.shuttleRoute', 'tripSchedule.assignments'])
                 ->find($report->trip_assignment_id);
 
             if ($assignment?->tripSchedule) {
@@ -47,7 +48,7 @@ class DailyDriverReportScheduleMatchService
 
         $query = $this->scheduleQuery()
             ->whereDate('trip_date', $report->report_date->toDateString())
-            ->whereHas('assignment', function (Builder $assignmentQuery) use ($report) {
+            ->whereHas('assignments', function (Builder $assignmentQuery) use ($report) {
                 $assignmentQuery
                     ->where('driver_id', $report->driver_id)
                     ->where(function (Builder $busQuery) use ($report) {
@@ -69,29 +70,10 @@ class DailyDriverReportScheduleMatchService
             }
         }
 
-        $matches = $query->get();
-
-        if ($matches->isEmpty()) {
-            return null;
-        }
-
-        if ($matches->count() === 1) {
-            return $matches->first();
-        }
-
-        $actualDepartureMinutes = $this->minutesFromMidnight(
-            $this->timeString($report->departure_time)
-        );
-
-        return $matches
-            ->sortBy(function (TripSchedule $schedule) use ($actualDepartureMinutes) {
-                return abs(
-                    $this->minutesFromMidnight(
-                        $this->timeString($schedule->departure_time)
-                    ) - $actualDepartureMinutes
-                );
-            })
-            ->first();
+        // A driver and bus may run several trips in one day. Never infer
+        // the actual scheduled trip from driver, bus and date alone.
+        // Explicit assignment links or exact trip-ticket matches are required.
+        return null;
     }
 
     public function persistMatch(DailyDriverReport $report): ?TripSchedule
@@ -109,9 +91,15 @@ class DailyDriverReportScheduleMatchService
             return null;
         }
 
-        $assignment = $schedule->relationLoaded('assignment')
-            ? $schedule->assignment
-            : $schedule->assignment()->first();
+        $assignment = $schedule->assignments()
+            ->where('driver_id', $report->driver_id)
+            ->where(function (Builder $busQuery) use ($report): void {
+                $busQuery->where('bus_id', $report->bus_id);
+                if (Schema::hasColumn('trip_assignments', 'original_bus_id')) {
+                    $busQuery->orWhere('original_bus_id', $report->bus_id);
+                }
+            })
+            ->first();
 
         $updates = [
             'trip_schedule_id' => $schedule->id,
@@ -126,6 +114,72 @@ class DailyDriverReportScheduleMatchService
         }
 
         return $schedule;
+    }
+
+    public function persistEntryMatch(DailyDriverReportTripEntry $entry): ?TripSchedule
+    {
+        if (! Schema::hasColumn('daily_driver_report_trip_entries', 'trip_schedule_id')) {
+            return null;
+        }
+
+        $report = $entry->report()->first();
+        if (! $report) {
+            return null;
+        }
+
+        $schedule = $this->matchEntry($entry, $report);
+        if (! $schedule) {
+            return null;
+        }
+
+        $assignment = $schedule->assignments()
+            ->where('driver_id', $report->driver_id)
+            ->where(function (Builder $busQuery) use ($report): void {
+                $busQuery->where('bus_id', $report->bus_id);
+                if (Schema::hasColumn('trip_assignments', 'original_bus_id')) {
+                    $busQuery->orWhere('original_bus_id', $report->bus_id);
+                }
+            })
+            ->first();
+
+        $entry->forceFill([
+            'trip_schedule_id' => $schedule->id,
+            'trip_assignment_id' => $assignment?->id,
+        ])->saveQuietly();
+
+        return $schedule;
+    }
+
+    public function matchEntry(
+        DailyDriverReportTripEntry $entry,
+        DailyDriverReport $report
+    ): ?TripSchedule {
+        if ($entry->trip_schedule_id) {
+            return $this->scheduleQuery()->find($entry->trip_schedule_id);
+        }
+
+        $query = $this->scheduleQuery()
+            ->whereDate('trip_date', $report->report_date->toDateString())
+            ->whereHas('assignments', function (Builder $assignmentQuery) use ($report): void {
+                $assignmentQuery->where('driver_id', $report->driver_id)
+                    ->where(function (Builder $busQuery) use ($report): void {
+                        $busQuery->where('bus_id', $report->bus_id);
+                        if (Schema::hasColumn('trip_assignments', 'original_bus_id')) {
+                            $busQuery->orWhere('original_bus_id', $report->bus_id);
+                        }
+                    });
+            });
+
+        if ($entry->trip_ticket) {
+            $exact = (clone $query)->where('trip_code', $entry->trip_ticket)->first();
+            if ($exact) {
+                return $exact;
+            }
+        }
+
+        // Additional physical DDR rows must not inherit a trip solely
+        // because it is the only eligible assignment on that date.
+        return null;
     }
 
     /**

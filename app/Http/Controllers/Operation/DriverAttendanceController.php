@@ -5,10 +5,15 @@ namespace App\Http\Controllers\Operation;
 use App\Http\Controllers\Controller;
 use App\Models\Operation\Driver;
 use App\Models\Operation\DriverAttendance;
+use App\Models\Operation\TripAssignment;
+use App\Support\TableSort;
 use App\Traits\SystemDataUpdateBroadcaster;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class DriverAttendanceController extends Controller
@@ -30,11 +35,9 @@ class DriverAttendanceController extends Controller
                     ->orWhere('driver_name', 'like', "%{$search}%")
                     ->orWhere('shift', 'like', "%{$search}%")
                     ->orWhere('status', 'like', "%{$search}%")
-                    ->orWhereHas('tripAssignments.bus', fn ($busQuery) =>
-                        $busQuery->where('bus_no', 'like', "%{$search}%")
+                    ->orWhereHas('tripAssignments.bus', fn ($busQuery) => $busQuery->where('bus_no', 'like', "%{$search}%")
                     )
-                    ->orWhereHas('tripAssignments.tripSchedule', fn ($tripQuery) =>
-                        $tripQuery->where('trip_code', 'like', "%{$search}%")
+                    ->orWhereHas('tripAssignments.tripSchedule', fn ($tripQuery) => $tripQuery->where('trip_code', 'like', "%{$search}%")
                     );
             });
         }
@@ -43,20 +46,59 @@ class DriverAttendanceController extends Controller
             $query->where('status', $request->status);
         }
 
+        // Keep the attendance record list in sync with the selected KPI date.
+        $request->validate([
+            'tab' => ['sometimes', 'in:today,history'],
+            'attendance_date' => ['sometimes', 'required', 'date_format:Y-m-d'],
+        ]);
+        $today = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
+        $activeTab = $request->input('tab') === 'history' ? 'history' : 'today';
+        $summaryDate = $activeTab === 'today'
+            ? $today
+            : ($request->input('attendance_date')
+                ?: now(config('app.business_timezone', 'Asia/Manila'))->subDay()->toDateString());
+        if ($activeTab === 'history' && $summaryDate >= $today) {
+            $summaryDate = now(config('app.business_timezone', 'Asia/Manila'))->subDay()->toDateString();
+        }
+        $query->whereDate('attendance_date', $summaryDate);
+
+        TableSort::apply($query, $request, ['driver_name' => 'driver_name', 'driver_id' => 'driver_id', 'shift' => 'shift', 'status' => 'status', 'time_in' => 'time_in'], 'driver_name');
         $driverAttendances = $query
-            ->latest('attendance_date')
-            ->latest('id')
             ->paginate(10)
             ->withQueryString();
 
-        $summaryDate = $request->filled('attendance_date')
-            ? Carbon::parse($request->attendance_date)->toDateString()
-            : today()->toDateString();
+        // Assignment display follows the actual driver ID and selected service
+        // date. Older scheduling records may not carry driver_attendance_id.
+        $assignmentsByDriver = TripAssignment::query()
+            ->with(['bus', 'tripSchedule.shuttleRoute'])
+            ->whereIn('driver_id', $driverAttendances->getCollection()->pluck('driver_id'))
+            ->whereHas('tripSchedule', fn ($trip) => $trip
+                ->whereDate('trip_date', $summaryDate)
+                ->whereNotIn('status', ['Cancelled', 'Missed', 'Completed']))
+            ->get()
+            ->groupBy('driver_id');
+
+        $driverAttendances->getCollection()->each(function (DriverAttendance $attendance) use ($assignmentsByDriver): void {
+            $attendance->setRelation('displayTripAssignments', $assignmentsByDriver->get($attendance->driver_id, collect()));
+        });
 
         $summaryQuery = DriverAttendance::query()
             ->whereDate('attendance_date', $summaryDate);
 
         $present = (clone $summaryQuery)->where('status', 'Present')->count();
+        // These KPIs describe DDR-confirmed Present drivers only, not all
+        // Active drivers who remain eligible for scheduling without a DDR.
+        $assignedPresent = TripAssignment::query()
+            ->whereIn('driver_id', (clone $summaryQuery)
+                ->where('status', 'Present')
+                ->select('driver_id'))
+            ->whereHas('tripSchedule', fn ($trip) => $trip
+                ->whereDate('trip_date', $summaryDate)
+                ->whereNotIn('status', ['Cancelled', 'Missed', 'Completed']))
+            ->distinct()
+            ->count('driver_id');
+        $unassignedPresent = max(0, $present - $assignedPresent);
+        $attendanceRecords = (clone $summaryQuery)->count();
         $absent = (clone $summaryQuery)->where('status', 'Absent')->count();
         $late = (clone $summaryQuery)->where('status', 'Late')->count();
         $onDuty = (clone $summaryQuery)->where('status', 'On Duty')->count();
@@ -66,22 +108,54 @@ class DriverAttendanceController extends Controller
         return view('Operation.Attendance.driver-attendance', compact(
             'driverAttendances',
             'present',
+            'assignedPresent',
+            'unassignedPresent',
+            'attendanceRecords',
             'absent',
             'late',
             'onDuty',
-            'nextDriverId'
+            'nextDriverId',
+            'summaryDate',
+            'activeTab'
         ));
     }
 
-    public function store(Request $request): RedirectResponse
+    private function normalizeAttendanceTimes(Request $request): void
     {
+        $normalized = [];
+        foreach (['time_in', 'time_out'] as $field) {
+            $raw = $request->input($field);
+            if (! is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+            $value = trim($raw);
+            foreach (['H:i', 'H:i:s', 'h:i A', 'g:i A', 'h:i:s A', 'g:i:s A'] as $format) {
+                try {
+                    $parsed = Carbon::createFromFormat('!'.$format, strtoupper($value));
+                    if ($parsed && $parsed->format($format) === strtoupper($value)) {
+                        $normalized[$field] = $parsed->format('H:i');
+                        break;
+                    }
+                } catch (Throwable) {
+                    // Keep the invalid input unchanged for standard validation.
+                }
+            }
+        }
+        if ($normalized !== []) {
+            $request->merge($normalized);
+        }
+    }
+
+    public function store(Request $request): JsonResponse|RedirectResponse
+    {
+        $this->normalizeAttendanceTimes($request);
         $validated = $request->validate([
             'driver_name' => 'required|string|max:255',
-            'shift' => 'required|string|max:255',
-            'attendance_date' => 'required|date',
-            'time_in' => 'nullable',
-            'time_out' => 'nullable',
-            'status' => 'required|string|in:Present,Late,Absent,On Leave,On Duty',
+            'shift' => 'sometimes|nullable|string|in:Morning,Afternoon',
+            'attendance_date' => 'required|date_format:Y-m-d',
+            'time_in' => ['nullable', 'date_format:H:i'],
+            'time_out' => ['nullable', 'date_format:H:i'],
+            'status' => 'required|string|in:Present,Absent,On Leave,On Duty',
         ]);
 
         $driver = Driver::query()
@@ -89,14 +163,36 @@ class DriverAttendanceController extends Controller
             ->first();
 
         if (! $driver) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Select an existing driver from the Driver Master List.',
+                    'errors' => [
+                        'driver_name' => ['Select an existing driver from the Driver Master List.'],
+                    ],
+                ], 422);
+            }
+
             return back()->withInput()->with('error', 'Select an existing driver from the Driver Master List.');
+        }
+
+        if ($driver->employment_status !== 'Active') {
+            throw ValidationException::withMessages([
+                'driver_name' => 'Only active drivers can receive new attendance records.',
+            ]);
         }
 
         $validated['driver_id'] = $driver->driver_id;
         $validated['driver_name'] = $driver->driver_name;
-        $validated['shift'] = $driver->shift ?: $validated['shift'];
+        $validated['shift'] = 'Morning'; // Legacy column only; drivers are not shift-restricted.
+        $validated['time_out'] = null; // Drivers do not clock out.
 
-        $attendance = DriverAttendance::create($validated);
+        // Serialize attendance writes per master-list employee to protect the
+        // model's duplicate-date check against simultaneous requests.
+        $attendance = DB::transaction(function () use ($validated) {
+            Driver::query()->where('driver_id', $validated['driver_id'])->lockForUpdate()->firstOrFail();
+
+            return DriverAttendance::create($validated);
+        });
 
         $this->broadcastSystemDataUpdated(
             'Operation',
@@ -106,34 +202,70 @@ class DriverAttendanceController extends Controller
             'A driver attendance record was created.'
         );
 
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Driver attendance record created successfully.',
+                'attendance' => $attendance,
+            ]);
+        }
+
         return redirect()->route('driver-attendance')
             ->with('success', 'Driver attendance record created successfully.');
     }
 
-    public function update(Request $request, DriverAttendance $driverAttendance): RedirectResponse
+    public function update(Request $request, DriverAttendance $driverAttendance): JsonResponse|RedirectResponse
     {
+        $this->normalizeAttendanceTimes($request);
+        if ($driverAttendance->tripAssignments()->exists()) {
+            throw ValidationException::withMessages([
+                'attendance' => 'Attendance is locked while this employee has an active assignment. Update assignments through their owning module.',
+            ]);
+        }
+
         $validated = $request->validate([
-            'driver_name' => 'required|string|max:255',
-            'shift' => 'required|string|max:255',
-            'attendance_date' => 'required|date',
-            'time_in' => 'nullable',
-            'time_out' => 'nullable',
-            'status' => 'required|string|in:Present,Late,Absent,On Leave,On Duty',
+            'shift' => 'sometimes|nullable|string|in:Morning,Afternoon',
+            'attendance_date' => 'required|date_format:Y-m-d',
+            'time_in' => ['nullable', 'date_format:H:i'],
+            'time_out' => ['nullable', 'date_format:H:i'],
+            'status' => 'required|string|in:Present,Absent,On Leave,On Duty',
         ]);
 
+        // Never allow an attendance edit to reassign the record to another person.
         $driver = Driver::query()
-            ->where('driver_name', $validated['driver_name'])
+            ->where('driver_id', $driverAttendance->driver_id)
             ->first();
 
         if (! $driver) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Select an existing driver from the Driver Master List.',
+                    'errors' => [
+                        'driver_name' => ['Select an existing driver from the Driver Master List.'],
+                    ],
+                ], 422);
+            }
+
             return back()->withInput()->with('error', 'Select an existing driver from the Driver Master List.');
         }
 
         $validated['driver_id'] = $driver->driver_id;
         $validated['driver_name'] = $driver->driver_name;
-        $validated['shift'] = $driver->shift ?: $validated['shift'];
+        $validated['shift'] = 'Morning'; // Legacy column only; drivers are not shift-restricted.
+        $validated['time_out'] = null; // Drivers do not clock out.
 
-        $driverAttendance->update($validated);
+        if ($driverAttendance->tripAssignments()->exists()
+            && ($driverAttendance->attendance_date?->toDateString() !== $validated['attendance_date']
+                || in_array($validated['status'], ['Absent', 'On Leave'], true))) {
+            throw ValidationException::withMessages([
+                'attendance_date' => 'Assigned driver attendance cannot be moved to another date or marked unavailable.',
+            ]);
+        }
+
+        DB::transaction(function () use ($driverAttendance, $validated) {
+            Driver::query()->where('driver_id', $driverAttendance->driver_id)->lockForUpdate()->firstOrFail();
+            $driverAttendance->update($validated);
+        });
 
         $this->broadcastSystemDataUpdated(
             'Operation',
@@ -143,30 +275,50 @@ class DriverAttendanceController extends Controller
             'A driver attendance record was updated.'
         );
 
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Driver attendance record updated successfully.',
+                'attendance' => $driverAttendance,
+            ]);
+        }
+
         return redirect()->route('driver-attendance')
             ->with('success', 'Driver attendance record updated successfully.');
     }
 
-    public function destroy(DriverAttendance $driverAttendance): RedirectResponse
+    public function destroy(Request $request, DriverAttendance $driverAttendance): JsonResponse|RedirectResponse
     {
-        if ($driverAttendance->tripAssignments()->exists()) {
-            return redirect()->route('driver-attendance')
-                ->with('error', 'This attendance record cannot be deleted because it has a trip assignment.');
+        $deleted = DB::transaction(function () use ($driverAttendance): bool {
+            // Match assignment creation lock order: attendance first, then driver master.
+            $locked = DriverAttendance::query()->lockForUpdate()->findOrFail($driverAttendance->id);
+            Driver::query()->where('driver_id', $locked->driver_id)->lockForUpdate()->firstOrFail();
+            if ($locked->tripAssignments()->exists()) {
+                return false;
+            }
+            $locked->delete();
+
+            return true;
+        }, 5);
+
+        if (! $deleted) {
+            $message = 'This attendance record cannot be deleted because it has a trip assignment.';
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return redirect()->route('driver-attendance')->with('error', $message);
         }
 
-        $attendanceId = $driverAttendance->id;
-        $driverAttendance->delete();
-
         $this->broadcastSystemDataUpdated(
-            'Operation',
-            'Attendance',
-            'deleted',
-            $attendanceId,
+            'Operation', 'Attendance', 'deleted', $driverAttendance->id,
             'A driver attendance record was deleted.'
         );
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'Driver attendance record deleted successfully.']);
+        }
 
-        return redirect()->route('driver-attendance')
-            ->with('success', 'Driver attendance record deleted successfully.');
+        return redirect()->route('driver-attendance')->with('success', 'Driver attendance record deleted successfully.');
     }
 
     public function import(Request $request): RedirectResponse
@@ -191,6 +343,7 @@ class DriverAttendanceController extends Controller
 
             $header = array_map(function ($value) {
                 $value = preg_replace('/^\xEF\xBB\xBF/', '', trim((string) $value));
+
                 return strtolower($value);
             }, $header);
 
@@ -211,6 +364,7 @@ class DriverAttendanceController extends Controller
             while (($row = fgetcsv($handle)) !== false) {
                 if (count($row) !== count($header)) {
                     $skipped++;
+
                     continue;
                 }
 
@@ -219,6 +373,7 @@ class DriverAttendanceController extends Controller
 
                 if ($name === '') {
                     $skipped++;
+
                     continue;
                 }
 
@@ -226,12 +381,13 @@ class DriverAttendanceController extends Controller
 
                 if (! $driver) {
                     $skipped++;
+
                     continue;
                 }
 
                 try {
                     $status = trim($data['status'] ?? 'Present');
-                    if (! in_array($status, ['Present', 'Late', 'Absent', 'On Leave', 'On Duty'], true)) {
+                    if (! in_array($status, ['Present', 'Absent', 'On Leave', 'On Duty'], true)) {
                         $status = 'Present';
                     }
 
@@ -242,9 +398,9 @@ class DriverAttendanceController extends Controller
                         ],
                         [
                             'driver_name' => $driver->driver_name,
-                            'shift' => $driver->shift ?: trim($data['shift'] ?? 'Morning'),
+                            'shift' => 'Morning', // Legacy required column, not a driver assignment.
                             'time_in' => $this->parseCsvTime($data['time_in'] ?? null),
-                            'time_out' => $this->parseCsvTime($data['time_out'] ?? null),
+                            'time_out' => null, // Drivers do not clock out.
                             'status' => $status,
                         ]
                     );

@@ -22,12 +22,15 @@ class DailyDriverReport extends Model
         'bus_id',
         'trip_schedule_id',
         'trip_assignment_id',
+        'unscheduled_reason',
+        'route_deviation_reason',
         'trip_ticket',
         'from_location',
         'to_location',
         'departure_time',
         'arrival_time',
         'passengers',
+        'km',
         'encoded_by',
     ];
 
@@ -36,11 +39,18 @@ class DailyDriverReport extends Model
         'departure_time' => 'datetime:H:i',
         'arrival_time' => 'datetime:H:i',
         'passengers' => 'integer',
+        'km' => 'decimal:2',
     ];
 
     protected static function booted(): void
     {
         static::created(function (DailyDriverReport $report): void {
+            // An explicitly documented unscheduled service must not be
+            // silently attached to an unrelated trip by fallback matching.
+            if ($report->unscheduled_reason !== null) {
+                return;
+            }
+
             app(DailyDriverReportScheduleMatchService::class)
                 ->persistMatch($report);
         });
@@ -82,6 +92,11 @@ class DailyDriverReport extends Model
             TripAssignment::class,
             'trip_assignment_id'
         );
+    }
+
+    public function additionalTrips(): HasMany
+    {
+        return $this->hasMany(DailyDriverReportTripEntry::class, 'daily_driver_report_id')->orderBy('sequence');
     }
 
     public function incidents(): HasMany

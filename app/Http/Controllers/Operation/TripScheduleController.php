@@ -3,21 +3,42 @@
 namespace App\Http\Controllers\Operation;
 
 use App\Http\Controllers\Controller;
+use App\Models\Operation\IncidentReplacement;
+use App\Models\Operation\OperationClient;
 use App\Models\Operation\ShuttleRoute;
 use App\Models\Operation\TripSchedule;
+use App\Support\ClientTripTimes;
+use App\Support\TableSort;
+use App\Traits\SystemDataUpdateBroadcaster;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class TripScheduleController extends Controller
 {
+    use SystemDataUpdateBroadcaster;
+
+    private const MIN_ROUTE_DEPARTURE_INTERVAL_MINUTES = 15;
+
     public function index(Request $request): View
     {
         $query = TripSchedule::query()
-            ->with('shuttleRoute');
+            ->with([
+                'shuttleRoute',
+                'assignments.bus',
+                'assignments.driverAttendance',
+                'assignment.bus',
+            ])
+            ->withCount([
+                'dailyDriverReports',
+                'incidents',
+                'assignments',
+            ]);
 
         if ($request->filled('search')) {
             $search = trim((string) $request->input('search'));
@@ -37,11 +58,26 @@ class TripScheduleController extends Controller
             });
         }
 
+        // Trip Schedule opens on the current operational day by default.
+        // Explicit date selections continue to show historical/future trips.
+        $request->validate([
+            'trip_date' => ['sometimes', 'required', 'date_format:Y-m-d'],
+        ]);
+
         if ($request->filled('trip_date')) {
-            $query->whereDate(
-                'trip_date',
+            $request->session()->put(
+                'operation.selected_trip_date',
                 $request->input('trip_date')
             );
+        }
+
+        $selectedTripDate = $request->input('trip_date')
+            ?: $request->session()->get('operation.selected_trip_date')
+            ?: now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
+        // Schedule History is an all-dates audit by default; an explicit date
+        // filter still narrows it. Active planning keeps the selected date.
+        if ($request->input('tab') !== 'history' || $request->filled('trip_date')) {
+            $query->whereDate('trip_date', $selectedTripDate);
         }
 
         if (
@@ -54,6 +90,22 @@ class TripScheduleController extends Controller
             );
         }
 
+        $request->validate([
+            'direction' => ['sometimes', Rule::in(['all', 'Incoming', 'Outgoing'])],
+        ]);
+
+        if ($request->filled('direction') && $request->input('direction') !== 'all') {
+            $query->where('direction', $request->input('direction'));
+        }
+
+        $request->validate([
+            'tab' => ['sometimes', Rule::in(['active', 'history'])],
+        ]);
+        $historyTab = $request->input('tab') === 'history';
+        $query->whereIn('status', $historyTab
+            ? ['Completed', 'Delayed', 'Cancelled', 'Missed']
+            : ['Scheduled', 'Ready', 'Dispatched']);
+
         if (
             $request->filled('status')
             && $request->input('status') !== 'all'
@@ -64,11 +116,20 @@ class TripScheduleController extends Controller
             );
         }
 
-        $trips = $query
-            ->orderByDesc('trip_date')
-            ->orderBy('departure_time')
-            ->paginate(8)
-            ->withQueryString();
+        TableSort::apply($query, $request, ['departure_time' => 'departure_time', 'trip_code' => 'trip_code', 'trip_date' => 'trip_date', 'required_buses' => 'required_buses', 'status' => 'status'], $historyTab ? 'trip_date' : 'departure_time', $historyTab ? 'desc' : 'asc');
+        $trips = $query->get();
+
+        // Read-only reserve deployments: count actual replacement records linked to
+        // the filtered schedule rows. A reserve deployment does not increase required buses.
+        $reserveDeployedByTrip = IncidentReplacement::query()
+            ->whereNotNull('dispatched_at')
+            ->whereHas('incident', fn ($query) => $query
+                ->whereIn('trip_schedule_id', $trips->pluck('id'))
+                ->whereNull('deleted_at'))
+            ->with('incident:id,trip_schedule_id')
+            ->get()
+            ->groupBy(fn (IncidentReplacement $replacement) => $replacement->incident?->trip_schedule_id)
+            ->map(fn ($replacements) => $replacements->count());
 
         $activeRoutes = ShuttleRoute::query()
             ->where('status', 'Active')
@@ -80,325 +141,427 @@ class TripScheduleController extends Controller
                 'origin',
                 'destination',
                 'estimated_time_minutes',
+                'calculated_time_minutes',
             ]);
 
-        $reusableScheduleDates = TripSchedule::query()
-            ->selectRaw('DATE(trip_date) as schedule_date, COUNT(*) as trip_count')
-            ->where('status', '!=', 'Cancelled')
-            ->whereHas('shuttleRoute', fn ($routeQuery) => $routeQuery->where('status', 'Active'))
-            ->groupByRaw('DATE(trip_date)')
-            ->orderByDesc('schedule_date')
+        $today = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
+
+        $operationClients = OperationClient::query()
+            ->where('status', 'Active')
+            ->with('tripTimeConfigurations.slots')
+            ->orderBy('name')
             ->get();
 
-        $today = now()->toDateString();
+        $operationClientNames = $operationClients->pluck('name')->values();
 
-        $todayTrips = TripSchedule::query()
-            ->whereDate('trip_date', $today);
+        // Active client trip time configurations power the trip editor's
+        // configured slot selection. Disabled configurations are excluded.
+        $clientTripTimeConfigs = [];
 
-        $totalTripsToday = (clone $todayTrips)->count();
+        foreach ($operationClients as $operationClient) {
+            foreach ($operationClient->tripTimeConfigurations as $configuration) {
+                $clientTripTimeConfigs[ClientTripTimes::normalizeClientName($operationClient->name)][$configuration->category] = [
+                    'enabled' => (bool) $configuration->is_active,
+                    'start' => ClientTripTimes::inputTimeFromMinutes($configuration->startMinutes()),
+                    'end' => ClientTripTimes::inputTimeFromMinutes($configuration->endMinutes()),
+                    'slots' => array_map(
+                        ClientTripTimes::inputTimeFromMinutes(...),
+                        $configuration->enabledSlotMinutes()
+                    ),
+                ];
+            }
+        }
 
-        $assignedTrips = (clone $todayTrips)
-            ->where('assignment_status', 'Assigned')
+        $operationalTodayTrips = TripSchedule::query()
+            ->whereDate('trip_date', $today)
+            ->where('status', '!=', 'Cancelled');
+
+        $totalTripsToday = (clone $operationalTodayTrips)->count();
+
+        $assignedTrips = (clone $operationalTodayTrips)
+            ->where(function ($query) {
+                $query
+                    ->where('assignment_status', 'Assigned')
+                    ->orWhereHas('assignment');
+            })
             ->count();
 
-        $pendingAssignments = (clone $todayTrips)
+        $pendingAssignments = (clone $operationalTodayTrips)
             ->where('assignment_status', 'Unassigned')
+            ->whereDoesntHave('assignment')
+            ->where('status', 'Scheduled')
             ->count();
 
-        $activeRoutesUsed = (clone $todayTrips)
+        $activeRoutesUsed = (clone $operationalTodayTrips)
             ->distinct()
             ->count('shuttle_route_id');
+
+        // Summary cards reflect the selected operational date, not today's unrelated data.
+        $selectedDateTrips = TripSchedule::query()
+            ->whereDate('trip_date', $selectedTripDate)
+            ->where('status', '!=', 'Cancelled');
+
+        $scheduledServices = (clone $selectedDateTrips)->count();
+        $incomingServices = (clone $selectedDateTrips)->where('direction', 'Incoming')->count();
+        $outgoingServices = (clone $selectedDateTrips)->where('direction', 'Outgoing')->count();
+        $totalBusesRequired = (int) (clone $selectedDateTrips)->sum('required_buses');
 
         return view(
             'Operation.Scheduling_And_Dispatch.trip-schedule',
             compact(
                 'trips',
                 'activeRoutes',
-                'reusableScheduleDates',
                 'totalTripsToday',
                 'assignedTrips',
                 'pendingAssignments',
-                'activeRoutesUsed'
+                'activeRoutesUsed',
+                'selectedTripDate',
+                'scheduledServices',
+                'incomingServices',
+                'outgoingServices',
+                'totalBusesRequired',
+                'reserveDeployedByTrip',
+                'operationClientNames',
+                'clientTripTimeConfigs'
             )
         );
     }
 
     public function store(Request $request): RedirectResponse
     {
-        if ($request->input('schedule_action') === 'generate_daily') {
-            return $this->duplicateSchedule($request);
+        try {
+            $validated = $this->validateTrip($request);
+
+            $trip = DB::transaction(function () use ($validated): TripSchedule {
+                $route = ShuttleRoute::query()
+                    ->whereKey($validated['shuttle_route_id'])
+                    ->where('status', 'Active')
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $this->assertActiveTripClientLocked($validated['client_name'] ?? null);
+
+                $departure = $this->departureDateTime(
+                    $validated['trip_date'],
+                    $validated['departure_time']
+                );
+
+                $this->assertMinimumRouteDepartureInterval(
+                    $validated['trip_date'],
+                    $route,
+                    $departure,
+                    null,
+                    $validated['client_name'] ?? null,
+                    $validated['direction'] ?? null
+                );
+
+                $estimatedArrival = $this->resolveArrivalDateTime(
+                    $departure,
+                    $this->routeDurationMinutes($route)
+                );
+
+                $trip = TripSchedule::create([
+                    'trip_code' => 'TMP-'.Str::upper(Str::random(20)),
+                    'trip_date' => $validated['trip_date'],
+                    'shuttle_route_id' => $route->id,
+                    'client_name' => $validated['client_name'] ?? null,
+                    'direction' => $validated['direction'] ?? null,
+                    'required_buses' => $validated['required_buses'] ?? 1,
+                    'departure_time' => $departure->format('H:i:s'),
+                    'estimated_arrival_time' => $estimatedArrival->format('H:i:s'),
+                    'estimated_arrival_date' => $estimatedArrival->toDateString(),
+                    'shift' => $this->detectShift($departure),
+                    'assignment_status' => 'Unassigned',
+                    'status' => 'Scheduled',
+                    'notes' => $validated['notes'] ?? null,
+                    'created_by' => auth()->id(),
+                ]);
+
+                $trip->update([
+                    'trip_code' => $this->tripCodeFromId($trip->id),
+                ]);
+
+                return $trip;
+            });
+        } catch (ValidationException $exception) {
+            $this->rememberTripValidation($request, 'create');
+
+            throw $exception;
         }
 
-        $validated = $this->validateTrip($request);
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'created',
+            $trip->id,
+            "{$trip->trip_code} was added to Trip Schedule."
+        );
 
-        DB::transaction(function () use ($validated) {
-            $latestTrip = TripSchedule::query()
-                ->lockForUpdate()
-                ->orderByDesc('id')
-                ->first();
-
-            $nextNumber = $latestTrip
-                ? $latestTrip->id + 1
-                : 1;
-
-            $tripCode = 'T-' . str_pad(
-                (string) $nextNumber,
-                3,
-                '0',
-                STR_PAD_LEFT
-            );
-
-            $route = ShuttleRoute::query()
-                ->whereKey($validated['shuttle_route_id'])
-                ->where('status', 'Active')
-                ->firstOrFail();
-
-            $departure = Carbon::createFromFormat(
-                'H:i',
-                $validated['departure_time']
-            );
-
-            $estimatedArrival = $this->resolveArrivalTime(
-                $departure,
-                $validated['estimated_arrival_time'] ?? null,
-                $route->estimated_time_minutes
-            );
-
-            TripSchedule::create([
-                'trip_code' => $tripCode,
-                'trip_date' => $validated['trip_date'],
-                'shuttle_route_id' => $route->id,
-                'departure_time' => $departure->format('H:i:s'),
-                'estimated_arrival_time' => $estimatedArrival->format('H:i:s'),
-                'shift' => $this->detectShift($departure),
-                'assignment_status' => 'Unassigned',
-                'status' => 'Scheduled',
-                'notes' => $validated['notes'] ?? null,
-                'created_by' => auth()->id(),
-            ]);
-        });
+        // Show the date just created, including after leaving and returning.
+        $request->session()->put('operation.selected_trip_date', $validated['trip_date']);
 
         session()->flash(
             'success',
             'Trip schedule created successfully.'
         );
 
-        return new RedirectResponse('/operation/trip-schedule');
+        return $this->scheduleReturnRedirect($request);
     }
 
     public function update(
         Request $request,
         TripSchedule $tripSchedule
     ): RedirectResponse {
-        if (
-            in_array(
-                $tripSchedule->status,
-                ['Dispatched', 'Completed'],
-                true
-            )
-        ) {
+        if (! $this->tripCanBeEdited($tripSchedule)) {
             session()->flash(
                 'error',
-                'Dispatched or completed trips can no longer be edited.'
+                'Only unassigned Scheduled/Cancelled trips without operational history can be edited.'
             );
 
-            return new RedirectResponse('/operation/trip-schedule');
+            return $this->scheduleReturnRedirect($request);
         }
 
-        $validated = $this->validateTrip(
-            $request,
-            $tripSchedule
+        try {
+            $validated = $this->validateTrip(
+                $request,
+                $tripSchedule
+            );
+
+            $updatedTrip = DB::transaction(
+                function () use ($validated, $tripSchedule): TripSchedule {
+                    $route = ShuttleRoute::query()
+                        ->whereKey($validated['shuttle_route_id'])
+                        ->where('status', 'Active')
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    $lockedTrip = TripSchedule::query()
+                        ->whereKey($tripSchedule->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    $this->assertEditableTripState($lockedTrip);
+
+                    $departure = $this->departureDateTime(
+                        $validated['trip_date'],
+                        $validated['departure_time']
+                    );
+
+                    $effectiveClientName = filled($validated['client_name'] ?? null)
+                        ? $validated['client_name']
+                        : $lockedTrip->client_name;
+
+                    // Recheck client status while holding the client row lock.
+                    // Client deactivation takes the same lock.
+                    if ($validated['status'] !== 'Cancelled') {
+                        $this->assertActiveTripClientLocked($effectiveClientName);
+                    }
+
+                    if ($validated['status'] !== 'Cancelled') {
+                        $this->assertMinimumRouteDepartureInterval(
+                            $validated['trip_date'],
+                            $route,
+                            $departure,
+                            $lockedTrip->id,
+                            $effectiveClientName,
+                            $validated['direction'] ?? $lockedTrip->direction
+                        );
+                    }
+
+                    $estimatedArrival = $this->resolveArrivalDateTime(
+                        $departure,
+                        $this->routeDurationMinutes($route)
+                    );
+
+                    $newRequiredBuses = max(1, (int) ($validated['required_buses'] ?? $lockedTrip->required_buses ?? 1));
+                    $assignedCount = $lockedTrip->assignments()->count();
+
+                    if ($newRequiredBuses < $assignedCount) {
+                        throw ValidationException::withMessages([
+                            'required_buses' => "Required buses cannot be reduced below the {$assignedCount} existing assigned bus(es). Remove assignments first.",
+                        ]);
+                    }
+
+                    $lockedTrip->update([
+                        'trip_date' => $validated['trip_date'],
+                        'shuttle_route_id' => $route->id,
+                        'client_name' => filled($validated['client_name'] ?? null)
+                            ? $validated['client_name']
+                            : $lockedTrip->client_name,
+                        'direction' => $validated['direction'] ?? $lockedTrip->direction,
+                        'required_buses' => $newRequiredBuses,
+                        'departure_time' => $departure->format('H:i:s'),
+                        'estimated_arrival_time' => $estimatedArrival->format('H:i:s'),
+                        'estimated_arrival_date' => $estimatedArrival->toDateString(),
+                        'shift' => $this->detectShift($departure),
+                        'status' => $validated['status'],
+                        'notes' => $validated['notes'] ?? null,
+                    ]);
+
+                    $lockedTrip->syncAssignmentStatus();
+
+                    return $lockedTrip;
+                }
+            );
+        } catch (ValidationException $exception) {
+            if (! array_key_exists('trip_schedule', $exception->errors())) {
+                $this->rememberTripValidation(
+                    $request,
+                    'edit',
+                    $tripSchedule->id,
+                    $tripSchedule->trip_code
+                );
+            }
+
+            throw $exception;
+        }
+
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'updated',
+            $updatedTrip->id,
+            "{$updatedTrip->trip_code} was updated in Trip Schedule."
         );
-
-        $route = ShuttleRoute::query()
-            ->whereKey($validated['shuttle_route_id'])
-            ->where('status', 'Active')
-            ->firstOrFail();
-
-        $departure = Carbon::createFromFormat(
-            'H:i',
-            $validated['departure_time']
-        );
-
-        $estimatedArrival = $this->resolveArrivalTime(
-            $departure,
-            $validated['estimated_arrival_time'] ?? null,
-            $route->estimated_time_minutes
-        );
-
-        $tripSchedule->update([
-            'trip_date' => $validated['trip_date'],
-            'shuttle_route_id' => $route->id,
-            'departure_time' => $departure->format('H:i:s'),
-            'estimated_arrival_time' => $estimatedArrival->format('H:i:s'),
-            'shift' => $this->detectShift($departure),
-            'status' => $validated['status'],
-            'notes' => $validated['notes'] ?? null,
-        ]);
 
         session()->flash(
             'success',
             'Trip schedule updated successfully.'
         );
 
-        return new RedirectResponse('/operation/trip-schedule');
+        return $this->scheduleReturnRedirect($request);
     }
 
     public function destroy(
+        Request $request,
         TripSchedule $tripSchedule
     ): RedirectResponse {
-        if (
-            ! in_array(
-                $tripSchedule->status,
-                ['Scheduled', 'Cancelled'],
-                true
-            )
-        ) {
-            session()->flash(
-                'error',
-                'Only scheduled or cancelled trips may be deleted.'
-            );
+        $deleteError = DB::transaction(
+            function () use ($tripSchedule): ?string {
+                $lockedTrip = TripSchedule::query()
+                    ->whereKey($tripSchedule->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-            return new RedirectResponse('/operation/trip-schedule');
+                $lockedTrip->loadMissing(['assignments', 'assignment']);
+                $lockedTrip->loadCount([
+                    'dailyDriverReports',
+                    'incidents',
+                ]);
+
+                if (
+                    ! in_array(
+                        $lockedTrip->status,
+                        ['Scheduled', 'Cancelled'],
+                        true
+                    )
+                ) {
+                    return 'Only Scheduled or Cancelled trips may be deleted.';
+                }
+
+                if ($lockedTrip->hasDeparted()) {
+                    return 'Departed or historical trips cannot be deleted.';
+                }
+
+                if (
+                    ! in_array($lockedTrip->assignment_status, ['Unassigned', null], true)
+                    || $lockedTrip->assignments()->exists()
+                    || $lockedTrip->assignment !== null
+                ) {
+                    return 'Remove all driver and bus assignments before deleting this trip.';
+                }
+
+                if (
+                    $lockedTrip->daily_driver_reports_count > 0
+                    || $lockedTrip->incidents_count > 0
+                ) {
+                    return 'This trip already has operational history and cannot be deleted. Cancel it instead.';
+                }
+
+                $lockedTrip->delete();
+
+                return null;
+            }
+        );
+
+        if ($deleteError !== null) {
+            session()->flash('error', $deleteError);
+
+            return $this->scheduleReturnRedirect($request);
         }
 
-        if ($tripSchedule->assignment_status === 'Assigned') {
-            session()->flash(
-                'error',
-                'Remove the driver and bus assignment before deleting this trip.'
-            );
-
-            return new RedirectResponse('/operation/trip-schedule');
-        }
-
-        $tripSchedule->delete();
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'deleted',
+            $tripSchedule->id,
+            "{$tripSchedule->trip_code} was removed from Trip Schedule."
+        );
 
         session()->flash(
             'success',
             'Trip schedule deleted successfully.'
         );
 
-        return new RedirectResponse('/operation/trip-schedule');
+        return $this->scheduleReturnRedirect($request);
     }
 
-    private function duplicateSchedule(Request $request): RedirectResponse
+    private function scheduleReturnRedirect(Request $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'source_date' => ['required', 'date'],
-            'target_date' => ['required', 'date'],
+        $context = $request->validate([
+            'return_trip_date' => ['sometimes', 'required', 'date_format:Y-m-d'],
+            'return_search' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'return_status' => ['sometimes', Rule::in(['all', 'Scheduled', 'Ready', 'Dispatched', 'Completed', 'Cancelled'])],
         ]);
 
-        $targetDate = Carbon::parse($validated['target_date'])->toDateString();
-        $sourceDate = Carbon::parse($validated['source_date'])->toDateString();
+        $filters = array_filter([
+            'trip_date' => $context['return_trip_date'] ?? null,
+            'search' => $context['return_search'] ?? null,
+            'status' => $context['return_status'] ?? null,
+        ], fn ($value) => $value !== null && $value !== '');
 
-        if ($sourceDate === $targetDate) {
-            return redirect()
-                ->to(route('trip-schedule', ['schedule_tool' => 'generate'], false))
-                ->withInput()
-                ->with('error', 'Source and target dates must be different.');
+        return new RedirectResponse('/operation/trip-schedule'
+            .($filters ? '?'.http_build_query($filters) : ''));
+    }
+
+    private function assertActiveTripClientLocked(?string $name): void
+    {
+        if (! filled($name)) {
+            return;
         }
 
-        $sourceTrips = TripSchedule::query()
-            ->with('shuttleRoute')
-            ->whereDate('trip_date', $sourceDate)
-            ->where('status', '!=', 'Cancelled')
-            ->whereHas('shuttleRoute', fn ($query) => $query->where('status', 'Active'))
-            ->orderBy('departure_time')
-            ->get();
+        $client = OperationClient::query()
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($name))])
+            ->lockForUpdate()
+            ->first();
 
-        if ($sourceTrips->isEmpty()) {
-            return redirect()
-                ->to(route('trip-schedule', ['schedule_tool' => 'generate'], false))
-                ->withInput()
-                ->with('error', 'No reusable trips were found on the selected source date.');
+        if ($client && $client->status !== 'Active') {
+            throw ValidationException::withMessages([
+                'client_name' => 'This client is inactive and cannot be used for new trip scheduling.',
+            ]);
         }
-
-        $created = 0;
-        $skipped = 0;
-
-        DB::transaction(function () use (
-            $sourceTrips,
-            $targetDate,
-            &$created,
-            &$skipped
-        ): void {
-            $latestTrip = TripSchedule::query()
-                ->lockForUpdate()
-                ->orderByDesc('id')
-                ->first();
-
-            $nextNumber = $latestTrip
-                ? $latestTrip->id + 1
-                : 1;
-
-            foreach ($sourceTrips as $sourceTrip) {
-                $duplicateExists = TripSchedule::query()
-                    ->whereDate('trip_date', $targetDate)
-                    ->where('shuttle_route_id', $sourceTrip->shuttle_route_id)
-                    ->where('departure_time', $sourceTrip->departure_time)
-                    ->exists();
-
-                if ($duplicateExists) {
-                    $skipped++;
-                    continue;
-                }
-
-                $tripCode = 'T-' . str_pad(
-                    (string) $nextNumber,
-                    3,
-                    '0',
-                    STR_PAD_LEFT
-                );
-
-                TripSchedule::create([
-                    'trip_code' => $tripCode,
-                    'trip_date' => $targetDate,
-                    'shuttle_route_id' => $sourceTrip->shuttle_route_id,
-                    'departure_time' => $sourceTrip->departure_time,
-                    'estimated_arrival_time' => $sourceTrip->estimated_arrival_time,
-                    'shift' => $sourceTrip->shift,
-                    'assignment_status' => 'Unassigned',
-                    'status' => 'Scheduled',
-                    'notes' => $sourceTrip->notes,
-                    'created_by' => auth()->id(),
-                ]);
-
-                $created++;
-                $nextNumber++;
-            }
-        });
-
-        if ($created === 0) {
-            return redirect()
-                ->to(route('trip-schedule', ['trip_date' => $targetDate], false))
-                ->with(
-                    'error',
-                    "No new trips were created. {$skipped} matching trip(s) already exist on the target date."
-                );
-        }
-
-        $message = "{$created} trip(s) created for "
-            . Carbon::parse($targetDate)->format('M d, Y')
-            . '.';
-
-        if ($skipped > 0) {
-            $message .= " {$skipped} duplicate trip(s) were skipped.";
-        }
-
-        return redirect()
-            ->to(route('trip-schedule', ['trip_date' => $targetDate], false))
-            ->with('success', $message);
     }
 
     private function validateTrip(
         Request $request,
         ?TripSchedule $tripSchedule = null
     ): array {
-        return $request->validate([
-            'trip_date' => [
-                'required',
-                'date',
-            ],
+        $allowsHistoricalCorrection = $tripSchedule !== null
+            && $tripSchedule->hasDeparted()
+            && $this->tripCanBeEdited($tripSchedule);
+
+        $tripDateRules = [
+            'required',
+            'date',
+        ];
+
+        if (! $allowsHistoricalCorrection) {
+            $tripDateRules[] = 'after_or_equal:'
+                .now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
+        }
+
+        $rules = [
+            'trip_date' => $tripDateRules,
             'shuttle_route_id' => [
                 'required',
                 'integer',
@@ -409,67 +572,270 @@ class TripScheduleController extends Controller
                 'required',
                 'date_format:H:i',
             ],
-            'estimated_arrival_time' => [
-                'nullable',
-                'date_format:H:i',
-            ],
-            'status' => [
-                'required',
-                Rule::in([
-                    'Scheduled',
-                    'Cancelled',
-                ]),
-            ],
+            'client_name' => ['nullable', 'string', 'max:255'],
+            'direction' => [$tripSchedule === null ? 'required' : 'nullable', Rule::in(['Incoming', 'Outgoing'])],
+            'required_buses' => ['sometimes', 'integer', 'min:1', 'max:30'],
             'notes' => [
                 'nullable',
                 'string',
                 'max:2000',
             ],
+        ];
+
+        if ($tripSchedule !== null) {
+            $rules['status'] = [
+                'required',
+                Rule::in([
+                    'Scheduled',
+                    'Cancelled',
+                ]),
+            ];
+        }
+
+        $validated = $request->validate($rules);
+
+        $requestedDeparture = $this->departureDateTime(
+            $validated['trip_date'],
+            $validated['departure_time']
+        );
+
+        if (
+            $requestedDeparture->lt(now(config('app.business_timezone', 'Asia/Manila'))->startOfMinute())
+            && ! $allowsHistoricalCorrection
+        ) {
+            throw ValidationException::withMessages([
+                'departure_time' => 'Trip departure must be the current time or a future time.',
+            ]);
+        }
+
+        $effectiveClientName = filled($validated['client_name'] ?? null)
+            ? $validated['client_name']
+            : $tripSchedule?->client_name;
+
+        $effectiveDirection = $validated['direction']
+            ?? $tripSchedule?->direction;
+
+        // Existing inactive clients cannot receive new or rescheduled services.
+        // Preserve historical corrections that do not change the client.
+        if (filled($effectiveClientName) && (
+            $tripSchedule === null
+            || mb_strtolower(trim((string) $tripSchedule->client_name)) !== mb_strtolower(trim((string) $effectiveClientName))
+            || $validated['trip_date'] !== $tripSchedule->trip_date?->format('Y-m-d')
+            || $validated['departure_time'] !== substr((string) $tripSchedule->departure_time, 0, 5)
+        )) {
+            $inactiveClient = OperationClient::query()
+                ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($effectiveClientName))])
+                ->where('status', 'Inactive')
+                ->exists();
+
+            if ($inactiveClient) {
+                throw ValidationException::withMessages([
+                    'client_name' => 'This client is inactive and cannot be used for new trip scheduling.',
+                ]);
+            }
+        }
+
+        ClientTripTimes::assertTripDepartureAllowed(
+            $effectiveClientName,
+            $effectiveDirection,
+            $validated['departure_time']
+        );
+
+        return $validated;
+    }
+
+    private function assertMinimumRouteDepartureInterval(
+        string $tripDate,
+        ShuttleRoute $route,
+        Carbon $departure,
+        ?int $ignoreTripId = null,
+        ?string $clientName = null,
+        ?string $direction = null
+    ): void {
+        $conflictingTrip = $this->findRouteDepartureConflict(
+            $tripDate,
+            $route,
+            $departure,
+            $ignoreTripId,
+            $clientName,
+            $direction
+        );
+
+        if ($conflictingTrip === null) {
+            return;
+        }
+
+        $existingDeparture = Carbon::parse(
+            $conflictingTrip->departure_time
+        );
+
+        $differenceMinutes = abs(
+            $this->minutesFromMidnight($existingDeparture)
+            - $this->minutesFromMidnight($departure)
+        );
+
+        if ($differenceMinutes === 0) {
+            throw ValidationException::withMessages([
+                'departure_time' => sprintf(
+                    'Duplicate trip: %s is already scheduled on %s at %s.',
+                    $route->route_code,
+                    Carbon::parse($tripDate)->format('M d, Y'),
+                    $departure->format('g:i A')
+                ),
+            ]);
+        }
+
+        throw ValidationException::withMessages([
+            'departure_time' => sprintf(
+                'Departure too close: %s already has a trip at %s. Keep at least %d minutes between departures for the same route.',
+                $route->route_code,
+                $existingDeparture->format('g:i A'),
+                self::MIN_ROUTE_DEPARTURE_INTERVAL_MINUTES
+            ),
         ]);
     }
 
-    private function resolveArrivalTime(
+    private function findRouteDepartureConflict(
+        string $tripDate,
+        ShuttleRoute $route,
         Carbon $departure,
-        ?string $manualArrival,
-        mixed $routeDuration
-    ): Carbon {
-        if ($manualArrival) {
-            $arrival = Carbon::createFromFormat(
-                'H:i',
-                $manualArrival
-            );
+        ?int $ignoreTripId = null,
+        ?string $clientName = null,
+        ?string $direction = null
+    ): ?TripSchedule {
+        $query = TripSchedule::query()
+            ->whereDate('trip_date', $tripDate)
+            ->where('shuttle_route_id', $route->id)
+            ->where('status', '!=', 'Cancelled')
+            ->lockForUpdate();
 
-            if ($arrival->lessThanOrEqualTo($departure)) {
-                $arrival->addDay();
-            }
-
-            return $arrival;
+        if ($ignoreTripId !== null) {
+            $query->where('id', '!=', $ignoreTripId);
         }
 
-        $durationMinutes = max(
-            1,
-            (int) ($routeDuration ?: 60)
+        $departureMinutes = $this->minutesFromMidnight(
+            $departure
         );
+        $normalizedClient = mb_strtolower(trim((string) ($clientName ?? '')));
 
+        return $query
+            ->get([
+                'id',
+                'departure_time',
+                'client_name',
+                'direction',
+            ])
+            ->first(
+                function (TripSchedule $trip) use ($departureMinutes, $normalizedClient, $direction): bool {
+                    $existingClient = mb_strtolower(trim((string) ($trip->client_name ?? '')));
+                    if ($existingClient !== $normalizedClient || $trip->direction !== $direction) {
+                        return false;
+                    }
+
+                    $existingDeparture = Carbon::parse(
+                        $trip->departure_time
+                    );
+
+                    $differenceMinutes = abs(
+                        $this->minutesFromMidnight($existingDeparture)
+                        - $departureMinutes
+                    );
+
+                    return $differenceMinutes
+                        < self::MIN_ROUTE_DEPARTURE_INTERVAL_MINUTES;
+                }
+            );
+    }
+
+    private function assertEditableTripState(
+        TripSchedule $tripSchedule
+    ): void {
+        if (! $this->tripCanBeEdited($tripSchedule)) {
+            throw ValidationException::withMessages([
+                'trip_schedule' => 'This trip is no longer editable because it is assigned, dispatched, completed, or already has operational history.',
+            ]);
+        }
+    }
+
+    private function tripCanBeEdited(
+        TripSchedule $tripSchedule
+    ): bool {
+        return $tripSchedule->canBeManagedFromSchedule();
+    }
+
+    private function rememberTripValidation(
+        Request $request,
+        string $mode,
+        ?int $tripId = null,
+        ?string $tripCode = null
+    ): void {
+        session()->flash('trip_validation_mode', $mode);
+        session()->flash('trip_validation_id', $tripId);
+        session()->flash('trip_validation_code', $tripCode);
+        session()->flashInput(
+            $request->except([
+                '_token',
+                '_method',
+            ])
+        );
+    }
+
+    private function departureDateTime(
+        string $tripDate,
+        string $departureTime
+    ): Carbon {
+        return Carbon::createFromFormat(
+            'Y-m-d H:i',
+            "{$tripDate} {$departureTime}",
+            config('app.business_timezone', 'Asia/Manila')
+        );
+    }
+
+    private function resolveArrivalDateTime(
+        Carbon $departure,
+        int $routeDurationMinutes
+    ): Carbon {
         return $departure
             ->copy()
-            ->addMinutes($durationMinutes);
+            ->addMinutes(
+                max(1, $routeDurationMinutes)
+            );
+    }
+
+    private function routeDurationMinutes(
+        ShuttleRoute $route
+    ): int {
+        return max(
+            1,
+            (int) (
+                $route->calculated_time_minutes
+                ?: $route->estimated_time_minutes
+                ?: 60
+            )
+        );
+    }
+
+    private function minutesFromMidnight(
+        Carbon $time
+    ): int {
+        return (
+            ((int) $time->format('H')) * 60
+        ) + (int) $time->format('i');
+    }
+
+    private function tripCodeFromId(
+        int $tripId
+    ): string {
+        return 'T-'.str_pad(
+            (string) $tripId,
+            3,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     private function detectShift(Carbon $departure): string
     {
-        $minutes = (
-            ((int) $departure->format('H')) * 60
-        ) + (int) $departure->format('i');
-
-        if ($minutes >= 240 && $minutes < 720) {
-            return 'Morning';
-        }
-
-        if ($minutes >= 720 && $minutes < 1080) {
-            return 'Afternoon';
-        }
-
-        return 'Night';
+        return TripSchedule::shiftForDeparture($departure);
     }
 }

@@ -4,24 +4,51 @@ namespace App\Http\Controllers\Operation;
 
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\Bus;
+use App\Models\Maintenance\JobOrder;
+use App\Models\Operation\Driver;
 use App\Models\Operation\DriverAttendance;
 use App\Models\Operation\TripAssignment;
 use App\Models\Operation\TripSchedule;
+use App\Support\TableSort;
+use App\Traits\SystemDataUpdateBroadcaster;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class TripAssignmentController extends Controller
 {
-    public function index(Request $request): View
+    use SystemDataUpdateBroadcaster;
+
+    public function index(Request $request): View|RedirectResponse
     {
         $query = TripSchedule::query()
             ->with([
                 'shuttleRoute',
+                'externalRentals',
+                'incidents' => fn ($incidentQuery) => $incidentQuery->where('incident_type', 'Bus Breakdown')->with('replacement'),
+                'assignments.bus',
+                'assignments.driverAttendance',
+                'assignments.reserveApproval',
+                'slotDecisions' => fn ($decisionQuery) => $decisionQuery
+                    ->where('status', 'Pending')
+                    ->orderBy('slot_number'),
+                'assignments' => fn ($assignmentQuery) => $assignmentQuery
+                    ->withCount(['dailyDriverReports', 'incidents']),
                 'assignment.bus',
                 'assignment.driverAttendance',
+                'assignment.reserveApproval',
+                'assignment' => fn ($assignmentQuery) => $assignmentQuery
+                    ->withCount(['dailyDriverReports', 'incidents']),
+            ])
+            ->withCount([
+                'dailyDriverReports',
+                'incidents',
+                'assignments',
             ]);
 
         if ($request->filled('search')) {
@@ -37,7 +64,7 @@ class TripAssignmentController extends Controller
                             ->where('route_code', 'like', "%{$search}%")
                             ->orWhere('route_name', 'like', "%{$search}%");
                     })
-                    ->orWhereHas('assignment', function ($assignmentQuery) use ($search) {
+                    ->orWhereHas('assignments', function ($assignmentQuery) use ($search) {
                         $assignmentQuery
                             ->where('driver_name', 'like', "%{$search}%")
                             ->orWhereHas('bus', function ($busQuery) use ($search) {
@@ -47,11 +74,43 @@ class TripAssignmentController extends Controller
             });
         }
 
+        $request->validate([
+            'trip_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
         if ($request->filled('trip_date')) {
-            $query->whereDate(
-                'trip_date',
+            $request->session()->put(
+                'operation.selected_trip_date',
                 $request->input('trip_date')
             );
+        }
+
+        $selectedTripDate = $request->input('trip_date')
+            ?: $request->session()->get('operation.selected_trip_date')
+            ?: now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
+        // Historical assignments now live exclusively in Trip History.
+        if ($request->query('tab') === 'history') {
+            return redirect()->route('trip-records', ['view' => 'assignments']);
+        }
+
+        $query->whereDate('trip_date', $selectedTripDate);
+        $nowTimestamp = now(config('app.business_timezone', 'Asia/Manila'))->format('Y-m-d H:i:s');
+        $driver = DB::connection()->getDriverName();
+        $endExpression = $driver === 'sqlite'
+            ? "CASE WHEN estimated_arrival_date IS NOT NULL THEN datetime(estimated_arrival_date || ' ' || estimated_arrival_time) ELSE datetime(trip_date || ' ' || estimated_arrival_time, CASE WHEN time(estimated_arrival_time) <= time(departure_time) THEN '+1 day' ELSE '+0 day' END) END"
+            : "CASE WHEN estimated_arrival_date IS NOT NULL THEN TIMESTAMP(estimated_arrival_date, estimated_arrival_time) ELSE DATE_ADD(TIMESTAMP(trip_date, estimated_arrival_time), INTERVAL IF(estimated_arrival_time <= departure_time, 1, 0) DAY) END";
+        // Keep assigned trips visible while awaiting physical DDRs, even after ETA.
+        // ETA is only a planning estimate and must never retire an assignment.
+        // Historical Completed/Cancelled/Missed trips remain in Trip Records.
+        if ($request->input('status') !== 'Missed') {
+            $query->whereNotIn('status', ['Completed', 'Cancelled', 'Missed'])
+                ->where(function ($active) use ($endExpression, $nowTimestamp): void {
+                    $active->whereRaw("($endExpression) > ?", [$nowTimestamp])
+                        ->orWhere(function ($awaitingDdr): void {
+                            $awaitingDdr->whereIn('status', ['Ready', 'Dispatched', 'Pending DDR', 'Delayed'])
+                                ->whereHas('assignments');
+                        });
+                });
         }
 
         if (
@@ -60,58 +119,93 @@ class TripAssignmentController extends Controller
         ) {
             $status = $request->input('status');
 
-            if (in_array($status, ['Assigned', 'Unassigned'], true)) {
-                $query->where('assignment_status', $status);
+            if (in_array($status, ['Assigned', 'Partially Assigned', 'Unassigned'], true)) {
+                $query
+                    ->where('assignment_status', $status)
+                    ->whereNotIn('status', ['Cancelled']);
+            } elseif ($status === 'Missed') {
+                $now = now(config('app.business_timezone', 'Asia/Manila'))
+                    ->startOfMinute();
+
+                $query->where(function ($missedQuery) use ($now): void {
+                    $missedQuery->where('status', 'Missed')
+                        ->orWhere(function ($overdue) use ($now): void {
+                            $overdue->where('assignment_status', 'Unassigned')
+                                ->where('status', 'Scheduled')
+                                ->where(function ($dateQuery) use ($now): void {
+                                    $dateQuery
+                                        ->whereDate('trip_date', '<', $now->toDateString())
+                                        ->orWhere(function ($sameDay) use ($now): void {
+                                            $sameDay->whereDate('trip_date', $now->toDateString())
+                                                ->whereTime('departure_time', '<', $now->format('H:i:s'));
+                                        });
+                                });
+                        });
+                });
             } else {
                 $query->where('status', $status);
             }
         }
 
+        TableSort::apply($query, $request, ['departure_time' => 'departure_time', 'trip_code' => 'trip_code', 'status' => 'status'], 'departure_time');
         $trips = $query
-            ->orderByDesc('trip_date')
-            ->orderBy('departure_time')
             ->paginate(10, ['*'], 'trip_page')
             ->withQueryString();
 
-        $today = now()->toDateString();
-
-        $scheduledTripsToday = TripSchedule::query()
-            ->whereDate('trip_date', $today)
+        $scheduledTripsForDate = TripSchedule::query()
+            ->whereDate('trip_date', $selectedTripDate)
+            ->whereIn('status', ['Scheduled', 'Ready'])
+            ->whereRaw("($endExpression) > ?", [$nowTimestamp])
             ->count();
 
         $pendingAssignments = TripSchedule::query()
-            ->whereDate('trip_date', $today)
-            ->where('assignment_status', 'Unassigned')
+            ->notDeparted()
+            ->whereDate('trip_date', $selectedTripDate)
+            ->whereIn('status', ['Scheduled', 'Ready'])
+            ->where('assignment_status', '!=', 'Assigned')
+            ->whereHas(
+                'shuttleRoute',
+                fn ($query) => $query->where(
+                    'status',
+                    'Active'
+                )
+            )
             ->count();
 
-        $driverOptions = DriverAttendance::query()
-            ->whereDate('attendance_date', $today)
-            ->whereIn('status', ['Present', 'Late'])
-            ->orderBy('driver_name')
-            ->get();
-
-        $busOptions = Bus::query()
-            ->where('status', 'Active')
-            ->orderBy('bus_no')
-            ->get();
-
-        $availableDrivers = DriverAttendance::query()
-            ->whereDate('attendance_date', $today)
-            ->whereIn('status', ['Present', 'Late'])
+        // Attendance is confirmed after DDR submission, not before scheduling.
+        $availableDrivers = Driver::query()
+            ->with('authorizedBuses')
+            ->where('employment_status', 'Active')
+            ->where(function ($licenseQuery) use ($selectedTripDate): void {
+                $licenseQuery->whereNull('license_expiration')
+                    ->orWhereDate('license_expiration', '>=', $selectedTripDate);
+            })
             ->orderBy('driver_name')
             ->paginate(10, ['*'], 'driver_page')
             ->withQueryString();
 
         $availableBuses = Bus::query()
             ->where('status', 'Active')
+            ->where('fleet_purpose', 'Regular')
+            ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
             ->orderBy('bus_no')
             ->paginate(10, ['*'], 'bus_page')
             ->withQueryString();
 
         $unassignedTrips = TripSchedule::query()
-            ->with('shuttleRoute')
-            ->where('assignment_status', 'Unassigned')
-            ->whereNotIn('status', ['Cancelled', 'Completed', 'Dispatched'])
+            ->with(['shuttleRoute', 'assignments.bus', 'assignments.driverAttendance'])
+            ->withCount('assignments')
+            ->notDeparted()
+            ->whereDate('trip_date', $selectedTripDate)
+            ->whereIn('status', ['Scheduled', 'Ready'])
+            ->where('assignment_status', '!=', 'Assigned')
+            ->whereHas(
+                'shuttleRoute',
+                fn ($query) => $query->where(
+                    'status',
+                    'Active'
+                )
+            )
             ->orderBy('trip_date')
             ->orderBy('departure_time')
             ->get();
@@ -120,160 +214,616 @@ class TripAssignmentController extends Controller
             'Operation.Scheduling_And_Dispatch.driver-bus-assignment',
             compact(
                 'trips',
-                'scheduledTripsToday',
+                'scheduledTripsForDate',
                 'pendingAssignments',
                 'availableDrivers',
                 'availableBuses',
-                'driverOptions',
-                'busOptions',
-                'unassignedTrips'
+                'unassignedTrips',
+                'selectedTripDate'
             )
         );
+    }
+
+    /**
+     * Print saved assignments for a selected trip date, without modifying records.
+     */
+    public function printSheet(Request $request): View
+    {
+        $validated = $request->validate([
+            'trip_date' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        $selectedTripDate = $validated['trip_date'];
+        $assignments = TripAssignment::query()
+            ->with(['bus', 'reserveApproval', 'incidents.replacement', 'tripSchedule.shuttleRoute'])
+            ->whereHas('tripSchedule', fn ($query) => $query->whereDate('trip_date', $selectedTripDate))
+            ->orderBy('trip_schedule_id')
+            ->orderBy('id')
+            ->get()
+            ->sortBy(fn ($assignment) => $assignment->tripSchedule->departure_time.'|'.str_pad((string) $assignment->trip_schedule_id, 10, '0', STR_PAD_LEFT).'|'.str_pad((string) $assignment->id, 10, '0', STR_PAD_LEFT))
+            ->values();
+
+        $slotNumbers = [];
+        foreach ($assignments->groupBy('trip_schedule_id') as $group) {
+            foreach ($group->values() as $index => $assignment) {
+                $slotNumbers[$assignment->id] = $index + 1;
+            }
+        }
+
+        $externalAssignments = \App\Models\Operation\ExternalBusRental::query()
+            ->with('tripSchedule.shuttleRoute')
+            ->where('status', 'Assigned')
+            ->whereHas('tripSchedule', fn ($query) => $query->whereDate('trip_date', $selectedTripDate))
+            ->get();
+
+        return view('Operation.Scheduling_And_Dispatch.assignment-print', compact(
+            'assignments',
+            'externalAssignments',
+            'selectedTripDate',
+            'slotNumbers'
+        ));
+    }
+
+    public function availability(Request $request, TripSchedule $tripSchedule): JsonResponse
+    {
+        if (
+            $tripSchedule->hasDeparted()
+            || ! in_array($tripSchedule->status, ['Scheduled', 'Ready'], true)
+        ) {
+            throw ValidationException::withMessages([
+                'trip_schedule_id' => 'This trip is not available for assignment.',
+            ]);
+        }
+
+        $tripSchedule->loadMissing('shuttleRoute');
+        $this->assertRouteIsActive($tripSchedule);
+
+        $ignoreAssignmentId = $request->integer('assignment_id');
+
+        $assignedToThisTrip = $tripSchedule->assignments()
+            ->when($ignoreAssignmentId, fn ($q) => $q->where('id', '!=', $ignoreAssignmentId))
+            ->get();
+
+        if (! $ignoreAssignmentId && $assignedToThisTrip->count() >= max(1, (int) ($tripSchedule->required_buses ?? 1))) {
+            throw ValidationException::withMessages([
+                'trip_schedule_id' => 'This trip is already fully assigned ('.$assignedToThisTrip->count().'/'.$tripSchedule->required_buses.' buses).',
+            ]);
+        }
+
+        $conflictingAssignments = $this->conflictingAssignmentsForTrip(
+            $tripSchedule,
+            $ignoreAssignmentId
+        );
+
+        $busyDriverIds = $conflictingAssignments
+            ->pluck('driver_id')
+            ->concat($assignedToThisTrip->pluck('driver_id'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $busyBusIds = $conflictingAssignments
+            ->pluck('bus_id')
+            ->concat($assignedToThisTrip->pluck('bus_id'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $drivers = Driver::query()
+            ->with('authorizedBuses')
+            ->where('employment_status', 'Active')
+            ->where(function ($query) use ($tripSchedule): void {
+                $query->whereNull('license_expiration')
+                    ->orWhereDate('license_expiration', '>=', $tripSchedule->trip_date);
+            })
+            ->when($busyDriverIds !== [], fn ($query) => $query->whereNotIn('driver_id', $busyDriverIds))
+            ->orderBy('driver_name')
+            ->get()
+            ->map(fn (Driver $driver) => [
+                'id' => $driver->driver_id,
+                'driver_id' => $driver->driver_id,
+                'name' => $driver->driver_name,
+                'status' => 'Assumed Available',
+                'authorized_bus_ids' => $driver->authorizedBuses->pluck('id')->all(),
+            ])
+            ->values();
+
+        $tripClient = mb_strtolower(trim((string) ($tripSchedule->client_name ?? '')));
+
+        $buses = Bus::query()
+            ->with('operationClients:id,name')
+            ->where('status', 'Active')
+            ->where('fleet_purpose', 'Regular')
+            ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
+            ->when(
+                $busyBusIds !== [],
+                fn ($query) => $query->whereNotIn('id', $busyBusIds)
+            )
+            ->orderBy('bus_no')
+            ->get()
+            ->filter(function (Bus $bus) use ($tripClient): bool {
+                $allocations = $bus->operationClients
+                    ->pluck('name')
+                    ->map(fn ($name) => mb_strtolower(trim((string) $name)));
+
+                return $tripClient === ''
+                    ? $allocations->isEmpty()
+                    : $allocations->contains($tripClient);
+            })
+            ->values()
+            ->map(fn (Bus $bus) => [
+                'id' => $bus->id,
+                'bus_no' => $bus->bus_no,
+                'model' => $bus->bus_model,
+                'plate_no' => $bus->plate_no,
+            ]);
+
+        return response()->json([
+            'trip' => [
+                'id' => $tripSchedule->id,
+                'date' => $tripSchedule->trip_date?->toDateString(),
+                'shift' => $tripSchedule->shift,
+            ],
+            'drivers' => $drivers,
+            'buses' => $buses,
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $validated = $this->validateAssignment($request);
 
-        $trip = TripSchedule::query()
-            ->whereKey($validated['trip_schedule_id'])
-            ->where('assignment_status', 'Unassigned')
-            ->whereNotIn('status', ['Cancelled', 'Completed', 'Dispatched'])
-            ->firstOrFail();
+        $trip = DB::transaction(
+            function () use ($validated): TripSchedule {
+                $trip = TripSchedule::query()
+                    ->with('shuttleRoute')
+                    ->whereKey($validated['trip_schedule_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $driver = DriverAttendance::query()
-            ->whereKey($validated['driver_attendance_id'])
-            ->whereDate('attendance_date', $trip->trip_date)
-            ->whereIn('status', ['Present', 'Late'])
-            ->firstOrFail();
+                if (
+                    $trip->hasDeparted()
+                    || ! in_array($trip->status, ['Scheduled', 'Ready'], true)
+                    || $trip->assignment_status === 'Assigned'
+                ) {
+                    throw ValidationException::withMessages([
+                        'trip_schedule_id' => 'This trip is no longer available for assignment.',
+                    ]);
+                }
 
-        $bus = Bus::query()
-            ->whereKey($validated['bus_id'])
-            ->where('status', 'Active')
-            ->firstOrFail();
+                $assignedCount = $trip->assignments()->lockForUpdate()->count()
+                    + DB::table('external_bus_rentals')
+                        ->where('trip_schedule_id', $trip->id)
+                        ->where('status', 'Assigned')->count();
+                $requiredCount = max(1, (int) ($trip->required_buses ?? 1));
 
-        $this->ensureNoConflict(
-            $trip,
-            $driver->driver_id,
-            $bus->id
+                if ($assignedCount >= $requiredCount) {
+                    throw ValidationException::withMessages([
+                        'trip_schedule_id' => "This trip is already fully assigned ({$assignedCount}/{$requiredCount} buses).",
+                    ]);
+                }
+
+                $usedSlots = $trip->assignments()
+                    ->lockForUpdate()
+                    ->pluck('slot_number')
+                    ->merge(DB::table('external_bus_rentals')
+                        ->where('trip_schedule_id', $trip->id)
+                        ->where('status', 'Assigned')
+                        ->pluck('slot_number'))
+                    ->filter()
+                    ->map(fn ($slot) => (int) $slot);
+                $slotNumber = collect(range(1, $requiredCount))
+                    ->first(fn (int $slot): bool => ! $usedSlots->contains($slot));
+
+                if ($slotNumber === null) {
+                    throw ValidationException::withMessages([
+                        'trip_schedule_id' => 'No unfilled assignment slot remains for this trip.',
+                    ]);
+                }
+
+                if (isset($validated['slot_number']) && (int) $validated['slot_number'] !== $slotNumber) {
+                    throw ValidationException::withMessages([
+                        'slot_number' => 'The pending slot has changed. Refresh the assignment list and try again.',
+                    ]);
+                }
+
+                $this->assertAssignmentMutable($trip);
+                $this->assertRouteIsActive($trip);
+
+                $driver = $this->lockEligibleDriver(
+                    $validated['driver_attendance_id'] ?? null,
+                    $trip,
+                    $validated['driver_id'] ?? null
+                );
+
+                $bus = $this->lockEligibleBus($validated['bus_id']);
+                $this->assertDriverAuthorizedForBus($driver->driver_id, $bus->id);
+                $this->assertBusAllocatedToTripClient($trip, $bus);
+
+                if ($trip->assignments()->where('driver_id', $driver->driver_id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'driver_attendance_id' => 'The selected driver is already assigned to this trip schedule.',
+                    ]);
+                }
+
+                if ($trip->assignments()->where('bus_id', $bus->id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'bus_id' => 'The selected bus is already assigned to this trip schedule.',
+                    ]);
+                }
+
+                $this->ensureNoConflict(
+                    $trip,
+                    $driver->driver_id,
+                    $bus->id
+                );
+
+                $assignment = TripAssignment::create([
+                    'trip_schedule_id' => $trip->id,
+                    'slot_number' => $slotNumber,
+                    'driver_attendance_id' => $driver->id ?: null,
+                    'driver_id' => $driver->driver_id,
+                    'driver_name' => $driver->driver_name,
+                    'bus_id' => $bus->id,
+                    'assigned_by' => auth()->id(),
+                ]);
+
+                // A later internal assignment replaces a rental arrangement for this slot.
+                DB::table('external_bus_rentals')
+                    ->where('trip_schedule_id', $trip->id)
+                    ->where('slot_number', $slotNumber)
+                    ->whereIn('status', ['Pending', 'Confirmed'])
+                    ->update([
+                        'status' => 'Superseded',
+                        'updated_at' => now(),
+                    ]);
+
+                DB::table('auto_schedule_slot_decisions')
+                    ->where('trip_schedule_id', $trip->id)
+                    ->where('slot_number', $slotNumber)
+                    ->where('status', 'Pending')
+                    ->update([
+                        'status' => 'Resolved',
+                        'fulfilled_by_assignment_id' => $assignment->id,
+                        'resolved_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                $trip->syncAssignmentStatus();
+
+                return $trip;
+            },
+            5
         );
 
-        DB::transaction(function () use ($trip, $driver, $bus) {
-            TripAssignment::create([
-                'trip_schedule_id' => $trip->id,
-                'driver_attendance_id' => $driver->id,
-                'driver_id' => $driver->driver_id,
-                'driver_name' => $driver->driver_name,
-                'bus_id' => $bus->id,
-                'assigned_by' => auth()->id(),
-            ]);
-
-            $trip->update([
-                'assignment_status' => 'Assigned',
-                'status' => 'Ready',
-            ]);
-        });
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'updated',
+            $trip->id,
+            "{$trip->trip_code} driver and bus assignment was added ({$trip->assignments()->count()}/{$trip->required_buses})."
+        );
 
         session()->flash(
             'success',
             'Driver and bus assigned successfully.'
         );
 
-        return new RedirectResponse('/operation/driver-bus-assignment');
+        return $this->redirectToIndex($request);
     }
 
     public function update(
         Request $request,
         TripAssignment $tripAssignment
     ): RedirectResponse {
-        $tripAssignment->load('tripSchedule');
-
-        $trip = $tripAssignment->tripSchedule;
-
-        if (
-            ! $trip
-            || in_array($trip->status, ['Dispatched', 'Completed'], true)
-        ) {
-            session()->flash(
-                'error',
-                'Dispatched or completed assignments cannot be changed.'
-            );
-
-            return new RedirectResponse('/operation/driver-bus-assignment');
-        }
-
         $validated = $this->validateAssignment(
             $request,
             $tripAssignment
         );
 
-        $driver = DriverAttendance::query()
-            ->whereKey($validated['driver_attendance_id'])
-            ->whereDate('attendance_date', $trip->trip_date)
-            ->whereIn('status', ['Present', 'Late'])
-            ->firstOrFail();
+        $trip = DB::transaction(
+            function () use ($validated, $tripAssignment): TripSchedule {
+                $lockedAssignment = TripAssignment::query()
+                    ->whereKey($tripAssignment->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $bus = Bus::query()
-            ->whereKey($validated['bus_id'])
-            ->where('status', 'Active')
-            ->firstOrFail();
+                $trip = TripSchedule::query()
+                    ->with('shuttleRoute')
+                    ->whereKey($lockedAssignment->trip_schedule_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $this->ensureNoConflict(
-            $trip,
-            $driver->driver_id,
-            $bus->id,
-            $tripAssignment->id
+                $this->assertAssignmentMutable($trip, $lockedAssignment);
+                $this->assertRouteIsActive($trip);
+
+                $driver = $this->lockEligibleDriver(
+                    $validated['driver_attendance_id'] ?? null,
+                    $trip,
+                    $validated['driver_id'] ?? null
+                );
+
+                $bus = $this->lockEligibleBus($validated['bus_id']);
+                $this->assertDriverAuthorizedForBus($driver->driver_id, $bus->id);
+                $this->assertBusAllocatedToTripClient($trip, $bus);
+
+                if ($trip->assignments()->where('id', '!=', $lockedAssignment->id)->where('driver_id', $driver->driver_id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'driver_attendance_id' => 'The selected driver is already assigned to another bus on this trip schedule.',
+                    ]);
+                }
+
+                if ($trip->assignments()->where('id', '!=', $lockedAssignment->id)->where('bus_id', $bus->id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'bus_id' => 'The selected bus is already assigned to another driver on this trip schedule.',
+                    ]);
+                }
+
+                $this->ensureNoConflict(
+                    $trip,
+                    $driver->driver_id,
+                    $bus->id,
+                    $lockedAssignment->id
+                );
+
+                $lockedAssignment->update([
+                    'driver_attendance_id' => $driver->id ?: null,
+                    'driver_id' => $driver->driver_id,
+                    'driver_name' => $driver->driver_name,
+                    'bus_id' => $bus->id,
+                ]);
+
+                $trip->syncAssignmentStatus();
+
+                return $trip;
+            },
+            5
         );
 
-        $tripAssignment->update([
-            'driver_attendance_id' => $driver->id,
-            'driver_id' => $driver->driver_id,
-            'driver_name' => $driver->driver_name,
-            'bus_id' => $bus->id,
-        ]);
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'updated',
+            $trip->id,
+            "{$trip->trip_code} driver/bus assignment was updated."
+        );
 
         session()->flash(
             'success',
             'Assignment updated successfully.'
         );
 
-        return new RedirectResponse('/operation/driver-bus-assignment');
+        return $this->redirectToIndex($request);
     }
 
     public function destroy(
+        Request $request,
         TripAssignment $tripAssignment
     ): RedirectResponse {
-        $tripAssignment->load('tripSchedule');
+        $trip = DB::transaction(
+            function () use ($tripAssignment): TripSchedule {
+                $lockedAssignment = TripAssignment::query()
+                    ->whereKey($tripAssignment->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $trip = $tripAssignment->tripSchedule;
+                $trip = TripSchedule::query()
+                    ->whereKey($lockedAssignment->trip_schedule_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        if (
-            $trip
-            && in_array($trip->status, ['Dispatched', 'Completed'], true)
-        ) {
-            session()->flash(
-                'error',
-                'Dispatched or completed assignments cannot be removed.'
-            );
+                $this->assertAssignmentMutable($trip, $lockedAssignment);
 
-            return new RedirectResponse('/operation/driver-bus-assignment');
-        }
+                DB::table('auto_schedule_slot_decisions')
+                    ->where('fulfilled_by_assignment_id', $lockedAssignment->id)
+                    ->update([
+                        'status' => 'Pending',
+                        'fulfilled_by_assignment_id' => null,
+                        'resolved_at' => null,
+                        'updated_at' => now(),
+                    ]);
 
-        DB::transaction(function () use ($tripAssignment, $trip) {
-            $tripAssignment->delete();
+                $lockedAssignment->delete();
 
-            $trip?->update([
-                'assignment_status' => 'Unassigned',
-                'status' => 'Scheduled',
-            ]);
-        });
+                $trip->syncAssignmentStatus();
+
+                return $trip;
+            },
+            5
+        );
+
+        $remainingCount = $trip->assignments()->count();
+        $message = $remainingCount === 0
+            ? "{$trip->trip_code} returned to Unassigned after its assignment was removed."
+            : "{$trip->trip_code} has {$remainingCount}/{$trip->required_buses} assigned bus(es) remaining.";
+
+        $this->broadcastSystemDataUpdated(
+            'Operation',
+            'TripSchedule',
+            'updated',
+            $trip->id,
+            $message
+        );
 
         session()->flash(
             'success',
             'Assignment removed successfully.'
         );
 
-        return new RedirectResponse('/operation/driver-bus-assignment');
+        return $this->redirectToIndex($request);
+    }
+
+    private function assertAssignmentMutable(
+        TripSchedule $trip,
+        ?TripAssignment $assignment = null
+    ): void {
+        if ($trip->hasDeparted()) {
+            throw ValidationException::withMessages([
+                'trip_schedule_id' => 'Past trips are historical records and their assignments cannot be changed.',
+            ]);
+        }
+
+        if (in_array($trip->status, ['Cancelled', 'Dispatched', 'Completed'], true)) {
+            throw ValidationException::withMessages([
+                'trip_schedule_id' => 'Cancelled, dispatched, or completed assignments cannot be changed.',
+            ]);
+        }
+
+        $hasOperationalHistory = $trip->dailyDriverReports()->exists()
+            || $trip->incidents()->exists();
+
+        if ($assignment) {
+            $hasOperationalHistory = $hasOperationalHistory
+                || DB::table('daily_driver_reports')
+                    ->where('trip_assignment_id', $assignment->id)
+                    ->exists()
+                || DB::table('incidents')
+                    ->where('trip_assignment_id', $assignment->id)
+                    ->exists();
+        }
+
+        if ($hasOperationalHistory) {
+            throw ValidationException::withMessages([
+                'trip_schedule_id' => 'Assignments linked to incidents or Daily Driver Reports are historical records and cannot be changed.',
+            ]);
+        }
+    }
+
+    private function lockEligibleDriver(
+        ?int $attendanceId,
+        TripSchedule $trip,
+        ?string $driverId = null
+    ): DriverAttendance {
+        $attendance = $attendanceId
+            ? DriverAttendance::query()
+                ->whereKey($attendanceId)
+                ->whereDate('attendance_date', $trip->trip_date)
+                ->lockForUpdate()
+                ->first()
+            : null;
+
+        if ($attendanceId && ! $attendance) {
+            throw ValidationException::withMessages([
+                'driver_attendance_id' => 'The selected attendance record does not match this trip date.',
+            ]);
+        }
+
+        $resolvedDriverId = $driverId ?: $attendance?->driver_id;
+        $activeDriver = $resolvedDriverId
+            ? Driver::query()
+                ->where('driver_id', $resolvedDriverId)
+                ->where('employment_status', 'Active')
+                ->lockForUpdate()
+                ->first()
+            : null;
+
+        if (! $activeDriver) {
+            throw ValidationException::withMessages([
+                'driver_attendance_id' => 'The selected driver is inactive and cannot be assigned.',
+            ]);
+        }
+
+        if (
+            $activeDriver->license_expiration
+            && $activeDriver->license_expiration->toDateString()
+                < $trip->trip_date->toDateString()
+        ) {
+            throw ValidationException::withMessages([
+                'driver_attendance_id' => 'The selected driver\'s license expires before this trip date.',
+            ]);
+        }
+
+        if ($attendance) {
+            return $attendance;
+        }
+
+        // Planning does not establish actual attendance. Only a valid DDR
+        // records Present; manual assignment may use the Active Driver master.
+        $candidate = new DriverAttendance([
+            'driver_id' => $activeDriver->driver_id,
+            'driver_name' => $activeDriver->driver_name,
+            'status' => 'Assumed Present',
+            'attendance_date' => $trip->trip_date,
+        ]);
+        $candidate->id = null;
+
+        return $candidate;
+    }
+
+    private function assertRouteIsActive(
+        TripSchedule $trip
+    ): void {
+        if (
+            $trip->shuttleRoute
+            && $trip->shuttleRoute->status === 'Active'
+        ) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'trip_schedule_id' => 'This trip uses an inactive route. Reactivate the route or move the trip to an active route before assigning a driver and bus.',
+        ]);
+    }
+
+    private function assertBusAllocatedToTripClient(TripSchedule $trip, Bus $bus): void
+    {
+        $client = trim((string) ($trip->client_name ?? ''));
+        $allocations = $bus->operationClients()->pluck('name')
+            ->map(fn ($name) => mb_strtolower(trim((string) $name)));
+
+        $compatible = $client === ''
+            ? $allocations->isEmpty()
+            : $allocations->contains(mb_strtolower($client));
+
+        if (! $compatible) {
+            throw ValidationException::withMessages([
+                'bus_id' => 'The bus allocation does not match this trip client. Select a compatible bus.',
+            ]);
+        }
+    }
+
+    private function assertDriverAuthorizedForBus(string $driverId, int $busId): void
+    {
+        $authorized = Driver::query()
+            ->where('driver_id', $driverId)
+            ->whereHas('authorizedBuses', fn ($query) => $query->whereKey($busId))
+            ->exists();
+
+        if (! $authorized) {
+            throw ValidationException::withMessages([
+                'driver_attendance_id' => 'This driver is not authorized for the selected bus. Update Authorized Buses in the Driver Master List.',
+            ]);
+        }
+    }
+
+    private function lockEligibleBus(int $busId): Bus
+    {
+        $bus = Bus::query()
+            ->whereKey($busId)
+            ->where('status', 'Active')
+            ->where('fleet_purpose', 'Regular')
+            ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
+            ->lockForUpdate()
+            ->first();
+
+        if (! $bus) {
+            throw ValidationException::withMessages([
+                'bus_id' => 'The selected bus is inactive or unavailable.',
+            ]);
+        }
+
+        if (JobOrder::query()
+            ->where('bus_no', $bus->bus_no)
+            ->where('status', '!=', 'Completed')
+            ->exists()) {
+            throw ValidationException::withMessages([
+                'bus_id' => 'This bus has an unresolved Maintenance Job Order and cannot be assigned until Maintenance clears it.',
+            ]);
+        }
+
+        return $bus;
     }
 
     private function validateAssignment(
@@ -287,15 +837,18 @@ class TripAssignmentController extends Controller
                 Rule::exists('trip_schedules', 'id'),
             ],
             'driver_attendance_id' => [
-                'required',
+                'nullable',
+                'required_without:driver_id',
                 'integer',
                 Rule::exists('driver_attendances', 'id'),
             ],
+            'driver_id' => ['nullable', 'required_without:driver_attendance_id', 'string', Rule::exists('drivers', 'driver_id')],
             'bus_id' => [
                 'required',
                 'integer',
                 Rule::exists('buses', 'id'),
             ],
+            'slot_number' => ['sometimes', 'integer', 'min:1', 'max:30'],
         ]);
     }
 
@@ -305,33 +858,120 @@ class TripAssignmentController extends Controller
         int $busId,
         ?int $ignoreAssignmentId = null
     ): void {
+        $conflicts = $this->conflictingAssignmentsForTrip(
+            $trip,
+            $ignoreAssignmentId,
+            true
+        )->filter(fn (TripAssignment $assignment): bool => $assignment->driver_id === $driverId
+            || (int) $assignment->bus_id === $busId
+        );
+
+        $messages = [];
+
+        if ($conflicts->contains('driver_id', $driverId)) {
+            $messages['driver_attendance_id'] =
+                'The selected driver has an overlapping trip.';
+        }
+
+        if ($conflicts->contains('bus_id', $busId)) {
+            $messages['bus_id'] =
+                'The selected bus has an overlapping trip.';
+        }
+
+        if ($messages !== []) {
+            throw ValidationException::withMessages($messages);
+        }
+    }
+
+    private function conflictingAssignmentsForTrip(
+        TripSchedule $trip,
+        ?int $ignoreAssignmentId = null,
+        bool $lock = false
+    ): Collection {
+        $tripStart = $trip->departureDateTime();
+        $tripEnd = $trip->estimatedArrivalDateTime();
+
         $query = TripAssignment::query()
-            ->whereHas('tripSchedule', function ($tripQuery) use ($trip) {
-                $tripQuery
-                    ->whereDate('trip_date', $trip->trip_date)
-                    ->where('id', '!=', $trip->id)
-                    ->whereNotIn('status', ['Cancelled', 'Completed']);
-            })
-            ->where(function ($builder) use ($driverId, $busId) {
-                $builder
-                    ->where('driver_id', $driverId)
-                    ->orWhere('bus_id', $busId);
-            })
-            ->whereHas('tripSchedule', function ($tripQuery) use ($trip) {
-                $tripQuery
-                    ->where('departure_time', '<', $trip->estimated_arrival_time)
-                    ->where('estimated_arrival_time', '>', $trip->departure_time);
+            ->with('tripSchedule')
+            ->whereHas('tripSchedule', function ($query) use (
+                $trip,
+                $tripStart,
+                $tripEnd
+            ) {
+                $query
+                    ->whereKeyNot($trip->id)
+                    ->whereNotIn('status', ['Cancelled', 'Completed'])
+                    ->whereBetween('trip_date', [
+                        $tripStart->copy()->subDay()->toDateString(),
+                        $tripEnd->toDateString(),
+                    ]);
             });
 
-        if ($ignoreAssignmentId) {
+        if ($ignoreAssignmentId !== null) {
             $query->whereKeyNot($ignoreAssignmentId);
         }
 
-        if ($query->exists()) {
-            abort(
-                422,
-                'The selected driver or bus has an overlapping trip.'
-            );
+        if ($lock) {
+            $query->lockForUpdate();
         }
+
+        return $query
+            ->get()
+            ->filter(function (TripAssignment $assignment) use (
+                $tripStart,
+                $tripEnd
+            ): bool {
+                $otherTrip = $assignment->tripSchedule;
+
+                return $otherTrip
+                    && $tripStart->lt($otherTrip->estimatedArrivalDateTime())
+                    && $tripEnd->gt($otherTrip->departureDateTime());
+            })
+            ->values();
+    }
+
+    private function redirectToIndex(Request $request): RedirectResponse
+    {
+        $context = validator(
+            $request->only([
+                'return_trip_date',
+                'return_search',
+                'return_status',
+                'trip_page',
+                'driver_page',
+                'bus_page',
+            ]),
+            [
+                'return_trip_date' => ['nullable', 'date_format:Y-m-d'],
+                'return_search' => ['nullable', 'string', 'max:150'],
+                'return_status' => [
+                    'nullable',
+                    Rule::in([
+                        'all',
+                        'Ready',
+                        'Assigned',
+                        'Unassigned',
+                        'Dispatched',
+                        'Completed',
+                        'Cancelled',
+                        'Missed',
+                    ]),
+                ],
+                'trip_page' => ['nullable', 'integer', 'min:1'],
+                'driver_page' => ['nullable', 'integer', 'min:1'],
+                'bus_page' => ['nullable', 'integer', 'min:1'],
+            ]
+        )->validate();
+
+        $query = array_filter([
+            'trip_date' => $context['return_trip_date'] ?? null,
+            'search' => $context['return_search'] ?? null,
+            'status' => $context['return_status'] ?? null,
+            'trip_page' => $context['trip_page'] ?? null,
+            'driver_page' => $context['driver_page'] ?? null,
+            'bus_page' => $context['bus_page'] ?? null,
+        ], fn ($value): bool => $value !== null && $value !== '');
+
+        return redirect()->route('driver-bus-assignment', $query);
     }
 }

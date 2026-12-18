@@ -7,10 +7,13 @@ use App\Models\Purchase\PurchaseOrder;
 use App\Models\Warehouse\InventoryIssuance;
 use App\Models\Warehouse\InventoryIssuanceItem;
 use App\Models\Warehouse\InventoryItem;
+use App\Http\Controllers\Warehouse\InventoryController;
+use App\Http\Controllers\Warehouse\WarehouseDashboardController;
 use App\Models\Warehouse\StockMovement;
 use App\Services\Warehouse\InventoryLedgerService;
 use Database\Seeders\DemoDataSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Tests\TestCase;
 
@@ -185,10 +188,7 @@ class InventoryLedgerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            ->patch(route('purchase-orders.update-status', $purchaseOrder), [
-                'status' => 'Delivered',
-                'warehouse_receive' => 1,
-            ])
+            ->post(route('incoming-deliveries.receive', $purchaseOrder))
             ->assertRedirect();
 
         $this->assertNotNull($purchaseOrder->fresh()->inventory_posted_at);
@@ -225,10 +225,7 @@ class InventoryLedgerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            ->patch(route('purchase-orders.update-status', $purchaseOrder), [
-                'status' => 'Picked Up',
-                'warehouse_receive' => 1,
-            ])
+            ->post(route('incoming-deliveries.receive', $purchaseOrder))
             ->assertRedirect();
 
         $item = InventoryItem::where('item_name', 'Air Filter')->firstOrFail();
@@ -355,17 +352,11 @@ class InventoryLedgerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            ->patch(route('purchase-orders.update-status', $purchaseOrder), [
-                'status' => 'Delivered',
-                'warehouse_receive' => 1,
-            ])
+            ->post(route('incoming-deliveries.receive', $purchaseOrder))
             ->assertRedirect();
 
         $this->actingAs($user)
-            ->patch(route('purchase-orders.update-status', $purchaseOrder), [
-                'status' => 'Delivered',
-                'warehouse_receive' => 1,
-            ]);
+            ->post(route('incoming-deliveries.receive', $purchaseOrder));
 
         $this->assertSame(13, (int) $item->fresh()->on_hand);
         $this->assertSame(1, StockMovement::where('inventory_item_id', $item->id)->count());
@@ -424,6 +415,7 @@ class InventoryLedgerTest extends TestCase
                 'on_hand' => 20,
                 'unit_of_measurement' => 'pcs',
                 'reorder_level' => 0,
+                'adjustment_reason' => 'Initial physical count',
             ])
             ->assertRedirect();
 
@@ -438,6 +430,47 @@ class InventoryLedgerTest extends TestCase
         $this->assertSame(0, $movement->previous_stock);
         $this->assertSame(20, $movement->new_stock);
         $this->assertSame('app', $movement->source);
+        $this->assertStringContainsString('Initial physical count', $movement->remarks);
+    }
+
+    public function test_manual_quantity_adjustment_requires_reason_and_preserves_audit_history(): void
+    {
+        $user = $this->warehouseUser();
+        $item = $this->forgeItem('ADJ-REASON', 10, 'pcs');
+        $payload = [
+            'item_code' => $item->item_code,
+            'item_name' => $item->item_name,
+            'category' => $item->category,
+            'on_hand' => 7,
+            'unit_of_measurement' => $item->unit_of_measurement,
+            'reorder_level' => $item->reorder_level,
+            'supplier' => $item->supplier,
+            'storage_location' => $item->storage_location,
+        ];
+
+        $this->actingAs($user)
+            ->put(route('inventory.update', $item), $payload)
+            ->assertSessionHasErrors('adjustment_reason');
+
+        $this->assertSame(10, (int) $item->fresh()->on_hand);
+        $this->assertSame(0, StockMovement::where('inventory_item_id', $item->id)->count());
+
+        $this->actingAs($user)
+            ->put(route('inventory.update', $item), $payload + [
+                'adjustment_reason' => 'Physical count correction',
+            ])
+            ->assertRedirect('/inventory');
+
+        $movement = StockMovement::where('inventory_item_id', $item->id)->firstOrFail();
+        $this->assertSame(7, (int) $item->fresh()->on_hand);
+        $this->assertStringContainsString('Physical count correction', $movement->remarks);
+
+        $this->actingAs($user)
+            ->delete(route('inventory.destroy', $item))
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseHas('inventory_items', ['id' => $item->id]);
+        $this->assertDatabaseHas('stock_movements', ['id' => $movement->id]);
     }
 
     public function test_seeder_no_longer_defines_fabricated_stock_movement_generation(): void
@@ -447,4 +480,35 @@ class InventoryLedgerTest extends TestCase
             'DemoDataSeeder must not generate fabricated inventory transactions.'
         );
     }
+    public function test_warehouse_read_models_use_quantity_available_as_operational_stock(): void
+    {
+        $item = InventoryItem::create([
+            'item_code' => 'LEGACY-STOCK-001',
+            'item_name' => 'Legacy Stock Item',
+            'category' => 'Parts',
+            'on_hand' => 0,
+            'quantity_available' => 12,
+            'unit_of_measurement' => 'pcs',
+            'reorder_level' => 5,
+        ]);
+
+        $this->assertSame('In Stock', $item->fresh()->stock_status);
+
+        $dashboard = app(WarehouseDashboardController::class)->data();
+        $this->assertSame(1, $dashboard['totalInventory']);
+        $this->assertSame(1, $dashboard['availableStock']);
+        $this->assertSame(0, $dashboard['lowStockItems']);
+        $this->assertSame(0, $dashboard['outOfStock']);
+        $this->assertSame(0, $dashboard['forReorder']);
+
+        $inventoryView = app(InventoryController::class)
+            ->index(Request::create('/inventory', 'GET'));
+
+        $data = $inventoryView->getData();
+        $this->assertSame(0, $data['lowStockAlerts']);
+        $this->assertSame(0, $data['criticalItems']);
+        $this->assertSame(0, $data['forecastedStockouts']);
+    }
+
+
 }

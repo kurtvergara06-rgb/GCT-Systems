@@ -31,28 +31,28 @@ class AiModelStatusService
             $responses = Http::pool(fn (Pool $pool): array => [
                 $pool->as('eta')
                     ->acceptJson()
-                    ->connectTimeout(1)
-                    ->timeout(3)
+                    ->connectTimeout(5)
+                    ->timeout(12)
                     ->get($nlpBaseUrl.'/eta/status'),
                 $pool->as('fuel')
                     ->acceptJson()
-                    ->connectTimeout(1)
-                    ->timeout(3)
+                    ->connectTimeout(5)
+                    ->timeout(12)
                     ->get($nlpBaseUrl.'/fuel/status'),
                 $pool->as('delay')
                     ->acceptJson()
-                    ->connectTimeout(1)
-                    ->timeout(3)
+                    ->connectTimeout(5)
+                    ->timeout(12)
                     ->get($nlpBaseUrl.'/delay/status'),
                 $pool->as('inventory')
                     ->acceptJson()
-                    ->connectTimeout(1)
-                    ->timeout(3)
+                    ->connectTimeout(5)
+                    ->timeout(12)
                     ->get($nlpBaseUrl.'/inventory/status'),
                 $pool->as('scheduling')
                     ->acceptJson()
-                    ->connectTimeout(1)
-                    ->timeout(3)
+                    ->connectTimeout(5)
+                    ->timeout(12)
                     ->get($operationBaseUrl.'/operation/auto-scheduling/ai/training/status'),
             ]);
         } catch (\Throwable $exception) {
@@ -151,21 +151,19 @@ class AiModelStatusService
         $dataSource = strtolower(trim((string) ($status['data_source'] ?? '')));
         $productionFlag = ($status['is_production_model'] ?? false) === true;
 
-        // ETA became a genuine-only model before the shared provenance fields
-        // existed. The Python API now exposes them, but this fallback keeps the
-        // UI correct while mixed deployments roll forward.
-        if ($key === 'eta' && $dataSource === '' && ($status['source'] ?? null) === 'ml') {
-            $dataSource = 'genuine';
-            $productionFlag = $modelReady;
-        }
-
+        // Fail closed. Missing provenance is unknown, never implicitly genuine.
         $genuine = $dataSource === 'genuine';
+        $developmentSource = in_array(
+            $dataSource,
+            ['sample', 'synthetic', 'generated', 'demo', 'development'],
+            true
+        );
         $productionReady = $modelReady && $genuine && $productionFlag;
         $runtimeMode = strtolower(trim((string) ($status['runtime_mode'] ?? '')));
         $demoReady = ! app()->environment('production')
             && (bool) config('services.ai.allow_demo_models', false)
             && $modelReady
-            && ! $genuine
+            && $developmentSource
             && in_array($runtimeMode, ['development', 'dev', 'demo', 'local', 'testing', 'test'], true);
         $sampleCount = (int) ($status['sample_count'] ?? $status['training_record_count'] ?? 0);
         $datasetType = trim((string) ($status['dataset_type'] ?? ''));
@@ -179,7 +177,7 @@ class AiModelStatusService
         } elseif ($demoReady) {
             $state = 'Simulation Ready';
             $tone = 'partial';
-        } elseif ($modelReady && ! $genuine) {
+        } elseif ($modelReady && $developmentSource) {
             $state = 'Development Only';
             $tone = 'warning';
         } else {
@@ -202,6 +200,10 @@ class AiModelStatusService
             'sample_count' => $sampleCount,
             'reason' => trim((string) ($status['reason'] ?? $status['message'] ?? 'No readiness reason reported.')),
             'details' => [],
+            'model_version' => trim((string) ($status['model_version'] ?? '')),
+            'split_strategy' => trim((string) ($status['split_strategy'] ?? '')),
+            'selected_model' => trim((string) data_get($status, 'selected_model.name', '')),
+            'candidate_models' => $this->normalizeCandidates($status['candidate_models'] ?? []),
         ];
     }
 
@@ -264,7 +266,49 @@ class AiModelStatusService
                     'sample_count' => (int) ($status['driver_sample_count'] ?? 0),
                 ],
             ],
+            'model_version' => '',
+            'split_strategy' => '',
+            'selected_model' => '',
+            'candidate_models' => [],
         ];
+    }
+
+    /**
+     * @return array<int, object>
+     */
+    private function normalizeCandidates(mixed $candidates): array
+    {
+        if (! is_array($candidates)) {
+            return [];
+        }
+
+        return collect($candidates)
+            ->filter(fn (mixed $candidate): bool => is_array($candidate))
+            ->map(function (array $candidate): object {
+                $metrics = is_array($candidate['metrics'] ?? null)
+                    ? $candidate['metrics']
+                    : [];
+
+                $numericMetric = static function (string $key) use ($metrics): ?float {
+                    $value = $metrics[$key] ?? null;
+
+                    return is_numeric($value) ? (float) $value : null;
+                };
+
+                return (object) [
+                    'key' => trim((string) ($candidate['key'] ?? '')),
+                    'name' => trim((string) ($candidate['name'] ?? 'Unnamed candidate')),
+                    'family' => trim((string) ($candidate['family'] ?? 'Not reported')),
+                    'selected' => ($candidate['selected'] ?? false) === true,
+                    'status' => trim((string) ($candidate['status'] ?? 'not_evaluated')),
+                    'reason' => trim((string) ($candidate['reason'] ?? '')),
+                    'mae' => $numericMetric('mae'),
+                    'rmse' => $numericMetric('rmse'),
+                    'r2' => $numericMetric('r2'),
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     private function schedulingReason(array $status, bool $fullyReady, bool $partiallyReady): string
@@ -323,6 +367,10 @@ class AiModelStatusService
             'sample_count' => 0,
             'reason' => 'The Python engine status endpoint did not respond successfully.',
             'details' => [],
+            'model_version' => '',
+            'split_strategy' => '',
+            'selected_model' => '',
+            'candidate_models' => [],
         ];
     }
 }

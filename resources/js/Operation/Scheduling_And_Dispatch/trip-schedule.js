@@ -1,6 +1,5 @@
-document.addEventListener('DOMContentLoaded', () => {
+window.GCTPartialNavigation.registerInitializer('operation-trip-schedule', '.trip-schedule-page', () => {
     const tripModal = document.getElementById('tripModal');
-    const generateTripsModal = document.getElementById('generateTripsModal');
     const viewTripModal = document.getElementById('viewTripModal');
     const deleteTripModal = document.getElementById('deleteTripModal');
 
@@ -11,13 +10,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const tripCode = document.getElementById('tripCode');
     const tripDate = document.getElementById('tripDate');
     const tripRoute = document.getElementById('tripRoute');
+    const tripDirection = document.getElementById('tripDirection');
+    const tripClientName = document.getElementById('tripClientName');
+    const tripRequiredBuses = document.getElementById('tripRequiredBuses');
     const departureTime = document.getElementById('departureTime');
+    const departureTimeSlot = document.getElementById('departureTimeSlot');
+    const departureTimeInputWrap = document.getElementById('departureTimeInputWrap');
+    const tripTimeConfigNotice = document.getElementById('tripTimeConfigNotice');
     const arrivalTime = document.getElementById('arrivalTime');
     const tripShift = document.getElementById('tripShift');
     const tripStatus = document.getElementById('tripStatus');
     const tripNotes = document.getElementById('tripNotes');
 
     const viewTripContent = document.getElementById('viewTripContent');
+    const viewTripHeroTitle = document.getElementById('viewTripHeroTitle');
+    const tripNotesCount = document.getElementById('tripNotesCount');
     const closeViewTripModal = document.getElementById('closeViewTripModal');
     const closeViewTripButton = document.getElementById('closeViewTripButton');
 
@@ -25,19 +32,214 @@ document.addEventListener('DOMContentLoaded', () => {
     const cancelDeleteTrip = document.getElementById('cancelDeleteTrip');
     const confirmDeleteTrip = document.getElementById('confirmDeleteTrip');
 
-    const openTripModal = document.getElementById('openTripModal');
-    const openGenerateTripsModal = document.getElementById('openGenerateTripsModal');
-
     const closeTripModal = document.getElementById('closeTripModal');
     const cancelTripModal = document.getElementById('cancelTripModal');
-    const closeGenerateTripsModal = document.getElementById('closeGenerateTripsModal');
-    const cancelGenerateTripsModal = document.getElementById('cancelGenerateTripsModal');
-
-    const generateTripsForm = document.getElementById('generateTripsForm');
-    const generateTargetDate = document.getElementById('generateTargetDate');
 
     const createAction = '/operation/trip-schedule';
+    const clientTripTimesUrl = '/operation/client-trip-times';
     let selectedDeleteForm = null;
+
+    let clientTripTimeConfigs = {};
+
+    const configScript = document.getElementById('clientTripTimeConfigs');
+
+    if (configScript) {
+        try {
+            clientTripTimeConfigs = JSON.parse(configScript.textContent || '{}');
+        } catch (error) {
+            console.warn('Unable to parse client trip time configurations.', error);
+            clientTripTimeConfigs = {};
+        }
+    }
+
+    function formatSlotTimeLabel(timeValue) {
+        const [hour, minute] = String(timeValue || '').split(':').map(Number);
+
+        if (Number.isNaN(hour) || Number.isNaN(minute)) {
+            return String(timeValue || '');
+        }
+
+        const period = hour >= 12 ? 'PM' : 'AM';
+        const hour12 = hour % 12 || 12;
+
+        return `${hour12}:${String(minute).padStart(2, '0')} ${period}`;
+    }
+
+    function activeDepartureValue() {
+        if (
+            departureTimeSlot
+            && !departureTimeSlot.disabled
+            && !departureTimeSlot.hidden
+        ) {
+            return departureTimeSlot.value || '';
+        }
+
+        return departureTime?.value || '';
+    }
+
+    function showTripTimeNotice(tone, message) {
+        if (!tripTimeConfigNotice) {
+            return;
+        }
+
+        tripTimeConfigNotice.hidden = false;
+        tripTimeConfigNotice.className = `trip-time-config-notice is-${tone}`;
+        tripTimeConfigNotice.innerHTML = `
+            <i class="fa-solid ${
+                tone === 'warning' ? 'fa-triangle-exclamation' : 'fa-circle-info'
+            }" aria-hidden="true"></i>
+            <span>${escapeHtml(message)} </span>
+            <a href="${clientTripTimesUrl}">Open Client Trip Times</a>
+        `;
+    }
+
+    function hideTripTimeNotice() {
+        if (tripTimeConfigNotice) {
+            tripTimeConfigNotice.hidden = true;
+            tripTimeConfigNotice.innerHTML = '';
+        }
+    }
+
+    function clearDepartureSlotOptions() {
+        if (!departureTimeSlot) {
+            return;
+        }
+
+        departureTimeSlot.innerHTML = '';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select configured time';
+        departureTimeSlot.appendChild(placeholder);
+    }
+
+    // Keep both controls in the same visual position, including when shared
+    // form styles override the native [hidden] attribute.
+    function showDepartureControl(mode) {
+        const useSlots = mode === 'slots';
+        if (!departureTimeInputWrap) return;
+
+        // Physically detach the inactive control. Form component styles can
+        // override [hidden] or display, but cannot render a detached node.
+        // Keep its JS reference for switching back without losing listeners.
+        const active = useSlots ? departureTimeSlot : departureTime;
+        const inactive = useSlots ? departureTime : departureTimeSlot;
+        inactive.disabled = true;
+        inactive.hidden = true;
+        inactive.remove();
+        active.hidden = false;
+        if (active.parentElement !== departureTimeInputWrap) {
+            departureTimeInputWrap.appendChild(active);
+        }
+        departureTimeInputWrap.dataset.departureMode = mode;
+    }
+
+    // Switch the departure control between the free time input and the
+    // configured slot select based on the selected client, direction, and
+    // AM/PM category. Never shows another client's slots.
+    function updateTripTimeOptions({ preserveValue = true } = {}) {
+        if (!departureTime || !departureTimeSlot) {
+            return;
+        }
+
+        const currentValue = activeDepartureValue();
+        const clientKey = String(tripClientName?.value || '').trim().toLowerCase();
+        const direction = tripDirection?.value || '';
+        const configurations = clientKey && direction
+            ? clientTripTimeConfigs[clientKey] || {}
+            : {};
+        const directionKey = direction.toLowerCase();
+        const matchedConfigs = ['am', 'pm']
+            .map((period) => ({
+                period: period.toUpperCase(),
+                config: configurations[`${directionKey}_${period}`] || null,
+            }))
+            .filter((item) => item.config);
+        const slots = [...new Set(matchedConfigs.flatMap(({ config }) =>
+            config.enabled !== false && Array.isArray(config.slots) ? config.slots : []
+        ))].sort();
+        const config = matchedConfigs.length ? matchedConfigs : null;
+
+        if (!config) {
+            showDepartureControl('manual');
+            departureTime.disabled = false;
+            departureTime.hidden = false;
+            departureTime.required = true;
+            departureTime.setAttribute('name', 'departure_time');
+            departureTimeSlot.disabled = true;
+            departureTimeSlot.hidden = true;
+            departureTimeSlot.removeAttribute('name');
+            departureTimeSlot.required = false;
+            departureTimeSlot.value = '';
+            departureTimeSlot.dataset.selectedValue = '';
+            clearDepartureSlotOptions();
+
+            if (currentValue) {
+                departureTime.value = currentValue;
+            }
+
+            if (clientKey && direction) {
+                showTripTimeNotice(
+                    'info',
+                    `No trip times are configured for this client's ${direction} service. Any valid time can be used until a configuration is created.`
+                );
+            } else {
+                hideTripTimeNotice();
+            }
+
+            calculateArrival();
+            return;
+        }
+
+        showDepartureControl('slots');
+        departureTime.disabled = true;
+        departureTime.hidden = true;
+        departureTime.required = false;
+        departureTime.removeAttribute('name');
+        departureTimeSlot.disabled = false;
+        departureTimeSlot.hidden = false;
+        departureTimeSlot.required = true;
+        departureTimeSlot.setAttribute('name', 'departure_time');
+
+        clearDepartureSlotOptions();
+
+        slots.forEach((slot) => {
+            const option = document.createElement('option');
+            option.value = slot;
+            option.textContent = formatSlotTimeLabel(slot);
+            departureTimeSlot.appendChild(option);
+        });
+
+        let selected = '';
+
+        if (currentValue) {
+            const normalized = currentValue.length === 5
+                ? currentValue
+                : currentValue.slice(0, 5);
+
+            if (slots.includes(normalized)) {
+                selected = normalized;
+            }
+        }
+
+        departureTimeSlot.value = selected;
+        departureTimeSlot.dataset.selectedValue = selected;
+
+        if (!slots.length) {
+            showTripTimeNotice(
+                'warning',
+                `No available departure slots exist for this client's ${direction} service. Enable the appropriate AM/PM category and its slots before scheduling.`
+            );
+        } else if (preserveValue && currentValue && !selected) {
+            showTripTimeNotice(
+                'warning',
+                `${formatSlotTimeLabel(currentValue)} is not an allowed ${direction} departure. Allowed slots: ${slots.map(formatSlotTimeLabel).join(', ')}.`
+            );
+        } else {
+            hideTripTimeNotice();
+        }
+
+        calculateArrival();
+    }
 
     function openModal(modal) {
         if (!modal) {
@@ -45,6 +247,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         modal.classList.add('show', 'active');
+        document.body.classList.add('modal-open');
     }
 
     function closeModal(modal) {
@@ -53,6 +256,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         modal.classList.remove('show', 'active');
+
+        const hasOpenModal = document.querySelector(
+            '.ui-form-overlay.show, .ui-form-overlay.active, '
+            + '.delete-modal-overlay.show, .delete-modal-overlay.active'
+        );
+
+        if (!hasOpenModal) {
+            document.body.classList.remove('modal-open');
+        }
     }
 
     function normalizePath(value, fallback) {
@@ -114,17 +326,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function calculateArrival() {
+        const departureValue = activeDepartureValue();
+
+        const setArrivalValue = (value) => {
+            if (!arrivalTime || arrivalTime.value === value) {
+                return;
+            }
+
+            arrivalTime.value = value;
+            arrivalTime.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+
         if (tripShift) {
-            tripShift.value = detectShift(departureTime?.value);
+            tripShift.value = detectShift(departureValue);
         }
 
-        if (!departureTime?.value || !tripRoute?.value) {
+        if (!departureValue || !tripRoute?.value) {
+            setArrivalValue('');
             return;
         }
 
         const selectedOption = tripRoute.options[tripRoute.selectedIndex];
         const durationMinutes = Number(selectedOption?.dataset.duration || 60);
-        const [departureHour, departureMinute] = departureTime.value.split(':').map(Number);
+        const [departureHour, departureMinute] = departureValue.split(':').map(Number);
 
         if (Number.isNaN(departureHour) || Number.isNaN(departureMinute)) {
             return;
@@ -135,28 +359,84 @@ document.addEventListener('DOMContentLoaded', () => {
         const arrivalHour = Math.floor(arrivalTotal / 60);
         const arrivalMinute = arrivalTotal % 60;
 
-        if (arrivalTime) {
-            arrivalTime.value =
-                `${String(arrivalHour).padStart(2, '0')}:`
-                + `${String(arrivalMinute).padStart(2, '0')}`;
-        }
+        setArrivalValue(
+            `${String(arrivalHour).padStart(2, '0')}:`
+            + `${String(arrivalMinute).padStart(2, '0')}`
+        );
     }
 
     function getLocalDate() {
-        const now = new Date();
-        const year = now.getFullYear();
-        const month = String(now.getMonth() + 1).padStart(2, '0');
-        const day = String(now.getDate()).padStart(2, '0');
+        // Keep client-side date constraints aligned with Laravel's
+        // configured operation timezone (Asia/Manila), not the device timezone.
+        const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Manila',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).formatToParts(new Date());
+        const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
 
-        return `${year}-${month}-${day}`;
+        return `${values.year}-${values.month}-${values.day}`;
     }
 
-    function resetCreateForm() {
+    function updateNotesCount() {
+        if (!tripNotesCount) {
+            return;
+        }
+
+        const length = tripNotes?.value?.length || 0;
+        tripNotesCount.textContent = `${length} / 2000`;
+    }
+
+    function setStatusCreateMode() {
+        if (!tripStatus) {
+            return;
+        }
+
+        tripStatus.value = 'Scheduled';
+        tripStatus.disabled = true;
+        tripStatus.removeAttribute('required');
+        tripStatus.setAttribute(
+            'title',
+            'New trips always start as Scheduled.'
+        );
+    }
+
+    function setStatusEditMode() {
+        if (!tripStatus) {
+            return;
+        }
+
+        tripStatus.disabled = false;
+        tripStatus.required = true;
+        tripStatus.removeAttribute('title');
+    }
+
+    function setTripClientValue(value) {
+        if (!tripClientName) return;
+        const clientValue = String(value || '').trim();
+        // Older trips may reference clients that are now inactive. Preserve
+        // their saved value for editing without adding inactive clients to
+        // the normal list of selectable clients.
+        tripClientName.querySelectorAll('[data-legacy-client]').forEach((option) => option.remove());
+        if (clientValue && !Array.from(tripClientName.options).some((option) => option.value === clientValue)) {
+            const option = new Option(clientValue + ' (existing allocation)', clientValue, true, true);
+            option.dataset.legacyClient = 'true';
+            tripClientName.add(option);
+        }
+        tripClientName.value = clientValue;
+    }
+
+    function configureCreateMode({ preserveValues = false } = {}) {
         if (!tripForm) {
             return;
         }
 
-        tripForm.reset();
+        if (!preserveValues) {
+            tripForm.reset();
+            setTripClientValue('');
+        }
+
         tripForm.setAttribute('action', createAction);
 
         if (tripFormMethod) {
@@ -168,15 +448,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (tripDate) {
-            tripDate.value = getLocalDate();
+            tripDate.min = getLocalDate();
+
+            if (!preserveValues) {
+                tripDate.value = getLocalDate();
+            }
         }
 
-        if (tripStatus) {
-            tripStatus.value = 'Scheduled';
-        }
+        setStatusCreateMode();
+        if (tripDirection) tripDirection.required = true;
+        if (tripClientName) tripClientName.required = false;
 
-        if (tripShift) {
+        if (tripShift && !preserveValues) {
             tripShift.value = 'Automatic';
+        }
+
+        if (arrivalTime && !preserveValues) {
+            arrivalTime.value = '';
         }
 
         if (tripModalTitle) {
@@ -184,67 +472,59 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (tripSubmitText) {
-            tripSubmitText.textContent = 'Save Trip';
+            tripSubmitText.textContent = 'Create Trip';
         }
+
+        updateNotesCount();
+        updateTripTimeOptions({ preserveValue: preserveValues });
+        calculateArrival();
     }
 
-    function resetBulkForm(form, targetInput) {
-        if (!form) {
+    function configureEditMode(button = null, options = {}) {
+        if (!tripForm) {
             return;
         }
 
-        form.reset();
+        const {
+            preserveValues = false,
+            tripId = button?.dataset?.id || '',
+            tripCodeValue = button?.dataset?.tripCode || '',
+            updateUrl = button?.dataset?.updateUrl || '',
+        } = options;
 
-        if (targetInput) {
-            targetInput.value = getLocalDate();
+        const fallbackUrl = tripId
+            ? `/operation/trip-schedule/${tripId}`
+            : createAction;
+
+        tripForm.setAttribute(
+            'action',
+            normalizePath(updateUrl, fallbackUrl)
+        );
+
+        if (tripFormMethod) {
+            tripFormMethod.disabled = false;
+            tripFormMethod.value = 'PUT';
         }
-    }
 
-    openTripModal?.addEventListener('click', () => {
-        resetCreateForm();
-        openModal(tripModal);
-    });
+        setStatusEditMode();
 
-    openGenerateTripsModal?.addEventListener('click', () => {
-        resetBulkForm(generateTripsForm, generateTargetDate);
-        openModal(generateTripsModal);
-    });
+        if (tripDate) {
+            const allowPast = options.allowPast !== undefined
+                ? Boolean(options.allowPast)
+                : button?.dataset?.allowPast === 'true';
 
-    [closeTripModal, cancelTripModal]
-        .filter(Boolean)
-        .forEach((button) => {
-            button.addEventListener('click', () => closeModal(tripModal));
-        });
+            const preservingPastValue = preserveValues
+                && tripDate.value
+                && tripDate.value < getLocalDate();
 
-    [closeGenerateTripsModal, cancelGenerateTripsModal]
-        .filter(Boolean)
-        .forEach((button) => {
-            button.addEventListener('click', () => closeModal(generateTripsModal));
-        });
-
-    departureTime?.addEventListener('input', calculateArrival);
-    departureTime?.addEventListener('change', calculateArrival);
-    tripRoute?.addEventListener('change', calculateArrival);
-
-    document.querySelectorAll('.edit-trip').forEach((button) => {
-        button.addEventListener('click', () => {
-            if (!tripForm) {
-                return;
+            if (allowPast || preservingPastValue) {
+                tripDate.removeAttribute('min');
+            } else {
+                tripDate.min = getLocalDate();
             }
+        }
 
-            const tripId = button.dataset.id;
-            const fallbackUrl = `/operation/trip-schedule/${tripId}`;
-
-            tripForm.setAttribute(
-                'action',
-                normalizePath(button.dataset.updateUrl, fallbackUrl)
-            );
-
-            if (tripFormMethod) {
-                tripFormMethod.disabled = false;
-                tripFormMethod.value = 'PUT';
-            }
-
+        if (!preserveValues && button) {
             if (tripCode) {
                 tripCode.value = button.dataset.tripCode || '';
             }
@@ -256,14 +536,20 @@ document.addEventListener('DOMContentLoaded', () => {
             if (tripRoute) {
                 tripRoute.value = button.dataset.routeId || '';
             }
+            if (tripDirection) {
+                tripDirection.value = button.dataset.direction || '';
+                tripDirection.required = false; // Historical legacy trips may lack a direction.
+            }
+            if (tripClientName) {
+                setTripClientValue(button.dataset.clientName || '');
+                tripClientName.required = false; // Allow editing pre-migration trips.
+            }
+            if (tripRequiredBuses) tripRequiredBuses.value = button.dataset.requiredBuses || '1';
 
             if (departureTime) {
                 departureTime.value = button.dataset.departureTime || '';
             }
 
-            if (arrivalTime) {
-                arrivalTime.value = button.dataset.arrivalTime || '';
-            }
 
             if (tripStatus) {
                 tripStatus.value = button.dataset.status || 'Scheduled';
@@ -272,29 +558,41 @@ document.addEventListener('DOMContentLoaded', () => {
             if (tripNotes) {
                 tripNotes.value = button.dataset.notes || '';
             }
+        } else if (tripCode) {
+            tripCode.value = tripCodeValue || tripCode.value || '';
+        }
 
-            if (tripShift) {
-                tripShift.value = detectShift(departureTime?.value);
-            }
+        if (tripModalTitle) {
+            tripModalTitle.textContent = 'Edit Trip';
+        }
 
-            if (tripModalTitle) {
-                tripModalTitle.textContent = 'Edit Trip';
-            }
+        if (tripSubmitText) {
+            tripSubmitText.textContent = 'Update Trip';
+        }
 
-            if (tripSubmitText) {
-                tripSubmitText.textContent = 'Update Trip';
-            }
+        updateNotesCount();
+        updateTripTimeOptions({ preserveValue: true });
+        calculateArrival();
+    }
 
-            openModal(tripModal);
+    [closeTripModal, cancelTripModal]
+        .filter(Boolean)
+        .forEach((button) => {
+            button.addEventListener('click', () => closeModal(tripModal));
         });
-    });
 
-    document.querySelectorAll('.view-trip').forEach((button) => {
-        button.addEventListener('click', () => {
-            const tripData = parseTripData(button.dataset.trip);
-            renderTripDetails(tripData);
-            openModal(viewTripModal);
-        });
+    tripNotes?.addEventListener('input', updateNotesCount);
+
+    departureTime?.addEventListener('input', calculateArrival);
+    departureTime?.addEventListener('change', calculateArrival);
+    tripRoute?.addEventListener('change', calculateArrival);
+
+    tripClientName?.addEventListener('input', () => updateTripTimeOptions());
+    tripClientName?.addEventListener('change', () => updateTripTimeOptions());
+    tripDirection?.addEventListener('change', () => updateTripTimeOptions());
+    departureTimeSlot?.addEventListener('change', () => {
+        departureTimeSlot.dataset.selectedValue = departureTimeSlot.value || '';
+        calculateArrival();
     });
 
     function parseTripData(rawData) {
@@ -320,18 +618,90 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter(Boolean)
             .join(' - ');
 
+        if (!trip.tripCode || !trip.date) {
+            console.error('Trip Details did not receive the trip data payload.', trip);
+            viewTripContent.innerHTML = '<p class="trip-detail-load-error" role="alert">Trip details could not be loaded. Please refresh the schedule and try again.</p>';
+            return;
+        }
+
+        if (viewTripHeroTitle) {
+            viewTripHeroTitle.textContent =
+                trip.tripCode
+                    ? `${trip.tripCode} · ${routeValue || 'Scheduled Trip'}`
+                    : (routeValue || 'Scheduled Trip');
+        }
+
         const fields = [
-            { label: 'Trip ID', value: trip.tripCode },
-            { label: 'Date', value: trip.date },
-            { label: 'Route', value: routeValue },
-            { label: 'Status', value: trip.status },
-            { label: 'Origin', value: trip.origin },
-            { label: 'Destination', value: trip.destination },
-            { label: 'Departure', value: trip.departure },
-            { label: 'Estimated Arrival', value: trip.arrival },
-            { label: 'Shift', value: trip.shift },
-            { label: 'Assignment', value: trip.assignment },
-            { label: 'Notes', value: trip.notes || 'No notes', full: true },
+            {
+                label: 'Trip ID',
+                value: trip.tripCode,
+                icon: 'fa-hashtag',
+            },
+            {
+                label: 'Date',
+                value: trip.date,
+                icon: 'fa-calendar-day',
+            },
+            {
+                label: 'Route',
+                value: routeValue,
+                icon: 'fa-route',
+                full: true,
+            },
+            {
+                label: 'Status',
+                value: trip.status,
+                icon: 'fa-circle-check',
+                badge: 'status',
+            },
+            {
+                label: 'Client / Company',
+                value: trip.clientName || 'No client assigned',
+                icon: 'fa-building',
+            },
+            {
+                label: 'Origin',
+                value: trip.origin,
+                icon: 'fa-location-dot',
+            },
+            {
+                label: 'Destination',
+                value: trip.destination,
+                icon: 'fa-location-crosshairs',
+            },
+            {
+                label: 'Departure',
+                value: trip.departure,
+                icon: 'fa-clock',
+            },
+            {
+                label: 'Estimated Arrival',
+                value: trip.arrival,
+                icon: 'fa-clock-rotate-left',
+            },
+            {
+                label: 'Assignment',
+                value: trip.assignment,
+                icon: 'fa-user-group',
+                badge: 'assignment',
+            },
+            {
+                label: 'Service Direction',
+                value: trip.direction || 'Not specified',
+                icon: 'fa-arrows-up-down',
+            },
+            {
+                label: 'Required Buses',
+                value: String(trip.requiredBuses || 1),
+                icon: 'fa-bus',
+                full: true,
+            },
+            {
+                label: 'Notes',
+                value: trip.notes || 'No notes',
+                icon: 'fa-note-sticky',
+                full: true,
+            },
         ];
 
         viewTripContent.innerHTML = fields
@@ -339,12 +709,36 @@ document.addEventListener('DOMContentLoaded', () => {
                 const fullClass = field.full ? 'full' : '';
                 const safeLabel = escapeHtml(field.label);
                 const safeValue = escapeHtml(field.value || '—');
+                const icon = escapeHtml(field.icon);
+
+                let valueMarkup =
+                    `<div class="trip-detail-value">${safeValue}</div>`;
+
+                if (field.badge) {
+                    const stateClass = String(field.value || '')
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-');
+
+                    valueMarkup = `
+                        <div class="trip-detail-value">
+                            <span class="trip-detail-pill ${field.badge} ${stateClass}">
+                                ${safeValue}
+                            </span>
+                        </div>
+                    `;
+                }
 
                 return `
-                    <div class="trip-detail-card ${fullClass}">
-                        <label>${safeLabel}</label>
-                        <div class="trip-detail-value">${safeValue}</div>
-                    </div>
+                    <article class="trip-detail-card ${fullClass}">
+                        <span class="trip-detail-icon">
+                            <i class="fa-solid ${icon}"></i>
+                        </span>
+
+                        <div class="trip-detail-copy">
+                            <label>${safeLabel}</label>
+                            ${valueMarkup}
+                        </div>
+                    </article>
                 `;
             })
             .join('');
@@ -356,16 +750,56 @@ document.addEventListener('DOMContentLoaded', () => {
             button.addEventListener('click', () => closeModal(viewTripModal));
         });
 
-    document.querySelectorAll('.delete-trip').forEach((button) => {
-        button.addEventListener('click', () => {
-            selectedDeleteForm = document.getElementById(button.dataset.formId);
+    document.addEventListener('click', (event) => {
+        const expandButton = event.target.closest('.service-expand-button');
+        if (expandButton) {
+            const detailRow = expandButton.closest('tr')?.nextElementSibling;
+            if (detailRow?.classList.contains('service-details-row')) {
+                detailRow.hidden = !detailRow.hidden;
+                expandButton.setAttribute('aria-expanded', String(!detailRow.hidden));
+            }
+            return;
+        }
+
+        const openButton = event.target.closest('#openTripModal');
+
+        if (openButton) {
+            configureCreateMode();
+            openModal(tripModal);
+            return;
+        }
+
+        const editButton = event.target.closest('.edit-trip');
+
+        if (editButton) {
+            configureEditMode(editButton);
+            openModal(tripModal);
+            return;
+        }
+
+        const viewButton = event.target.closest('.view-trip');
+
+        if (viewButton) {
+            const tripData = parseTripData(viewButton.dataset.trip);
+            renderTripDetails(tripData);
+            openModal(viewTripModal);
+            return;
+        }
+
+        const deleteButton = event.target.closest('.delete-trip');
+
+        if (deleteButton) {
+            selectedDeleteForm = document.getElementById(
+                deleteButton.dataset.formId
+            );
 
             if (deleteTripName) {
-                deleteTripName.textContent = button.dataset.tripCode || 'this trip';
+                deleteTripName.textContent =
+                    deleteButton.dataset.tripCode || 'this trip';
             }
 
             openModal(deleteTripModal);
-        });
+        }
     });
 
     cancelDeleteTrip?.addEventListener('click', () => {
@@ -374,29 +808,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     confirmDeleteTrip?.addEventListener('click', () => {
-        if (!selectedDeleteForm) {
+        if (!selectedDeleteForm?.isConnected) {
+            selectedDeleteForm = null;
+            closeModal(deleteTripModal);
             return;
         }
 
         selectedDeleteForm.requestSubmit();
     });
-
-    document
-        .querySelectorAll('.ui-form-overlay, .delete-modal-overlay')
-        .forEach((modal) => {
-            modal.addEventListener('click', (event) => {
-                if (event.target === modal) {
-                    closeModal(modal);
-                }
-            });
-        });
-
-    const requestedTool = new URLSearchParams(window.location.search)
-        .get('schedule_tool');
-
-    if (requestedTool === 'generate') {
-        openModal(generateTripsModal);
-    }
 
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') {
@@ -404,10 +823,63 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         closeModal(tripModal);
-        closeModal(generateTripsModal);
         closeModal(viewTripModal);
         closeModal(deleteTripModal);
     });
+
+    function restoreValidationModal() {
+        const recoveryElement = document.getElementById(
+            'tripValidationRecovery'
+        );
+
+        if (!recoveryElement || !tripForm) {
+            return;
+        }
+
+        let recovery;
+
+        try {
+            recovery = JSON.parse(
+                recoveryElement.textContent || '{}'
+            );
+        } catch (error) {
+            console.warn(
+                'Unable to restore Trip Schedule validation state.',
+                error
+            );
+            return;
+        }
+
+        if (recovery.mode === 'edit') {
+            configureEditMode(
+                null,
+                {
+                    preserveValues: true,
+                    tripId: recovery.tripId,
+                    tripCodeValue: recovery.tripCode,
+                    updateUrl: recovery.updateUrl,
+                }
+            );
+        } else {
+            configureCreateMode({
+                preserveValues: true,
+            });
+        }
+
+        updateTripTimeOptions({ preserveValue: true });
+
+        openModal(tripModal);
+
+        const firstError = tripModal?.querySelector('.ui-field-error');
+
+        firstError
+            ?.closest('.ui-form-group')
+            ?.querySelector('input, select, textarea')
+            ?.focus();
+    }
+
+    updateNotesCount();
+    restoreValidationModal();
 
     function escapeHtml(value) {
         return String(value)

@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function () {
+window.GCTPartialNavigation.registerInitializer('warehouse-inventory', '.warehouse-inventory-page', function () {
   function openModal(modal) {
     if (!modal) {
       return;
@@ -7,6 +7,11 @@ document.addEventListener('DOMContentLoaded', function () {
     modal.classList.add('show');
     modal.classList.add('active');
     modal.style.display = 'flex';
+    modal.setAttribute('aria-hidden', 'false');
+
+    if (window.GCTModalBackdrop?.sync) {
+      window.GCTModalBackdrop.sync();
+    }
   }
 
   function closeModal(modal) {
@@ -17,6 +22,11 @@ document.addEventListener('DOMContentLoaded', function () {
     modal.classList.remove('show');
     modal.classList.remove('active');
     modal.style.display = 'none';
+    modal.setAttribute('aria-hidden', 'true');
+
+    if (window.GCTModalBackdrop?.sync) {
+      window.GCTModalBackdrop.sync();
+    }
   }
 
   function closeAllModals() {
@@ -89,9 +99,24 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const row = document.createElement('tr');
-    row.className = 'empty-row inventory-client-empty';
-    row.innerHTML = '<td colspan="11">No inventory items match the current filters.</td>';
+    row.className = 'empty-row inventory-client-empty gct-empty-table-row';
+    row.innerHTML = `<td colspan="8" class="empty-row gct-empty-cell" style="text-align: center; padding: 48px 20px; background: transparent; border-bottom: 0;">
+      <div class="gct-empty-content" role="status" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: 0 auto; max-width: 440px; text-align: center;">
+        <i class="fa-solid fa-boxes-stacked gct-empty-icon" style="font-size: 32px; color: #cbd5e1; line-height: 1;" aria-hidden="true"></i>
+        <strong class="gct-empty-title" style="font-size: 15px; font-weight: 700; color: #0b2344;">No Inventory Items Found</strong>
+        <p class="gct-empty-description" style="font-size: 13px; margin: 0; color: #64748b; line-height: 1.5; max-width: 420px;">No inventory items match the current filters. Try adjusting your search terms or category filters.</p>
+      </div>
+    </td>`;
     body.appendChild(row);
+  }
+
+  function requestAllInventoryRows() {
+    if (
+      inventoryFooter?.dataset.lazyPagination === 'true'
+      && inventoryFooter.dataset.hasMore === 'true'
+    ) {
+      inventoryFooter.dispatchEvent(new CustomEvent('gct:load-all-records'));
+    }
   }
 
   function applyInventoryFilters() {
@@ -107,12 +132,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
     inventoryRows().forEach(function (row) {
       const cells = row.cells;
-      const categoryText = String(cells[2]?.textContent || '').trim().toLowerCase();
+      const categoryText = String(cells[1]?.textContent || '').trim().toLowerCase();
       const searchableText = [
         cells[0]?.textContent,
         cells[1]?.textContent,
-        cells[7]?.textContent,
-        cells[8]?.textContent,
+        cells[5]?.textContent,
+        cells[6]?.textContent,
       ].join(' ').toLowerCase();
 
       const matchesSearch = !search || searchableText.includes(search);
@@ -137,16 +162,23 @@ document.addEventListener('DOMContentLoaded', function () {
     updateInventoryEntryCount(visibleCount);
   }
 
-  if (inventoryToolbar) {
+  if (inventoryToolbar && inventoryToolbar.dataset.serverFilter !== 'true') {
     inventoryToolbar.dataset.clientFilter = 'true';
 
     if (searchInput) {
       searchInput.dataset.autoSearchBound = 'true';
-      searchInput.addEventListener('input', applyInventoryFilters);
-      searchInput.addEventListener('search', applyInventoryFilters);
+      searchInput.addEventListener('input', function () {
+        requestAllInventoryRows();
+        applyInventoryFilters();
+      });
+      searchInput.addEventListener('search', function () {
+        requestAllInventoryRows();
+        applyInventoryFilters();
+      });
       searchInput.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
           searchInput.value = '';
+          requestAllInventoryRows();
           applyInventoryFilters();
         }
       });
@@ -154,8 +186,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (categorySelect) {
       categorySelect.removeAttribute('onchange');
-      categorySelect.addEventListener('change', applyInventoryFilters);
-      categorySelect.addEventListener('input', applyInventoryFilters);
+      categorySelect.addEventListener('change', function () {
+        requestAllInventoryRows();
+        applyInventoryFilters();
+      });
+      categorySelect.addEventListener('input', function () {
+        requestAllInventoryRows();
+        applyInventoryFilters();
+      });
     }
 
     applyInventoryFilters();
@@ -166,6 +204,206 @@ document.addEventListener('DOMContentLoaded', function () {
       window.setTimeout(applyInventoryFilters, 0);
     }
   });
+
+  /*
+  |--------------------------------------------------------------------------
+  | ITEM MOVEMENT HISTORY MODAL
+  |--------------------------------------------------------------------------
+  | Movement history stays inside Inventory. The route is used only as an
+  | HTML data endpoint for the modal; filter and pagination requests are
+  | fetched into the same modal without navigating away from the page.
+  |--------------------------------------------------------------------------
+  */
+
+  const movementHistoryModal = document.getElementById('movementHistoryModal');
+  const movementHistoryContent = document.getElementById('movementHistoryContent');
+  const movementHistoryTitle = document.getElementById('movementHistoryModalTitle');
+  let movementHistoryRequest = null;
+  let movementHistoryUrl = null;
+
+  function movementModalUrl(url) {
+    const parsed = new URL(url, window.location.origin);
+    parsed.searchParams.set('modal', '1');
+
+    return parsed.toString();
+  }
+
+  function showMovementHistoryLoading() {
+    if (!movementHistoryContent) {
+      return;
+    }
+
+    movementHistoryContent.innerHTML = `
+      <div class="movement-history-loading" role="status">
+        <i class="fa-solid fa-spinner fa-spin"></i>
+        <span>Loading movement history...</span>
+      </div>
+    `;
+  }
+
+  function showMovementHistoryError(url) {
+    if (!movementHistoryContent) {
+      return;
+    }
+
+    movementHistoryContent.innerHTML = `
+      <div class="movement-history-error">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <div>
+          <strong>Unable to load movement history.</strong>
+          <button type="button" class="movement-history-retry" data-movement-retry-url="${String(url || '')}">
+            Try Again
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  async function loadMovementHistory(url, options = {}) {
+    if (!movementHistoryModal || !movementHistoryContent || !url) {
+      return;
+    }
+
+    movementHistoryRequest?.abort();
+    movementHistoryRequest = new AbortController();
+    movementHistoryUrl = movementModalUrl(url);
+
+    if (options.open !== false) {
+      openModal(movementHistoryModal);
+    }
+
+    if (options.loading !== false) {
+      showMovementHistoryLoading();
+    }
+
+    try {
+      const response = await fetch(movementHistoryUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        signal: movementHistoryRequest.signal,
+        credentials: 'same-origin',
+      });
+
+      if (!response.ok) {
+        throw new Error(`Movement history request failed with status ${response.status}.`);
+      }
+
+      movementHistoryContent.innerHTML = await response.text();
+
+      document.dispatchEvent(new CustomEvent('ajax:content-updated', {
+        detail: {
+          container: movementHistoryContent,
+          source: 'inventory-movement-history',
+        },
+      }));
+
+      const itemName = movementHistoryContent
+        .querySelector('.item-history-header h2')
+        ?.textContent
+        ?.trim();
+
+      if (movementHistoryTitle) {
+        movementHistoryTitle.textContent = itemName
+          ? `Movement History — ${itemName}`
+          : 'Movement History';
+      }
+
+      movementHistoryContent.scrollTop = 0;
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        return;
+      }
+
+      console.error(error);
+      showMovementHistoryError(movementHistoryUrl);
+    }
+  }
+
+  document.addEventListener('click', function (event) {
+    const historyButton = event.target.closest('.openMovementHistory');
+
+    if (historyButton) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      loadMovementHistory(historyButton.dataset.url);
+      return;
+    }
+
+    if (!movementHistoryModal?.classList.contains('active')) {
+      return;
+    }
+
+    const retryButton = event.target.closest('[data-movement-retry-url]');
+    if (retryButton) {
+      event.preventDefault();
+      loadMovementHistory(retryButton.dataset.movementRetryUrl, {
+        open: false,
+      });
+      return;
+    }
+
+    const pageLink = event.target.closest(
+      '#movementHistoryContent .pagination a, #movementHistoryContent a.page-link'
+    );
+
+    if (pageLink) {
+      event.preventDefault();
+      loadMovementHistory(pageLink.href, {
+        open: false,
+      });
+    }
+  });
+
+  document.addEventListener('submit', function (event) {
+    const form = event.target.closest('[data-movement-history-filter]');
+
+    if (!form || !movementHistoryModal?.classList.contains('active')) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const url = new URL(form.action, window.location.origin);
+    const data = new FormData(form);
+
+    data.forEach(function (value, key) {
+      if (String(value).trim() !== '') {
+        url.searchParams.set(key, value);
+      }
+    });
+
+    loadMovementHistory(url.toString(), {
+      open: false,
+    });
+  });
+
+  document.addEventListener('change', function (event) {
+    const filter = event.target.closest(
+      '#movementHistoryContent [data-movement-history-filter] select'
+    );
+
+    if (!filter) {
+      return;
+    }
+
+    filter.form?.requestSubmit();
+  });
+
+  const initialMovementItem = new URLSearchParams(window.location.search)
+    .get('movement_item');
+
+  if (initialMovementItem) {
+    const matchingButton = document.querySelector(
+      `.openMovementHistory[data-item-id="${CSS.escape(initialMovementItem)}"]`
+    );
+
+    matchingButton?.click();
+  }
+
 
   /*
   |--------------------------------------------------------------------------
@@ -182,6 +420,24 @@ document.addEventListener('DOMContentLoaded', function () {
       event.stopPropagation();
 
       openModal(addModal);
+    });
+  }
+
+  /*
+  |--------------------------------------------------------------------------
+  | IMPORT MODAL
+  |--------------------------------------------------------------------------
+  */
+
+  const importModal = document.getElementById('importModal');
+  const openImportModalButton = document.getElementById('openImportModal');
+
+  if (openImportModalButton && importModal) {
+    openImportModalButton.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      openModal(importModal);
     });
   }
 
@@ -226,9 +482,46 @@ document.addEventListener('DOMContentLoaded', function () {
     setInputValue('edit_reorder', editButton.dataset.reorder);
     setInputValue('edit_supplier', editButton.dataset.supplier);
     setInputValue('edit_location', editButton.dataset.location);
+    setInputValue('edit_adjustment_reason', '');
+
+    editForm.dataset.originalQuantity = String(editButton.dataset.quantity ?? '');
+    updateAdjustmentReasonRequirement();
 
     openModal(editModal);
   });
+
+  function updateAdjustmentReasonRequirement() {
+    if (!editForm) {
+      return;
+    }
+
+    const quantityInput = document.getElementById('edit_quantity');
+    const reasonInput = document.getElementById('edit_adjustment_reason');
+    const requiredMark = document.getElementById('editAdjustmentRequiredMark');
+    const helpText = document.getElementById('editAdjustmentHelp');
+
+    if (!quantityInput || !reasonInput) {
+      return;
+    }
+
+    const originalQuantity = String(editForm.dataset.originalQuantity ?? '');
+    const currentQuantity = String(quantityInput.value ?? '');
+    const quantityChanged = originalQuantity !== '' && currentQuantity !== originalQuantity;
+
+    reasonInput.required = quantityChanged;
+
+    if (requiredMark) {
+      requiredMark.hidden = !quantityChanged;
+    }
+
+    if (helpText) {
+      helpText.textContent = quantityChanged
+        ? 'Required because Quantity Available has been changed.'
+        : 'No reason is required when stock quantity remains unchanged.';
+    }
+  }
+
+  document.getElementById('edit_quantity')?.addEventListener('input', updateAdjustmentReasonRequirement);
 
   /*
   |--------------------------------------------------------------------------
@@ -249,6 +542,106 @@ document.addEventListener('DOMContentLoaded', function () {
 
   /*
   |--------------------------------------------------------------------------
+  | ISSUE STOCK MODAL
+  |--------------------------------------------------------------------------
+  */
+
+  const issueModal = document.getElementById('issueModal');
+  const issueForm = document.getElementById('issueForm');
+  const issueSelect = document.getElementById('issue_item');
+  const issueSubmitBtn = document.getElementById('issueSubmitBtn');
+  const openIssueModalButton = document.getElementById('openIssueModal');
+
+  function updateIssuePreview() {
+    if (!issueSelect) {
+      return;
+    }
+
+    const selected = issueSelect.selectedOptions?.[0];
+    const nameLabel = document.getElementById('issue_preview_name');
+    const quantityLabel = document.getElementById('issue_preview_quantity');
+    const unitLabel = document.getElementById('issue_preview_unit');
+
+    if (!selected || !selected.value) {
+      if (nameLabel) {
+        nameLabel.textContent = 'Select an item...';
+      }
+      if (quantityLabel) {
+        quantityLabel.textContent = '—';
+      }
+      if (unitLabel) {
+        unitLabel.textContent = '—';
+      }
+
+      return;
+    }
+
+    if (nameLabel) {
+      nameLabel.textContent = selected.textContent;
+    }
+    if (quantityLabel) {
+      quantityLabel.textContent = selected.dataset.quantity ?? '—';
+    }
+    if (unitLabel) {
+      unitLabel.textContent = selected.dataset.unit ?? '—';
+    }
+  }
+
+  function openIssueModalFor(itemId) {
+    if (!issueModal || !issueSelect) {
+      return;
+    }
+
+    if (itemId) {
+      const match = Array.from(issueSelect.options).find(function (option) {
+        return option.value === String(itemId);
+      });
+
+      if (match) {
+        issueSelect.value = match.value;
+      }
+    }
+
+    updateIssuePreview();
+    openModal(issueModal);
+  }
+
+  if (openIssueModalButton && issueModal) {
+    openIssueModalButton.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      openIssueModalFor(null);
+    });
+  }
+
+  if (issueSelect) {
+    issueSelect.addEventListener('change', updateIssuePreview);
+  }
+
+  document.addEventListener('click', function (event) {
+    const issueButton = event.target.closest('.openIssueModal');
+
+    if (!issueButton) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    openIssueModalFor(issueButton.dataset.itemId);
+  });
+
+  if (issueForm && issueSubmitBtn) {
+    issueForm.addEventListener('submit', function () {
+      // Prevent duplicate submission on double-click / repeated enter.
+      issueSubmitBtn.disabled = true;
+      issueSubmitBtn.dataset.processing = 'true';
+    });
+  }
+
+  /*
+  |--------------------------------------------------------------------------
   | CLOSE BUTTONS
   |--------------------------------------------------------------------------
   */
@@ -259,21 +652,12 @@ document.addEventListener('DOMContentLoaded', function () {
       event.stopPropagation();
 
       const modal = button.closest('.modal-overlay');
-      closeModal(modal);
-    });
-  });
 
-  /*
-  |--------------------------------------------------------------------------
-  | CLOSE WHEN CLICKING OUTSIDE MODAL
-  |--------------------------------------------------------------------------
-  */
-
-  document.querySelectorAll('.modal-overlay').forEach(function (modal) {
-    modal.addEventListener('click', function (event) {
-      if (event.target === modal) {
-        closeModal(modal);
+      if (modal === movementHistoryModal) {
+        movementHistoryRequest?.abort();
       }
+
+      closeModal(modal);
     });
   });
 
@@ -285,7 +669,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
+      movementHistoryRequest?.abort();
       closeAllModals();
     }
+  });
+
+  window.addEventListener('gct:navigation-before', function () {
+    movementHistoryRequest?.abort();
   });
 });

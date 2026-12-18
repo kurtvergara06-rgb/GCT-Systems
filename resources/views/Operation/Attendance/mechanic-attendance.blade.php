@@ -4,10 +4,18 @@
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
     'resources/css/Operation/Attendance/available-mechanics.css',
+    'resources/css/Operation/Attendance/batch-attendance.css',
     'resources/js/Main-js/sidebar.js',
-    'resources/js/Operation/Attendance/mechanic-attendance.js'
+    'resources/js/Operation/Attendance/mechanic-attendance.js',
+    'resources/js/Operation/Attendance/batch-attendance.js'
   ]"
 >
+  @php
+    $isMaintenanceUser = strtolower(trim((string) auth()->user()?->department)) === 'maintenance';
+    $attendanceDepartment = strtolower(trim((string) auth()->user()?->department));
+    $attendancePermissionModule = in_array($attendanceDepartment, ['operation', 'operations'], true) ? 'operation' : 'maintenance';
+    $canEditMechanicAttendance = auth()->user()?->hasSystemPermission($attendancePermissionModule, 'edit') ?? false;
+  @endphp
 
   <style>
     .badge.leave {
@@ -23,20 +31,55 @@
       font-weight: 700;
       line-height: 1;
     }
+    /* Edit modal: align native selectors with the custom 46px date/time pickers. */
+    #editMechanicAttendanceModal .form-group > input:not([type="hidden"]),
+    #editMechanicAttendanceModal .form-group > select,
+    #editMechanicAttendanceModal .form-group > .gct-picker-trigger {
+      box-sizing: border-box;
+      width: 100%;
+      height: 46px;
+      min-height: 46px;
+      border-radius: 10px;
+    }
+    #editMechanicAttendanceModal .mechanic-attendance-field-hint {
+      display: block;
+      margin-top: 5px;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #64748b;
+    }
+    /* Shared attendance-details presentation with driver records. */
+    #viewMechanicAttendanceModal .modal-box { width: min(650px, calc(100vw - 32px)); max-width: calc(100vw - 32px); padding: 0; overflow: hidden; }
+    #viewMechanicAttendanceModal .modal-header { display: flex; align-items: center; gap: 12px; padding: 22px 24px; border-bottom: 1px solid #e8eef5; }
+    #viewMechanicAttendanceModal .modal-header h2 { margin: 0; font-size: 19px; }
+    #viewMechanicAttendanceModal .attendance-view-icon { width: 46px; height: 46px; flex-shrink: 0; display: grid; place-items: center; border-radius: 12px; background: #fff1c7; color: #bc8400; }
+    #viewMechanicAttendanceModal .attendance-view-intro { margin: 5px 0 0; font-size: 12px; color: #64748b; }
+    #viewMechanicAttendanceModal .attendance-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 20px 24px; max-height: 55vh; overflow-y: auto; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card { min-width: 0; padding: 13px 14px; border: 1px solid #dbe5f1; background: #f8fafc; border-radius: 10px; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card strong { display: block; margin-bottom: 7px; color: #64748b; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card span { display: block; color: #10213e; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card .attendance-status-pill { display: inline-flex; width: auto; padding: 6px 12px; border-radius: 999px; background: #dff8e7; color: #166534; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card .attendance-status-pill[data-status="absent"] { background: #fee2e2; color: #991b1b; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card .attendance-status-pill[data-status="late"] { background: #fef3c7; color: #92400e; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card .attendance-status-pill[data-status="on leave"] { background: #ede9fe; color: #6d28d9; }
+    #viewMechanicAttendanceModal .mechanic-attendance-detail-card .attendance-status-pill[data-status="on duty"] { background: #dbeafe; color: #1e40af; }
+    #viewMechanicAttendanceModal .modal-actions { margin: 0 24px; padding: 16px 0 22px; border-top: 1px solid #e8eef5; justify-content: flex-end; }
+    #viewMechanicAttendanceModal .modal-actions .cancel-btn { background: #ffb900; color: #111827; border-color: #ffb900; font-weight: 800; }
+    @media (max-width: 580px) { #viewMechanicAttendanceModal .attendance-details-grid { grid-template-columns: 1fr; } #viewMechanicAttendanceModal .modal-header { padding: 18px; } }
   </style>
 
   <div class="app">
 
-  <x-layout.sidebar department="Operation" />
+  <x-layout.sidebar :department="$isMaintenanceUser ? 'Maintenance' : 'Operation'" />
 
-    <main class="main">
+    <main class="main mechanic-attendance-page">
       <x-layout.topbar
         title="Mechanic Attendance"
         subtitle="Manage and track mechanic attendance and availability"
         notification-count="6"
       />
 
-      @if($errors->any())
+      @if(isset($errors) && $errors->any())
         <div class="alert-error">
           <ul>
             @foreach($errors->all() as $error)
@@ -59,43 +102,7 @@
             <h2>Mechanic Attendance List</h2>
             <p>Track time-in, time-out, assigned job, and attendance status</p>
           </div>
-        </div>
-
-        <form
-          action="{{ route('mechanic-attendance', [], false) }}"
-          method="GET"
-          class="toolbar attendance-toolbar"
-        >
-          <div class="search-box">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input
-              type="text"
-              name="search"
-              value="{{ request('search') }}"
-              placeholder="Search mechanic name, ID, or assigned job..."
-            >
-          </div>
-
-          <div class="filter-group">
-            <select name="status" onchange="this.form.submit()" aria-label="Status">
-              <option value="All Status" {{ request('status') == 'All Status' ? 'selected' : '' }}>All Status</option>
-              <option value="Present" {{ request('status') == 'Present' ? 'selected' : '' }}>Present</option>
-              <option value="Late" {{ request('status') == 'Late' ? 'selected' : '' }}>Late</option>
-              <option value="On Duty" {{ request('status') == 'On Duty' ? 'selected' : '' }}>On Duty</option>
-              <option value="Absent" {{ request('status') == 'Absent' ? 'selected' : '' }}>Absent</option>
-              <option value="On Leave" {{ request('status') == 'On Leave' ? 'selected' : '' }}>On Leave</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            id="openImportAttendanceModal"
-            class="secondary-btn import-btn"
-          >
-            <i class="fa-solid fa-file-import"></i>
-            Import Data
-          </button>
-
+          @if($canEditMechanicAttendance)
           <button
             type="button"
             class="primary-btn batch-attendance-open"
@@ -104,17 +111,26 @@
             <i class="fa-solid fa-clipboard-check"></i>
             Record Daily Attendance
           </button>
-        </form>
+          @endif
 
-        <div class="table-wrap">
+        </div>
+
+        <x-ui.table-toolbar action="{{ route('mechanic-attendance', [], false) }}" data-server-filter="true" search-label="Search Mechanic Attendance" search-placeholder="Search mechanic name, ID, or assigned job..." :filter-count="1 + (int) (request()->filled('status') && request('status') !== 'All Status')"  :show-filter-count="false" filter-title="Filter Mechanic Attendance" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'shift' => 'Shift', 'status' => 'Status', 'time_in' => 'Time In']" default-sort="mechanic_name">
+          <x-slot:filters>
+            <x-ui.table-toolbar-field label="Status" name="status" default="All Status"><option value="All Status" @selected(request('status', 'All Status') === 'All Status')>All Statuses</option>@foreach(['Present','Late','On Duty','Absent','On Leave'] as $status)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field>
+            <x-ui.table-toolbar-field label="Attendance Date" name="attendance_date" type="date" :value="$summaryDate" />
+          </x-slot:filters>
+        </x-ui.table-toolbar>
+
+        <div class="table-wrap" style="margin-top: 16px;">
           <table class="attendance-table">
+            <colgroup><col style="width: 12%"><col style="width: 19%"><col style="width: 10%"><col style="width: 19%"><col style="width: 10%"><col style="width: 10%"><col style="width: 10%"><col style="width: 10%"></colgroup>
             <thead>
               <tr>
                 <th>ID</th>
                 <th>Mechanic</th>
                 <th>Shift</th>
                 <th>Assigned Job</th>
-                <th>Date</th>
                 <th>Time-in</th>
                 <th>Time-out</th>
                 <th>Status</th>
@@ -136,20 +152,30 @@
                 @endphp
 
                 <tr>
-                  <td>{{ $attendance->mechanic_id }}</td>
-                  <td>{{ $attendance->mechanic_name }}</td>
-                  <td>{{ $attendance->shift }}</td>
-                  <td>{{ $attendance->assigned_job ?? 'Available' }}</td>
-                  <td>{{ $attendance->attendance_date ? $attendance->attendance_date->format('m/d/y') : '—' }}</td>
+                  <td><span class="system-id-badge system-id-badge--small">{{ $attendance->mechanic_id }}</span></td>
+                  <td><span class="mechanic-attendance-name-chip">{{ $attendance->mechanic_name }}</span></td>
+                  <td><span class="gct-pill gct-pill--shift-{{ strtolower($attendance->shift) }}">{{ $attendance->shift }}</span></td>
+                  <td><span class="gct-pill {{ $attendance->display_assigned_job === 'Unassigned' ? 'gct-pill--unassigned' : 'gct-pill--scheduled' }}">{{ $attendance->display_assigned_job }}</span></td>
                   <td>{{ $attendance->time_in ? date('h:i A', strtotime($attendance->time_in)) : '--:--' }}</td>
                   <td>{{ $attendance->time_out ? date('h:i A', strtotime($attendance->time_out)) : '--:--' }}</td>
-                  <td><span class="badge {{ $statusClass }}">{{ $attendance->status }}</span></td>
+                  <td><x-ui.status-badge :status="$attendance->status" class="gct-pill gct-pill--attendance {{ $statusClass }}" /></td>
                   <td>
                     <div class="actions">
-                      <x-ui.action-buttom-modal
-                        class="edit open-edit-attendance-modal"
-                        title="Edit"
-                        icon="fa-pen"
+                      <button type="button" class="action-btn view open-view-mechanic-attendance-modal"
+                        title="View" aria-label="View mechanic attendance"
+                        data-mechanic-id="{{ $attendance->mechanic_id }}"
+                        data-mechanic-name="{{ $attendance->mechanic_name }}"
+                        data-shift="{{ $attendance->shift }}"
+                        data-assigned-job="{{ $attendance->display_assigned_job }}"
+                        data-attendance-date="{{ $attendance->attendance_date ? $attendance->attendance_date->format('M d, Y') : '—' }}"
+                        data-time-in="{{ $attendance->time_in ? date('h:i A', strtotime($attendance->time_in)) : '--:--' }}"
+                        data-time-out="{{ $attendance->time_out ? date('h:i A', strtotime($attendance->time_out)) : '--:--' }}"
+                        data-status="{{ $attendance->status }}">
+                        <i class="fa-solid fa-eye"></i>
+                      </button>
+                      @if($canEditMechanicAttendance)
+                      <button type="button" class="action-btn edit open-edit-attendance-modal"
+                        @if($attendance->has_active_job) disabled aria-disabled="true" title="Locked: active Maintenance Job Order" @else title="Edit" @endif
                         data-id="{{ $attendance->id }}"
                         data-mechanic-id="{{ $attendance->mechanic_id }}"
                         data-mechanic-name="{{ $attendance->mechanic_name }}"
@@ -160,7 +186,9 @@
                         data-time-out="{{ $attendance->time_out }}"
                         data-status="{{ $attendance->status }}"
                         data-update-url="{{ route('mechanic-attendance.update', $attendance->id, false) }}"
-                      />
+                      >
+                        <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                      </button>
 
                       <form
                         id="deleteAttendanceForm-{{ $attendance->id }}"
@@ -172,7 +200,7 @@
                         <button
                           type="button"
                           class="action-btn delete open-delete-attendance-modal"
-                          title="Delete"
+                          @if($attendance->has_active_job) disabled aria-disabled="true" title="Locked: active Maintenance Job Order" @else title="Delete" @endif
                           data-id="{{ $attendance->id }}"
                           data-mechanic-id="{{ $attendance->mechanic_id }}"
                           data-mechanic-name="{{ $attendance->mechanic_name }}"
@@ -180,11 +208,17 @@
                           <i class="fa-solid fa-trash"></i>
                         </button>
                       </form>
+                      @endif
                     </div>
                   </td>
                 </tr>
               @empty
-                <x-ui.empty-row colspan="9" message="No mechanic attendance records found." />
+                <x-ui.empty-row
+                  colspan="8"
+                  icon="fa-user-gear"
+                  message="No Mechanic Attendance Records Found"
+                  description="No mechanic attendance records match your selected date or shift filter."
+                />
               @endforelse
             </tbody>
           </table>
@@ -195,45 +229,24 @@
     </main>
   </div>
 
-  <div id="importAttendanceModal" class="modal-overlay">
-    <div class="modal-box">
+  <div id="viewMechanicAttendanceModal" class="modal-overlay">
+    <div class="modal-box wide-modal" role="dialog" aria-modal="true" aria-labelledby="viewMechanicAttendanceTitle">
       <div class="modal-header">
-        <h2>Import Mechanic Attendance Data</h2>
-        <button type="button" id="closeImportAttendanceModal" class="close-btn">&times;</button>
+        <span class="attendance-view-icon" aria-hidden="true"><i class="fa-solid fa-id-card"></i></span>
+        <div class="attendance-view-heading">
+          <h2 id="viewMechanicAttendanceTitle">Mechanic Attendance Details</h2>
+          <p class="attendance-view-intro">Complete mechanic attendance information.</p>
+        </div>
+        <button type="button" id="closeViewMechanicAttendanceModal" class="close-btn" aria-label="Close" style="margin-left:auto">&times;</button>
       </div>
-
-      <form
-        id="importAttendanceForm"
-        action="{{ route('mechanic-attendance.import', [], false) }}"
-        method="POST"
-        enctype="multipart/form-data"
-        class="job-form"
-        data-confirm-form
-        data-confirm-title="Import Mechanic Attendance?"
-        data-confirm-message="Are you sure you want to import these mechanic attendance records?"
-        data-confirm-button="Yes, Import Data"
-        data-confirm-type="warning"
-      >
-        @csrf
-        <div class="form-section-title full-width">
-          <h3>Upload CSV File</h3>
-          <p>Upload mechanic attendance records using a CSV file.</p>
-        </div>
-        <div class="form-group full-width">
-          <label>CSV File</label>
-          <input type="file" name="import_file" accept=".csv,.txt" required>
-        </div>
-        <div class="form-group full-width">
-          <small>Required columns: mechanic_name, shift, assigned_job, attendance_date, time_in, time_out, status</small>
-        </div>
-        <div class="modal-actions full-width">
-          <button type="button" id="cancelImportAttendanceModal" class="cancel-btn">Cancel</button>
-          <button type="submit" class="save-btn">Import Data</button>
-        </div>
-      </form>
+      <div class="attendance-details-grid" id="viewMechanicAttendanceContent"></div>
+      <div class="modal-actions">
+        <button type="button" id="dismissViewMechanicAttendanceModal" class="cancel-btn">Close</button>
+      </div>
     </div>
   </div>
 
+  @if($canEditMechanicAttendance)
   <div id="editMechanicAttendanceModal" class="modal-overlay">
     <div class="modal-box wide-modal">
       <div class="modal-header">
@@ -265,19 +278,13 @@
         </div>
         <div class="form-group">
           <label>Mechanic Name</label>
-          <input type="text" name="mechanic_name" id="edit_mechanic_name" required>
+          <input type="text" id="edit_mechanic_name" readonly aria-readonly="true" title="Mechanic identity is managed in the Master List">
         </div>
         <div class="form-group">
           <label>Shift</label>
           <select name="shift" id="edit_shift" required>
             <option value="Morning">Morning</option>
-            <option value="Afternoon">Afternoon</option>
-            <option value="Night">Night</option>
           </select>
-        </div>
-        <div class="form-group">
-          <label>Assigned Job</label>
-          <input type="text" name="assigned_job" id="edit_assigned_job">
         </div>
         <div class="form-group">
           <label>Date</label>
@@ -319,5 +326,6 @@
     cancel-id="cancelDeleteAttendance"
     confirm-id="confirmDeleteAttendance"
   />
+  @endif
 
 </x-layout.app>

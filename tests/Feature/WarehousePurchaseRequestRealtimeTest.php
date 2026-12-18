@@ -18,7 +18,7 @@ class WarehousePurchaseRequestRealtimeTest extends TestCase
     {
         Event::fake([SystemDataUpdated::class]);
 
-        $user = User::factory()->create();
+        $staff = User::factory()->create(['department' => 'Warehouse', 'role' => 'staff']);
 
         $inventoryItem = InventoryItem::create([
             'item_code' => 'PART-A',
@@ -42,8 +42,10 @@ class WarehousePurchaseRequestRealtimeTest extends TestCase
         ]);
 
         $response = $this
-            ->actingAs($user)
-            ->post(route('part-requests.issue', $purchaseRequest));
+            ->actingAs($staff)
+            ->post(route('part-requests.issue', $purchaseRequest), [
+                'issued_quantities' => [1],
+            ]);
 
         $response->assertRedirect();
 

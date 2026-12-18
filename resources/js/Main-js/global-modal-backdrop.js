@@ -36,11 +36,39 @@ const OVERLAY_SELECTORS = [
   '.confirm-modal-overlay',
   '.system-confirm-overlay',
   '.confirmation-modal-overlay',
+  '[class*="modal-overlay"]',
   '[data-modal-overlay]',
   '[data-gct-modal-overlay]'
 ];
 
 const OVERLAY_QUERY = OVERLAY_SELECTORS.join(', ');
+
+/**
+ * Modal interaction policy:
+ * clicking the backdrop itself must never dismiss a modal.
+ * Users must use an explicit X / Cancel / action button so an
+ * accidental outside click cannot discard form state.
+ */
+function preventBackdropDismissal(event) {
+  const target = event.target;
+
+  if (!(target instanceof Element)) {
+    return;
+  }
+
+  if (!target.matches(OVERLAY_QUERY)) {
+    return;
+  }
+
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+document.addEventListener(
+  'click',
+  preventBackdropDismissal,
+  true
+);
 
 /**
  * Checks whether a given modal overlay element is currently open and visible to the user.
@@ -90,6 +118,43 @@ function getVisibleOverlays() {
 
 let syncQueued = false;
 let isSyncing = false;
+let scrollLockActive = false;
+
+const supportsStableScrollbarGutter = (
+  typeof CSS !== 'undefined'
+  && typeof CSS.supports === 'function'
+  && CSS.supports('scrollbar-gutter: stable')
+);
+
+function lockBodyScroll() {
+  const body = document.body;
+  if (!body) return;
+
+  if (!scrollLockActive) {
+    const computedPaddingRight = window.getComputedStyle(body).paddingRight || '0px';
+    const scrollbarWidth = supportsStableScrollbarGutter
+      ? 0
+      : Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+
+    body.style.setProperty('--gct-modal-base-padding-right', computedPaddingRight);
+    body.style.setProperty('--gct-modal-scrollbar-compensation', `${scrollbarWidth}px`);
+    scrollLockActive = true;
+  }
+
+  body.classList.add('modal-open');
+  body.style.overflow = 'hidden';
+}
+
+function unlockBodyScroll() {
+  const body = document.body;
+  if (!body) return;
+
+  scrollLockActive = false;
+  body.classList.remove('modal-open');
+  body.style.overflow = '';
+  body.style.removeProperty('--gct-modal-base-padding-right');
+  body.style.removeProperty('--gct-modal-scrollbar-compensation');
+}
 
 /**
  * Synchronizes body scroll lock and stacked modal states based on visible overlays.
@@ -104,30 +169,29 @@ function syncState() {
     const count = visibleOverlays.length;
 
     if (count > 0) {
-      if (!document.body.classList.contains('modal-open')) {
-        document.body.classList.add('modal-open');
-      }
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
 
       if (count > 1) {
         document.body.classList.add('has-stacked-modal');
 
-        // Mark topmost overlay for stacked styling to avoid double-darkening
+        // The global confirmation must always be the topmost active dialog,
+        // independent of where page-level edit overlays sit in the DOM.
+        const confirmation = visibleOverlays.find((overlay) =>
+          overlay.id === 'globalConfirmationModal'
+        );
         visibleOverlays.forEach((overlay, idx) => {
-          const isTopmost = idx === count - 1;
-          if (isTopmost || overlay.classList.contains('global-confirmation-overlay')) {
-            overlay.classList.add('is-stacked-modal');
-          } else {
-            overlay.classList.remove('is-stacked-modal');
-          }
+          const isTopmost = confirmation
+            ? overlay === confirmation
+            : idx === count - 1;
+          overlay.classList.toggle('is-stacked-modal', isTopmost);
         });
       } else {
         document.body.classList.remove('has-stacked-modal');
         visibleOverlays[0].classList.remove('is-stacked-modal');
       }
     } else {
-      document.body.classList.remove('modal-open', 'has-stacked-modal');
-      document.body.style.overflow = '';
+      unlockBodyScroll();
+      document.body.classList.remove('has-stacked-modal');
 
       document.querySelectorAll('.is-stacked-modal').forEach((el) => {
         el.classList.remove('is-stacked-modal');
@@ -176,7 +240,7 @@ if (document.readyState === 'loading') {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'style', 'aria-hidden']
+      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
     });
     syncState();
   });
@@ -191,16 +255,14 @@ if (document.readyState === 'loading') {
 }
 
 window.addEventListener('load', syncState);
+window.addEventListener('resize', queueSync);
 
 // Public API
 window.GCTModalBackdrop = {
   sync: syncState,
   getVisibleOverlays,
   isOverlayVisible,
-  lock: () => {
-    document.body.classList.add('modal-open');
-    document.body.style.overflow = 'hidden';
-  },
+  lock: lockBodyScroll,
   unlock: () => {
     syncState();
   }

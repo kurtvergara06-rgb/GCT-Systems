@@ -5,10 +5,15 @@ namespace App\Http\Controllers\Warehouse;
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\JobOrder;
 use App\Models\Maintenance\PurchaseRequest;
+use App\Models\Warehouse\InventoryIssuance;
+use App\Models\Warehouse\InventoryIssuanceItem;
 use App\Models\Warehouse\InventoryItem;
 use App\Services\Warehouse\InventoryLedgerService;
+use App\Support\TableSort;
 use App\Traits\SystemDataUpdateBroadcaster;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class WarehousePartRequestController extends Controller
 {
@@ -36,6 +41,13 @@ class WarehousePartRequestController extends Controller
         'For Delivery',
         'Delivered',
         'Picked Up',
+    ];
+
+    private array $historyStatuses = [
+        'Issued',
+        'Rejected',
+        'Cancelled',
+        'Completed',
     ];
 
     /*
@@ -97,22 +109,20 @@ class WarehousePartRequestController extends Controller
 
     public function index(Request $request)
     {
-        /*
-        |--------------------------------------------------------------------------
-        | Active Part Requests
-        |--------------------------------------------------------------------------
-        | Show Maintenance PR only.
-        | Hide:
-        | - purchase-side copied PRs created for missing Warehouse parts
-        | - inventory restock requests like RST-2026-0001
-        | - RESTOCK job_order_no / bus_no
-        |--------------------------------------------------------------------------
-        */
+        $currentView = strtolower(trim((string) $request->input('view', 'active')));
+        if (! in_array($currentView, ['active', 'history'], true)) {
+            $currentView = 'active';
+        }
+
+        $statusOptions = $currentView === 'history'
+            ? $this->historyStatuses
+            : $this->statuses;
+
         $query = $this->warehouseMaintenanceRequestQuery()
-            ->whereIn('status', $this->statuses);
+            ->whereIn('status', $statusOptions);
 
         if ($request->filled('search')) {
-            $search = trim($request->search);
+            $search = trim((string) $request->search);
 
             $query->where(function ($q) use ($search) {
                 $q->where('pr_no', 'like', "%{$search}%")
@@ -127,8 +137,8 @@ class WarehousePartRequestController extends Controller
             $query->where('status', $request->status);
         }
 
+        TableSort::apply($query, $request, ['pr_no' => 'pr_no', 'created_at' => 'created_at', 'status' => 'status'], 'created_at', 'desc');
         $purchaseRequests = $query
-            ->latest()
             ->paginate(8)
             ->withQueryString();
 
@@ -136,30 +146,14 @@ class WarehousePartRequestController extends Controller
             return $this->prepareRequestForWarehouse($purchaseRequest);
         });
 
-        /*
-        |--------------------------------------------------------------------------
-        | Issued History
-        |--------------------------------------------------------------------------
-        | Maintenance issued history only.
-        |--------------------------------------------------------------------------
-        */
-        $issuedRequests = $this->warehouseMaintenanceRequestQuery()
-            ->where('status', 'Issued')
-            ->latest()
-            ->paginate(5, ['*'], 'history_page')
-            ->withQueryString();
+        $activeCount = $this->warehouseMaintenanceRequestQuery()
+            ->whereIn('status', $this->statuses)
+            ->count();
 
-        $issuedRequests->getCollection()->transform(function ($purchaseRequest) {
-            return $this->prepareRequestForWarehouse($purchaseRequest);
-        });
+        $historyCount = $this->warehouseMaintenanceRequestQuery()
+            ->whereIn('status', $this->historyStatuses)
+            ->count();
 
-        /*
-        |--------------------------------------------------------------------------
-        | Summary Counts
-        |--------------------------------------------------------------------------
-        | Restock requests are excluded here too.
-        |--------------------------------------------------------------------------
-        */
         $approved = $this->warehouseMaintenanceRequestQuery()
             ->where('status', 'Approved')
             ->count();
@@ -180,76 +174,152 @@ class WarehousePartRequestController extends Controller
             ->where('status', 'Issued')
             ->count();
 
-        $statuses = $this->statuses;
-
         return view('Warehouse.part-requests', compact(
             'purchaseRequests',
-            'issuedRequests',
             'approved',
             'forPurchase',
             'ordered',
             'delivered',
             'issued',
-            'statuses'
+            'currentView',
+            'statusOptions',
+            'activeCount',
+            'historyCount'
         ));
     }
 
     public function issue(PurchaseRequest $purchaseRequest)
     {
+        $this->authorizeWarehouseCapability('edit');
+
         if ($this->isRestockRequest($purchaseRequest)) {
             return redirect()
                 ->back()
                 ->with('error', 'Inventory restock requests cannot be issued from Warehouse Part Requests.');
         }
 
-        $missingPurchaseRequest = $this->getMissingPurchaseRequest($purchaseRequest);
-        $displayStatus = $missingPurchaseRequest?->status ?? $purchaseRequest->status;
-
-        if (! in_array($displayStatus, ['Approved', 'Delivered', 'Picked Up'], true)) {
+        if ($purchaseRequest->status === 'Issued' || $purchaseRequest->warehouse_status === 'Issued') {
             return redirect()
                 ->back()
-                ->with('error', 'Only approved, delivered, or picked up parts can be issued.');
+                ->with('error', 'This request has already been issued.');
         }
 
         $parts = $this->parseParts($purchaseRequest->item);
-        $inventoryCheck = $this->checkInventoryAvailability($parts);
 
-        if (! $inventoryCheck['available']) {
+        if (empty($parts)) {
             return redirect()
                 ->back()
-                ->with('error', 'Cannot issue parts. One or more requested parts are not available in inventory yet.');
+                ->with('error', 'No requested parts found on this requisition.');
         }
 
-        foreach ($parts as $part) {
-            $inventoryItem = $this->findInventoryItem($part['name'], $part['unit'] ?? '');
+        $issuedQuantities = [];
+        $issueDetails = [];
 
-            if (! $inventoryItem) {
-                continue;
+        foreach ($parts as $index => $part) {
+            $requested = (int) ($part['quantity'] ?? 1);
+            $actual = $requested; // Requested Quantity = Issued Quantity
+
+            $issuedQuantities[$index] = $actual;
+            $issueDetails[] = [
+                'name' => $part['name'],
+                'requested' => $requested,
+                'issued' => $actual,
+                'unit' => $part['unit'] ?? '',
+            ];
+        }
+
+        DB::transaction(function () use ($purchaseRequest, $parts, $issuedQuantities, $issueDetails) {
+            $lockedRequest = PurchaseRequest::query()->lockForUpdate()->findOrFail($purchaseRequest->id);
+
+            if ($this->isRestockRequest($lockedRequest)
+                || $lockedRequest->status === 'Issued'
+                || $lockedRequest->warehouse_status === 'Issued') {
+                throw ValidationException::withMessages([
+                    'workflow' => 'This request has already been issued or cannot be issued from Warehouse Part Requests.',
+                ]);
             }
 
-            $this->ledger->stockOut(
-                $inventoryItem,
-                (int) $part['quantity'],
-                $purchaseRequest->pr_no ?? $purchaseRequest->id,
-                'Issued through Warehouse Part Request.',
-                auth()->id()
-            );
-        }
+            $missingPurchaseRequest = $this->getMissingPurchaseRequest($lockedRequest);
+            $isPurchaseFlowReady = $missingPurchaseRequest
+                ? in_array($missingPurchaseRequest->status, ['Delivered', 'Picked Up'], true)
+                : $lockedRequest->status === 'Approved';
 
-        $purchaseRequest->update([
-            'status' => 'Issued',
-        ]);
+            if (! $isPurchaseFlowReady) {
+                throw ValidationException::withMessages([
+                    'workflow' => 'This request is not ready for issuance yet. Complete the Purchase and Warehouse receipt flow first.',
+                ]);
+            }
 
-        if ($missingPurchaseRequest) {
-            $missingPurchaseRequest->update([
+            $issuance = InventoryIssuance::create([
+                'issue_no' => $this->generateIssueNo(),
+                'issued_to' => 'Maintenance',
+                'purpose' => 'Parts issued for '.$lockedRequest->job_order_no,
+                'reference_no' => $lockedRequest->pr_no,
+                'issued_by' => auth()->id(),
+                'issued_at' => now(),
+            ]);
+
+            foreach ($parts as $index => $part) {
+                $matchedItem = $this->findInventoryItem($part['name'], $part['unit'] ?? '');
+                $inventoryItem = $matchedItem
+                    ? InventoryItem::query()->whereKey($matchedItem->id)->lockForUpdate()->first()
+                    : null;
+                $actual = (int) $issuedQuantities[$index];
+
+                if (! $inventoryItem || (int) $inventoryItem->quantity_available < $actual) {
+                    throw ValidationException::withMessages([
+                        'stock' => "Insufficient stock for {$part['name']}.",
+                    ]);
+                }
+
+                $movement = $this->ledger->stockOut(
+                    $inventoryItem,
+                    $actual,
+                    $lockedRequest->pr_no ?? $issuance->issue_no,
+                    'Issued through Warehouse Part Request '.$lockedRequest->pr_no.'.',
+                    auth()->id()
+                );
+
+                InventoryIssuanceItem::create([
+                    'inventory_issuance_id' => $issuance->id,
+                    'inventory_item_id' => $inventoryItem->id,
+                    'item_code' => $inventoryItem->item_code,
+                    'item_name' => $inventoryItem->parts_name ?? $inventoryItem->item_name ?? 'Inventory Item',
+                    'quantity' => $actual,
+                    'unit' => $inventoryItem->unit_of_measurement ?: $inventoryItem->unit,
+                    'previous_stock' => $movement->previous_stock,
+                    'new_stock' => $movement->new_stock,
+                    'stock_movement_id' => $movement->id,
+                ]);
+            }
+
+            $lockedRequest->update([
                 'status' => 'Issued',
+                'warehouse_status' => 'Issued',
+                'warehouse_issue_quantities' => $issueDetails,
+                'issued_at' => now(),
             ]);
-        }
 
-        JobOrder::where('job_order_no', $purchaseRequest->job_order_no)
-            ->update([
-                'part_status' => 'Issued',
-            ]);
+            if ($missingPurchaseRequest) {
+                PurchaseRequest::query()->whereKey($missingPurchaseRequest->id)->lockForUpdate()->firstOrFail()->update([
+                    'status' => 'Issued',
+                    'warehouse_status' => 'Issued',
+                    'warehouse_issue_quantities' => $issueDetails,
+                    'issued_at' => now(),
+                ]);
+            }
+
+            $hasOutstandingRequest = $this->warehouseMaintenanceRequestQuery()
+                ->where('job_order_no', $lockedRequest->job_order_no)
+                ->where('id', '!=', $lockedRequest->id)
+                ->where('status', '!=', 'Issued')
+                ->exists();
+
+            if (! $hasOutstandingRequest) {
+                JobOrder::where('job_order_no', $lockedRequest->job_order_no)
+                    ->update(['part_status' => 'Issued']);
+            }
+        });
 
         $this->broadcastSystemDataUpdated(
             'Warehouse',
@@ -266,6 +336,8 @@ class WarehousePartRequestController extends Controller
 
     public function sendToPurchase(PurchaseRequest $purchaseRequest)
     {
+        $this->authorizeWarehouseCapability('edit');
+
         if ($this->isRestockRequest($purchaseRequest)) {
             return redirect()
                 ->back()
@@ -301,21 +373,52 @@ class WarehousePartRequestController extends Controller
                 ->with('error', 'No missing parts found to send to Purchase Department.');
         }
 
-        $missingItemText = $this->buildPartsText($missingParts);
-        $missingTotalQuantity = collect($missingParts)->sum('needed');
-        $missingPrNo = $this->generateMissingPrNo($purchaseRequest->pr_no);
+        $failure = null;
+        $missingPurchaseRequest = DB::transaction(function () use ($purchaseRequest, $missingParts, &$failure) {
+            $lockedRequest = PurchaseRequest::query()->lockForUpdate()->findOrFail($purchaseRequest->id);
 
-        $missingPurchaseRequest = PurchaseRequest::create([
-            'pr_no' => $missingPrNo,
-            'job_order_no' => $purchaseRequest->job_order_no,
-            'bus_no' => $purchaseRequest->bus_no,
-            'item' => $missingItemText,
-            'quantity' => $missingTotalQuantity,
-            'status' => 'For Purchase',
-            'source_type' => 'Maintenance Request',
-            'remarks' => 'Missing parts from ' . $purchaseRequest->pr_no . '. Only unavailable parts were sent to Purchase Department.',
-            'date_requested' => now(),
-        ]);
+            if ($lockedRequest->status !== 'Approved') {
+                $failure = 'Only approved purchase requests can be sent to purchasing department.';
+
+                return null;
+            }
+
+            if ($this->missingPurchaseRequestExists($lockedRequest)) {
+                $failure = 'Missing parts were already sent to the Purchase Department.';
+
+                return null;
+            }
+
+            $missingItemText = $this->buildPartsText($missingParts);
+            $missingTotalQuantity = collect($missingParts)->sum('needed');
+            $missingPrNo = $this->generateMissingPrNo($lockedRequest->pr_no);
+
+            $createdRequest = PurchaseRequest::create([
+                'pr_no' => $missingPrNo,
+                'job_order_no' => $lockedRequest->job_order_no,
+                'bus_no' => $lockedRequest->bus_no,
+                'item' => $missingItemText,
+                'quantity' => $missingTotalQuantity,
+                'status' => 'For Purchase',
+                'source_type' => 'Maintenance Request',
+                'remarks' => 'Missing parts from '.$lockedRequest->pr_no.'. Only unavailable parts were sent to Purchase Department.',
+                'date_requested' => now(),
+            ]);
+
+            $oldRemarks = trim($lockedRequest->remarks ?? '');
+            $lockedRequest->update([
+                'remarks' => trim($oldRemarks.' Missing parts sent to Purchase as '.$missingPrNo.'.'),
+            ]);
+
+            JobOrder::where('job_order_no', $lockedRequest->job_order_no)
+                ->update(['part_status' => 'For Purchase']);
+
+            return $createdRequest;
+        });
+
+        if (! $missingPurchaseRequest) {
+            return redirect()->back()->with('error', $failure ?? 'Unable to send missing parts to Purchase.');
+        }
 
         $this->broadcastSystemDataUpdated(
             'Warehouse',
@@ -325,16 +428,13 @@ class WarehousePartRequestController extends Controller
             'Warehouse sent missing parts to Purchase Department.'
         );
 
-        $oldRemarks = trim($purchaseRequest->remarks ?? '');
-
-        $purchaseRequest->update([
-            'remarks' => trim($oldRemarks . ' Missing parts sent to Purchase as ' . $missingPrNo . '.'),
-        ]);
-
-        JobOrder::where('job_order_no', $purchaseRequest->job_order_no)
-            ->update([
-                'part_status' => 'For Purchase',
-            ]);
+        $this->broadcastSystemDataUpdated(
+            'Warehouse',
+            'PurchaseRequest',
+            'sent_to_purchase',
+            $purchaseRequest->id,
+            'Warehouse sent unavailable parts to Purchase.'
+        );
 
         return redirect()
             ->back()
@@ -373,13 +473,37 @@ class WarehousePartRequestController extends Controller
         $purchaseRequest->missing_purchase_request = $missingPurchaseRequest;
         $purchaseRequest->purchase_progress_status = $warehouseDisplayStatus;
 
+        $isPurchaseFlowReady = $missingPrAlreadyCreated
+            ? in_array($warehouseDisplayStatus, ['Delivered', 'Picked Up'], true)
+            : $purchaseRequest->status === 'Approved';
+
+        if ($purchaseRequest->status === 'Issued') {
+            $workflowStatus = 'Issued';
+        } elseif ($missingPrAlreadyCreated && $warehouseDisplayStatus === 'For Purchase') {
+            $workflowStatus = 'Waiting for Purchase';
+        } elseif ($missingPrAlreadyCreated && in_array($warehouseDisplayStatus, ['Ordered', 'For Pick-up', 'For Delivery'], true)) {
+            $workflowStatus = 'Waiting for Delivery';
+        } elseif ($inventoryCheck['available'] && $isPurchaseFlowReady) {
+            $workflowStatus = 'Ready to Issue';
+        } elseif (! $inventoryCheck['available'] && ! $missingPrAlreadyCreated) {
+            $workflowStatus = 'Needs Purchase';
+        } else {
+            $workflowStatus = 'Waiting for Stock';
+        }
+
+        $purchaseRequest->warehouse_workflow_status = $workflowStatus;
+
+        // Maintenance already approved the request. Warehouse has no second
+        // approval/hold/prepare gate; it either routes missing stock to Purchase
+        // or issues directly once the complete stock is physically available.
+        $purchaseRequest->can_approve_for_issue = false;
+        $purchaseRequest->can_hold = false;
+        $purchaseRequest->can_prepare = false;
+
         $purchaseRequest->can_issue =
             $purchaseRequest->status !== 'Issued'
             && $inventoryCheck['available']
-            && (
-                $purchaseRequest->status === 'Approved'
-                || in_array($warehouseDisplayStatus, ['Delivered', 'Picked Up'], true)
-            );
+            && $isPurchaseFlowReady;
 
         $purchaseRequest->needs_purchase =
             $purchaseRequest->status === 'Approved'
@@ -387,6 +511,28 @@ class WarehousePartRequestController extends Controller
             && ! $missingPrAlreadyCreated;
 
         return $purchaseRequest;
+    }
+
+    private function authorizeWarehouseCapability(string $capability): void
+    {
+        abort_unless(
+            auth()->user()?->hasSystemPermission('warehouse', $capability) ?? false,
+            403,
+            "Your role does not have permission to {$capability} warehouse records."
+        );
+    }
+
+    private function generateIssueNo(): string
+    {
+        $year = now()->format('Y');
+        $latest = InventoryIssuance::query()
+            ->where('issue_no', 'like', "ISS-{$year}-%")
+            ->lockForUpdate()
+            ->orderByDesc('id')
+            ->first();
+        $lastNumber = $latest?->issue_no ? (int) substr($latest->issue_no, -4) : 0;
+
+        return 'ISS-'.$year.'-'.str_pad((string) ($lastNumber + 1), 4, '0', STR_PAD_LEFT);
     }
 
     private function getMissingPurchaseRequest(PurchaseRequest $purchaseRequest): ?PurchaseRequest
@@ -405,7 +551,7 @@ class WarehousePartRequestController extends Controller
                 $q->whereNull('source_type')
                     ->orWhere('source_type', 'Maintenance Request');
             })
-            ->where('pr_no', 'like', $purchaseRequest->pr_no . '-P%')
+            ->where('pr_no', 'like', $purchaseRequest->pr_no.'-P%')
             ->latest()
             ->first();
     }
@@ -452,7 +598,7 @@ class WarehousePartRequestController extends Controller
                         'name' => $name,
                         'quantity' => max(1, $quantity),
                         'unit' => $unit,
-                        'needed_display' => trim(max(1, $quantity) . ($unit ? ' ' . $unit : '')),
+                        'needed_display' => trim(max(1, $quantity).($unit ? ' '.$unit : '')),
                     ];
                 }
 
@@ -465,7 +611,7 @@ class WarehousePartRequestController extends Controller
                         'name' => $name,
                         'quantity' => max(1, $quantity),
                         'unit' => $unit,
-                        'needed_display' => trim(max(1, $quantity) . ($unit ? ' ' . $unit : '')),
+                        'needed_display' => trim(max(1, $quantity).($unit ? ' '.$unit : '')),
                     ];
                 }
 
@@ -517,9 +663,9 @@ class WarehousePartRequestController extends Controller
                 'name' => $name,
                 'needed' => $neededQty,
                 'unit' => $inventoryUnit,
-                'needed_display' => trim($neededQty . ($inventoryUnit ? ' ' . $inventoryUnit : '')),
+                'needed_display' => trim($neededQty.($inventoryUnit ? ' '.$inventoryUnit : '')),
                 'available' => $availableQty,
-                'available_display' => trim($availableQty . ($inventoryUnit ? ' ' . $inventoryUnit : '')),
+                'available_display' => trim($availableQty.($inventoryUnit ? ' '.$inventoryUnit : '')),
                 'status' => $partStatus,
                 'matched_inventory_id' => $inventoryItem?->id,
             ];
@@ -529,9 +675,9 @@ class WarehousePartRequestController extends Controller
                     'name' => $name,
                     'needed' => $neededQty,
                     'unit' => $inventoryUnit,
-                    'needed_display' => trim($neededQty . ($inventoryUnit ? ' ' . $inventoryUnit : '')),
+                    'needed_display' => trim($neededQty.($inventoryUnit ? ' '.$inventoryUnit : '')),
                     'available' => $availableQty,
-                    'available_display' => trim($availableQty . ($inventoryUnit ? ' ' . $inventoryUnit : '')),
+                    'available_display' => trim($availableQty.($inventoryUnit ? ' '.$inventoryUnit : '')),
                     'status' => 'Not Available',
                 ];
             }
@@ -577,35 +723,31 @@ class WarehousePartRequestController extends Controller
             return null;
         }
 
-        $query = InventoryItem::query()
-            ->where(function ($q) use ($partName) {
-                $q->whereRaw('LOWER(TRIM(item_name)) = ?', [$partName])
-                    ->orWhereRaw('LOWER(TRIM(item_code)) = ?', [$partName]);
-            });
+        $identityScope = static function ($query) use ($partName): void {
+            $query->whereRaw('LOWER(TRIM(item_name)) = ?', [$partName])
+                ->orWhereRaw('LOWER(TRIM(item_code)) = ?', [$partName])
+                ->orWhereRaw('LOWER(TRIM(parts_name)) = ?', [$partName]);
+        };
 
         if ($unit !== '') {
-            $query->whereRaw('LOWER(TRIM(unit_of_measurement)) = ?', [$unit]);
+            $item = InventoryItem::query()
+                ->where($identityScope)
+                ->whereRaw('LOWER(TRIM(unit_of_measurement)) = ?', [$unit])
+                ->first();
+
+            if ($item) {
+                return $item;
+            }
         }
 
-        $item = $query->first();
-
-        if ($item) {
-            return $item;
-        }
-
-        $item = InventoryItem::query()
-            ->where(function ($q) use ($partName) {
-                $q->whereRaw('LOWER(TRIM(item_name)) = ?', [$partName])
-                    ->orWhereRaw('LOWER(TRIM(item_code)) = ?', [$partName]);
-            })
-            ->first();
-
-        if ($item) {
-            return $item;
-        }
-
+        /*
+         * Inventory issuance is intentionally strict. A partial-name fallback
+         * (for example, "Oil Filter" matching "Engine Oil Filter") can deduct
+         * the wrong stock item. If no exact normalized identity exists, treat
+         * the requested part as unavailable and route it through Purchase.
+         */
         return InventoryItem::query()
-            ->whereRaw('LOWER(TRIM(item_name)) LIKE ?', ["%{$partName}%"])
+            ->where($identityScope)
             ->first();
     }
 
@@ -617,19 +759,19 @@ class WarehousePartRequestController extends Controller
                 $qty = (int) ($part['needed'] ?? 1);
                 $unit = $this->normalizeUnit($part['unit'] ?? '');
 
-                return $name . ' - Qty: ' . $qty . ($unit ? ' ' . $unit : '');
+                return $name.' - Qty: '.$qty.($unit ? ' '.$unit : '');
             })
             ->implode(', ');
     }
 
     private function generateMissingPrNo(string $originalPrNo): string
     {
-        $base = $originalPrNo . '-P';
+        $base = $originalPrNo.'-P';
         $prNo = $base;
         $counter = 2;
 
         while (PurchaseRequest::where('pr_no', $prNo)->exists()) {
-            $prNo = $base . $counter;
+            $prNo = $base.$counter;
             $counter++;
         }
 

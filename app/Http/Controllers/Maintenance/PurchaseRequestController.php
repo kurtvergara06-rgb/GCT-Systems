@@ -9,6 +9,8 @@ use App\Services\PartParser;
 use App\Traits\SystemDataUpdateBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseRequestController extends Controller
 {
@@ -42,87 +44,9 @@ class PurchaseRequestController extends Controller
 
     private function canApprovePurchaseRequest(): bool
     {
-        if (! Auth::check()) {
-            return false;
-        }
+        $user = Auth::user();
 
-        $user =
-            Auth::user();
-
-        $department =
-            strtolower(
-                trim(
-                    (string)
-                        ($user->department ?? '')
-                )
-            );
-
-        $role =
-            strtolower(
-                trim(
-                    (string)
-                        ($user->role ?? '')
-                )
-            );
-
-        $normalizedDepartment =
-            preg_replace(
-                '/\s+/',
-                ' ',
-                str_replace(
-                    [
-                        '_',
-                        '-',
-                    ],
-                    ' ',
-                    $department
-                )
-            );
-
-        $normalizedRole =
-            preg_replace(
-                '/\s+/',
-                ' ',
-                str_replace(
-                    [
-                        '_',
-                        '-',
-                    ],
-                    ' ',
-                    $role
-                )
-            );
-
-        $isMaintenanceHead =
-            $normalizedDepartment
-                === 'maintenance'
-            && in_array(
-                $normalizedRole,
-                [
-                    'head',
-                    'admin',
-                    'maintenance head',
-                    'maintenance admin',
-                ],
-                true
-            );
-
-        $isSystemAdmin =
-            $normalizedDepartment
-                === 'admin'
-            && in_array(
-                $normalizedRole,
-                [
-                    'head',
-                    'admin',
-                    'system admin',
-                ],
-                true
-            );
-
-        return
-            $isMaintenanceHead
-            || $isSystemAdmin;
+        return $user?->hasSystemPermission('maintenance', 'approve') ?? false;
     }
 
     /* =========================================================
@@ -426,6 +350,9 @@ class PurchaseRequestController extends Controller
                 )
             ) === 'RESTOCK'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests are not allowed in Maintenance Purchase Requests.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -448,6 +375,9 @@ class PurchaseRequestController extends Controller
             )->first();
 
         if (! $jobOrder) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Selected job order was not found.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -467,6 +397,9 @@ class PurchaseRequestController extends Controller
                     ->assigned_mechanic
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'A mechanic must be assigned before creating a Purchase Request.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -486,6 +419,9 @@ class PurchaseRequestController extends Controller
                     ->part_needed
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'This Job Order has no requested parts.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -499,6 +435,9 @@ class PurchaseRequestController extends Controller
             $jobOrder->status
             === 'Completed'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'A Purchase Request cannot be created for a completed Job Order.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -534,15 +473,18 @@ class PurchaseRequestController extends Controller
                 ->first();
 
         if ($existingRequest) {
+            $existingMsg = $existingRequest->status === 'Rejected'
+                ? 'This Job Order already has a rejected Purchase Request. Revise and resubmit the same PR.'
+                : 'This Job Order already has a Purchase Request.';
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $existingMsg], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
                 ->with(
                     'error',
-                    $existingRequest->status
-                        === 'Rejected'
-                        ? 'This Job Order already has a rejected Purchase Request. Revise and resubmit the same PR.'
-                        : 'This Job Order already has a Purchase Request.'
+                    $existingMsg
                 );
         }
 
@@ -586,6 +528,9 @@ class PurchaseRequestController extends Controller
         if (
             count($parts) === 0
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Please add at least one requested part.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -611,49 +556,44 @@ class PurchaseRequestController extends Controller
            CREATE
         ====================================================== */
 
-        $purchaseRequest =
-            PurchaseRequest::create([
-                'pr_no' =>
-                    $this->generatePrNo(),
+        [$purchaseRequest, $jobOrder] = DB::transaction(function () use (
+            $formattedParts,
+            $jobOrder,
+            $totalQuantity,
+            $validated
+        ): array {
+            $lockedJobOrder = JobOrder::query()->lockForUpdate()->findOrFail($jobOrder->id);
 
-                'job_order_no' =>
-                    $jobOrder
-                        ->job_order_no,
+            $existingRequest = $this->maintenancePurchaseRequestQuery()
+                ->where('job_order_no', $lockedJobOrder->job_order_no)
+                ->latest()
+                ->first();
 
-                'bus_no' =>
-                    $jobOrder
-                        ->bus_no,
+            if ($existingRequest) {
+                throw ValidationException::withMessages([
+                    'job_order_no' => 'This Job Order already has a Purchase Request.',
+                ]);
+            }
 
-                'item' =>
-                    $formattedParts,
-
-                'quantity' =>
-                    $totalQuantity,
-
-                'status' =>
-                    'Submitted',
-
-                'source_type' =>
-                    'Maintenance Request',
-
-                'remarks' =>
-                    $validated[
-                        'remarks'
-                    ] ?? null,
-
-                'date_requested' =>
-                    now(),
+            $createdPurchaseRequest = PurchaseRequest::create([
+                'pr_no' => $this->generatePrNo(),
+                'job_order_no' => $lockedJobOrder->job_order_no,
+                'bus_no' => $lockedJobOrder->bus_no,
+                'item' => $formattedParts,
+                'quantity' => $totalQuantity,
+                'status' => 'Submitted',
+                'source_type' => 'Maintenance Request',
+                'remarks' => $validated['remarks'] ?? null,
+                'date_requested' => now(),
             ]);
 
-        /* Keep JO requested parts synchronized. */
+            $lockedJobOrder->update([
+                'part_needed' => $formattedParts,
+                'part_status' => 'Submitted',
+            ]);
 
-        $jobOrder->update([
-            'part_needed' =>
-                $formattedParts,
-
-            'part_status' =>
-                'Submitted',
-        ]);
+            return [$createdPurchaseRequest, $lockedJobOrder->fresh()];
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -670,6 +610,14 @@ class PurchaseRequestController extends Controller
             $jobOrder->id,
             'Job order part status was updated to Submitted.'
         );
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase request created successfully.',
+                'purchase_request' => $purchaseRequest,
+            ]);
+        }
 
         return redirect()
             ->to(route('purchase-requests', [], false))
@@ -692,6 +640,9 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests cannot be edited from Maintenance.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -710,14 +661,17 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->status
             !== 'Submitted'
         ) {
+            $msg = $purchaseRequest->status === 'Rejected'
+                ? 'This Purchase Request was rejected. Use Revise and Resubmit.'
+                : 'Only submitted Purchase Requests can be edited.';
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
                     'error',
-                    $purchaseRequest->status
-                        === 'Rejected'
-                        ? 'This Purchase Request was rejected. Use Revise and Resubmit.'
-                        : 'Only submitted Purchase Requests can be edited.'
+                    $msg
                 );
         }
 
@@ -768,6 +722,9 @@ class PurchaseRequestController extends Controller
                 )
             ) === 'RESTOCK'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests are not allowed in Maintenance Purchase Requests.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -786,6 +743,9 @@ class PurchaseRequestController extends Controller
             )->first();
 
         if (! $jobOrder) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Selected job order was not found.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -801,6 +761,9 @@ class PurchaseRequestController extends Controller
                     ->assigned_mechanic
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'The related Job Order must have an assigned mechanic.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -846,6 +809,9 @@ class PurchaseRequestController extends Controller
         if (
             count($parts) === 0
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Please add at least one requested part.'], 422);
+            }
             return redirect()
                 ->back()
                 ->withInput()
@@ -871,6 +837,14 @@ class PurchaseRequestController extends Controller
             $purchaseRequest
                 ->job_order_no;
 
+        DB::transaction(function () use (
+            $formattedParts,
+            $jobOrder,
+            $oldJobOrderNo,
+            $purchaseRequest,
+            $totalQuantity,
+            $validated
+        ): void {
         $purchaseRequest->update([
             'job_order_no' =>
                 $validated[
@@ -947,6 +921,7 @@ class PurchaseRequestController extends Controller
             'part_status' =>
                 'Submitted',
         ]);
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -955,6 +930,14 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->id,
             'A maintenance purchase request was updated.'
         );
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase request updated successfully.',
+                'purchase_request' => $purchaseRequest,
+            ]);
+        }
 
         return redirect()
             ->back()
@@ -977,6 +960,9 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests cannot be resubmitted from Maintenance.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -989,6 +975,9 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->status
             !== 'Rejected'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Only rejected Purchase Requests can be revised and resubmitted.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1023,6 +1012,9 @@ class PurchaseRequestController extends Controller
             )->first();
 
         if (! $jobOrder) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'The related Job Order was not found.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1037,6 +1029,9 @@ class PurchaseRequestController extends Controller
                     ->assigned_mechanic
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'The related Job Order must have an assigned mechanic before the PR can be resubmitted.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1084,6 +1079,13 @@ class PurchaseRequestController extends Controller
         | Only update the existing record.
         */
 
+        DB::transaction(function () use (
+            $formattedParts,
+            $jobOrder,
+            $purchaseRequest,
+            $totalQuantity,
+            $validated
+        ): void {
         $purchaseRequest->update([
             'item' =>
                 $formattedParts,
@@ -1119,6 +1121,7 @@ class PurchaseRequestController extends Controller
             'part_status' =>
                 'Submitted',
         ]);
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -1136,6 +1139,14 @@ class PurchaseRequestController extends Controller
             'The related Job Order part status was returned to Submitted.'
         );
 
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase Request revised and resubmitted successfully.',
+                'purchase_request' => $purchaseRequest,
+            ]);
+        }
+
         return redirect()
             ->to(route('purchase-requests', [], false))
             ->with(
@@ -1149,6 +1160,7 @@ class PurchaseRequestController extends Controller
     ========================================================= */
 
     public function approve(
+        Request $request,
         PurchaseRequest $purchaseRequest
     ) {
         if (
@@ -1156,6 +1168,9 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests cannot be approved from Maintenance.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1168,9 +1183,12 @@ class PurchaseRequestController extends Controller
             ! $this
                 ->canApprovePurchaseRequest()
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Your role does not have permission to approve purchase requests.'], 403);
+            }
             abort(
                 403,
-                'Only Maintenance Head can approve purchase requests.'
+                'Your role does not have permission to approve purchase requests.'
             );
         }
 
@@ -1178,6 +1196,9 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->status
             !== 'Submitted'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Only submitted purchase requests can be approved.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1186,7 +1207,16 @@ class PurchaseRequestController extends Controller
                 );
         }
 
-        $purchaseRequest->update([
+        $purchaseRequest = DB::transaction(function () use ($purchaseRequest): PurchaseRequest {
+        $lockedPurchaseRequest = PurchaseRequest::query()->lockForUpdate()->findOrFail($purchaseRequest->id);
+
+        if ($lockedPurchaseRequest->status !== 'Submitted') {
+            throw ValidationException::withMessages([
+                'status' => 'This Purchase Request changed and can no longer be approved.',
+            ]);
+        }
+
+        $lockedPurchaseRequest->update([
             'status' =>
                 'Approved',
 
@@ -1199,9 +1229,12 @@ class PurchaseRequestController extends Controller
 
         $this
             ->updateRelatedJobOrderPartStatus(
-                $purchaseRequest,
+                $lockedPurchaseRequest,
                 'Approved'
             );
+
+        return $lockedPurchaseRequest->fresh();
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -1210,6 +1243,14 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->id,
             'A maintenance purchase request was approved.'
         );
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase request approved successfully.',
+                'purchase_request' => $purchaseRequest,
+            ]);
+        }
 
         return redirect()
             ->back()
@@ -1224,6 +1265,7 @@ class PurchaseRequestController extends Controller
     ========================================================= */
 
     public function reject(
+        Request $request,
         PurchaseRequest $purchaseRequest
     ) {
         if (
@@ -1231,6 +1273,9 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests cannot be rejected from Maintenance.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1243,9 +1288,12 @@ class PurchaseRequestController extends Controller
             ! $this
                 ->canApprovePurchaseRequest()
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Your role does not have permission to reject purchase requests.'], 403);
+            }
             abort(
                 403,
-                'Only Maintenance Head can reject purchase requests.'
+                'Your role does not have permission to reject purchase requests.'
             );
         }
 
@@ -1253,6 +1301,9 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->status
             !== 'Submitted'
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Only submitted purchase requests can be rejected.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1261,7 +1312,16 @@ class PurchaseRequestController extends Controller
                 );
         }
 
-        $purchaseRequest->update([
+        $purchaseRequest = DB::transaction(function () use ($purchaseRequest, $request): PurchaseRequest {
+        $lockedPurchaseRequest = PurchaseRequest::query()->lockForUpdate()->findOrFail($purchaseRequest->id);
+
+        if ($lockedPurchaseRequest->status !== 'Submitted') {
+            throw ValidationException::withMessages([
+                'status' => 'This Purchase Request changed and can no longer be rejected.',
+            ]);
+        }
+
+        $lockedPurchaseRequest->update([
             'status' =>
                 'Rejected',
 
@@ -1272,14 +1332,17 @@ class PurchaseRequestController extends Controller
                 null,
 
             'remarks' =>
-                'Rejected by Maintenance Head',
+                $request->input('remarks', 'Rejected by Maintenance'),
         ]);
 
         $this
             ->updateRelatedJobOrderPartStatus(
-                $purchaseRequest,
+                $lockedPurchaseRequest,
                 'Rejected'
             );
+
+        return $lockedPurchaseRequest->fresh();
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -1288,6 +1351,14 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->id,
             'A maintenance purchase request was rejected.'
         );
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase request rejected successfully.',
+                'purchase_request' => $purchaseRequest,
+            ]);
+        }
 
         return redirect()
             ->back()
@@ -1329,16 +1400,28 @@ class PurchaseRequestController extends Controller
                 );
         }
 
-        $purchaseRequest->update([
+        $purchaseRequest = DB::transaction(function () use ($purchaseRequest): PurchaseRequest {
+        $lockedPurchaseRequest = PurchaseRequest::query()->lockForUpdate()->findOrFail($purchaseRequest->id);
+
+        if ($lockedPurchaseRequest->status !== 'Approved') {
+            throw ValidationException::withMessages([
+                'status' => 'This Purchase Request changed and can no longer be sent to Purchase.',
+            ]);
+        }
+
+        $lockedPurchaseRequest->update([
             'status' =>
                 'For Purchase',
         ]);
 
         $this
             ->updateRelatedJobOrderPartStatus(
-                $purchaseRequest,
+                $lockedPurchaseRequest,
                 'For Purchase'
             );
+
+        return $lockedPurchaseRequest->fresh();
+        });
 
         $this->broadcastSystemDataUpdated(
             'Maintenance',
@@ -1357,101 +1440,11 @@ class PurchaseRequestController extends Controller
     }
 
     /* =========================================================
-       DELIVERED
-    ========================================================= */
-
-    public function markDelivered(
-    PurchaseRequest $purchaseRequest
-    ) {
-        if (
-            $this->isRestockRequest(
-                $purchaseRequest
-            )
-        ) {
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'Inventory restock requests cannot be marked delivered from Maintenance.'
-                );
-        }
-
-        if (
-            ! in_array(
-                $purchaseRequest->status,
-                [
-                    'Ordered',
-                    'For Delivery',
-                ],
-                true
-            )
-        ) {
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'Only ordered or delivery-stage Purchase Requests can be marked as delivered.'
-                );
-        }
-
-        $purchaseRequest->update([
-            'status' => 'Delivered',
-        ]);
-
-        // Keep the remaining existing code.
-    }
-
-    /* =========================================================
-       ISSUE
-    ========================================================= */
-
-    public function issue(
-    PurchaseRequest $purchaseRequest
-    ) {
-        if (
-            $this->isRestockRequest(
-                $purchaseRequest
-            )
-        ) {
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'Inventory restock requests cannot be issued from Maintenance.'
-                );
-        }
-
-        if (
-            ! in_array(
-                $purchaseRequest->status,
-                [
-                    'Delivered',
-                    'Picked Up',
-                ],
-                true
-            )
-        ) {
-            return redirect()
-                ->back()
-                ->with(
-                    'error',
-                    'Only delivered or picked-up Purchase Requests can be issued.'
-                );
-        }
-
-        $purchaseRequest->update([
-            'status' => 'Issued',
-            'issued_at' => now(),
-        ]);
-
-        // Keep the remaining existing code.
-    }
-
-    /* =========================================================
        DELETE PR
     ========================================================= */
 
     public function destroy(
+        Request $request,
         PurchaseRequest $purchaseRequest
     ) {
         if (
@@ -1459,6 +1452,9 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest
             )
         ) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Inventory restock requests cannot be deleted from Maintenance.'], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
@@ -1477,14 +1473,17 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->status
             !== 'Submitted'
         ) {
+            $msg = $purchaseRequest->status === 'Rejected'
+                ? 'Rejected Purchase Requests cannot be deleted. Revise and resubmit the same PR.'
+                : 'This Purchase Request can no longer be deleted because it has already entered the approval or processing workflow.';
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
             return redirect()
                 ->back()
                 ->with(
                     'error',
-                    $purchaseRequest->status
-                        === 'Rejected'
-                        ? 'Rejected Purchase Requests cannot be deleted. Revise and resubmit the same PR.'
-                        : 'This Purchase Request can no longer be deleted because it has already entered the approval or processing workflow.'
+                    $msg
                 );
         }
 
@@ -1536,6 +1535,13 @@ class PurchaseRequestController extends Controller
             $purchaseRequestId,
             'A maintenance purchase request was deleted.'
         );
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Purchase request deleted successfully.',
+            ]);
+        }
 
         return redirect()
             ->back()
@@ -1635,6 +1641,7 @@ class PurchaseRequestController extends Controller
                 ->orderByDesc(
                     'id'
                 )
+                ->lockForUpdate()
                 ->first();
 
         if (! $lastPr) {

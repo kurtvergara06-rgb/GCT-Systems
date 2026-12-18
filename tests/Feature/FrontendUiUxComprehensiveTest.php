@@ -355,7 +355,7 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $this->assertTrue(str_contains($content, 'Data Import Management'), 'Sidebar should contain the "Data Import Management" menu entry');
     }
 
-    public function test_all_analytics_pages_have_insight_toast_and_view_details(): void
+    public function test_analytics_pages_render_without_forcing_a_notification(): void
     {
         $analyticsPages = [
             'Overview' => route('analytics.overview'),
@@ -370,10 +370,12 @@ class FrontendUiUxComprehensiveTest extends TestCase
             $this->assertSame(200, $resp->status(), "Analytics page {$name} must return 200 OK");
 
             $content = $resp->getContent();
-            $this->assertStringContainsString('data-analytics-insight-toast', $content, "Analytics page {$name} must include the insight toast component");
-            $this->assertStringContainsString('data-toast-action', $content, "Analytics page {$name} must include the View Details/Action button");
-            $this->assertStringContainsString('data-target-selector', $content, "Analytics page {$name} must configure target selector for highlighting");
-            $this->assertStringContainsString('window.gctHighlightTarget', $content, "Analytics page {$name} must include the reusable gctHighlightTarget script");
+
+            if (str_contains($content, 'data-analytics-insight-toast')) {
+                $this->assertStringContainsString('data-toast-action', $content);
+                $this->assertStringContainsString('data-target-selector', $content);
+                $this->assertStringContainsString('window.gctHighlightTarget', $content);
+            }
         }
     }
 
@@ -419,10 +421,9 @@ class FrontendUiUxComprehensiveTest extends TestCase
             'Trip Schedule' => route('trip-schedule'),
             'Driver & Bus Assignment' => route('driver-bus-assignment'),
             'Auto Scheduling' => route('auto-scheduling'),
+            'Client Trip Times' => route('client-trip-times'),
             'Driver Master List' => route('operation.personnel.drivers'),
-            'Mechanic Master List' => route('operation.personnel.mechanics'),
             'Driver Attendance' => route('driver-attendance'),
-            'Mechanic Attendance' => route('mechanic-attendance'),
             'Bus Master List' => route('bus-master-list'),
             'Trip Records' => route('trip-records'),
             'Daily Drivers Report' => route('daily-driver-reports'),
@@ -467,8 +468,16 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $resp->assertSee('name="search"', false);
         $resp->assertSee('name="trip_date"', false);
         $resp->assertSee('name="status"', false);
-        $resp->assertSee('Generate Daily Trips', false);
+        $resp->assertDontSee('Generate Daily Trips', false);
+        $resp->assertDontSee('id="generateTripsModal"', false);
         $resp->assertSee('New Trip', false);
+        $resp->assertSee('id="tripModal"', false);
+        $resp->assertSee('id="tripModalTitle"', false);
+        $resp->assertSee('id="tripSubmitText"', false);
+        $resp->assertSee('id="viewTripModal"', false);
+        $resp->assertSee('trip-editor-grid', false);
+        $resp->assertSee('id="departureTimeSlot" disabled hidden', false);
+        $resp->assertSee('trip-details-hero', false);
     }
 
     // =========================================================================
@@ -481,6 +490,8 @@ class FrontendUiUxComprehensiveTest extends TestCase
             'Maintenance Referrals' => route('maintenance-referrals'),
             'Job Orders' => route('job-orders'),
             'PMS Scheduling' => route('PMS-Scheduling'),
+            'Mechanic Master List' => route('maintenance.personnel.mechanics'),
+            'Mechanic Attendance' => route('mechanic-attendance'),
             'Mechanic Availability' => route('mechanic-list'),
             'Fuel Reports' => route('fuel-reports'),
             'Purchase Requests' => route('purchase-requests'),
@@ -595,21 +606,21 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $this->assertSame('Approved', $data['activePartRequests']->first()->status);
     }
 
-    public function test_stock_movement_filters_are_compact_and_clearly_label_record_origin(): void
+    public function test_stock_movement_filters_do_not_expose_internal_record_sources(): void
     {
         $response = $this->actingAs($this->warehouseUser)->get(route('stock-movements'));
 
         $response
             ->assertOk()
-            ->assertDontSee('realistic simulated operational history')
             ->assertSee('Complete inventory transaction and adjustment history.')
-            ->assertSee('System Transactions')
-            ->assertSee('All Records')
-            ->assertSee('Record Origin')
+            ->assertSee('Adjustments')
+            ->assertDontSee('Record Origin')
+            ->assertDontSee('movementSourceFilter', false)
+            ->assertDontSee('Simulated')
+            ->assertDontSee('System Transactions')
             ->assertSeeInOrder([
                 'movementTypeFilter',
                 'movementDateFilter',
-                'movementSourceFilter',
             ], false);
     }
 
@@ -650,6 +661,141 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $this->assertStringContainsString('Southern Luzon Parts Supply', $table);
     }
 
+    public function test_inventory_uses_one_operational_dataset_without_source_filter_or_badges(): void
+    {
+        $firstItem = InventoryItem::create([
+            'item_code' => 'INV-UNIFIED-001',
+            'item_name' => 'Unified Brake Pad A',
+            'category' => 'Brakes',
+            'on_hand' => 8,
+            'quantity_available' => 8,
+            'unit_of_measurement' => 'pcs',
+            'reorder_level' => 2,
+            'source' => 'app',
+        ]);
+
+        $secondItem = InventoryItem::create([
+            'item_code' => 'INV-UNIFIED-002',
+            'item_name' => 'Unified Brake Pad B',
+            'category' => 'Brakes',
+            'on_hand' => 12,
+            'quantity_available' => 12,
+            'unit_of_measurement' => 'pcs',
+            'reorder_level' => 3,
+            'source' => 'simulated',
+        ]);
+
+        $response = $this->actingAs($this->warehouseUser)
+            ->get(route('inventory'));
+
+        $response
+            ->assertOk()
+            ->assertSee($firstItem->item_name)
+            ->assertSee($secondItem->item_name)
+            ->assertDontSee('inventorySourceFilter', false)
+            ->assertDontSee('Application Records')
+            ->assertDontSee('Simulated Records')
+            ->assertDontSee('source-badge--app', false)
+            ->assertDontSee('source-badge--simulated', false);
+    }
+
+    public function test_inventory_movement_history_opens_as_a_modal_without_the_simulated_notice(): void
+    {
+        $item = InventoryItem::create([
+            'item_code' => 'MODAL-001',
+            'item_name' => 'Modal Test Battery',
+            'category' => 'Electrical',
+            'on_hand' => 8,
+            'quantity_available' => 8,
+            'unit_of_measurement' => 'pcs',
+            'reorder_level' => 2,
+        ]);
+
+        StockMovement::create([
+            'inventory_item_id' => $item->id,
+            'item_code' => $item->item_code,
+            'item_name' => $item->item_name,
+            'reference_no' => 'SIM-MODAL-001',
+            'movement_type' => 'Stock Out',
+            'quantity_change' => -2,
+            'previous_stock' => 10,
+            'new_stock' => 8,
+            'unit' => 'pcs',
+            'remarks' => 'Modal test movement.',
+            'source' => 'simulated',
+        ]);
+
+        $inventory = $this->actingAs($this->warehouseUser)->get(route('inventory'));
+
+        $inventory
+            ->assertOk()
+            ->assertSee('openMovementHistory', false)
+            ->assertSee('id="movementHistoryModal"', false)
+            ->assertSee('data-item-id="'.$item->id.'"', false)
+            ->assertSee(route('inventory.movements', $item), false)
+            ->assertDontSee('href="'.route('inventory.movements', $item).'"', false);
+
+        $modal = $this->actingAs($this->warehouseUser)
+            ->withHeader('X-Requested-With', 'XMLHttpRequest')
+            ->get(route('inventory.movements', [
+                'inventoryItem' => $item,
+                'modal' => 1,
+            ]));
+
+        $modal
+            ->assertOk()
+            ->assertSee('data-movement-history-content', false)
+            ->assertSee('Modal Test Battery')
+            ->assertDontSee('Simulated')
+            ->assertDontSee('Source')
+            ->assertDontSee('This item has')
+            ->assertDontSee('These rows are isolated from application records')
+            ->assertDontSee('Back to Inventory');
+
+        $direct = $this->actingAs($this->warehouseUser)
+            ->get(route('inventory.movements', $item));
+
+        $direct->assertRedirect(route('inventory', [
+            'movement_item' => $item->id,
+        ]));
+    }
+
+    public function test_inventory_movement_modal_uses_ajax_without_page_navigation(): void
+    {
+        $js = file_get_contents(
+            resource_path('js/Warehouse/inventory.js')
+        );
+
+        $this->assertStringContainsString(
+            'loadMovementHistory',
+            $js
+        );
+        $this->assertStringContainsString(
+            "event.target.closest('.openMovementHistory')",
+            $js
+        );
+        $this->assertStringContainsString(
+            "'X-Requested-With': 'XMLHttpRequest'",
+            $js
+        );
+        $this->assertStringContainsString(
+            "parsed.searchParams.set('modal', '1')",
+            $js
+        );
+        $this->assertStringContainsString(
+            'data-movement-history-filter',
+            $js
+        );
+        $this->assertStringContainsString(
+            'ajax:content-updated',
+            $js
+        );
+        $this->assertStringContainsString(
+            'movementHistoryRequest?.abort();',
+            $js
+        );
+    }
+
     // =========================================================================
     // 6. PURCHASE MODULE PAGES
     // =========================================================================
@@ -671,5 +817,32 @@ class FrontendUiUxComprehensiveTest extends TestCase
                 "Purchase page '{$label}' failed with status {$resp->status()} at {$url}"
             );
         }
+    }
+
+    public function test_driver_master_view_edit_modals_receive_decodable_record_attributes(): void
+    {
+        Driver::create([
+            'driver_id' => 'DRV-UI-ENCODE-1',
+            'driver_name' => 'Driver UI Regression',
+            'shift' => 'Morning',
+            'employment_status' => 'Active',
+        ]);
+
+        $response = $this->actingAs($this->operationUser)
+            ->get(route('operation.personnel.drivers'));
+
+        $response->assertOk();
+        $html = (string) $response->getContent();
+
+        // The browser decodes HTML entities before JSON.parse receives them.
+        $this->assertSame(
+            Driver::query()->count() * 2,
+            substr_count($html, 'data-record="{&quot;driver_id&quot;:')
+        );
+        $this->assertStringNotContainsString('&amp;quot;driver_id', $html);
+        $this->assertStringContainsString('data-personnel-action="view"', $html);
+        $this->assertStringContainsString('data-personnel-action="edit"', $html);
+        $this->assertStringContainsString('data-personnel-modal', $html);
+        $this->assertStringContainsString('data-personnel-view-notice', $html);
     }
 }

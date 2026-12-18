@@ -6,11 +6,46 @@
 @php
     $selectedPermissions = $selectedRolePermission->permissions ?? [];
     $isProtectedRole = $selectedRolePermission->role_key === 'admin_head';
-    $enabledCapabilities = collect($selectedPermissions)
-        ->flatMap(fn ($capabilities) => collect($capabilities)->filter())
+    $roleModuleKey = $isProtectedRole
+        ? null
+        : strtolower(trim((string) $selectedRolePermission->department));
+
+    $visibleModules = collect($permissionModules);
+
+    $enabledCapabilities = $visibleModules
+        ->flatMap(function ($module, $moduleKey) use ($selectedPermissions) {
+            return collect($module['capabilities'])->mapWithKeys(
+                fn ($capability, $capabilityKey) => [
+                    $moduleKey.'.'.$capabilityKey => (bool) data_get(
+                        $selectedPermissions,
+                        $moduleKey.'.'.$capabilityKey,
+                        false
+                    ),
+                ]
+            );
+        })
+        ->filter()
         ->count();
-    $totalCapabilities = collect($permissionModules)
+
+    $totalCapabilities = $visibleModules
         ->sum(fn ($module) => count($module['capabilities']));
+
+    $roleTypeLabel = $isProtectedRole
+        ? 'Protected'
+        : ucfirst((string) $selectedRolePermission->role_type);
+
+    $departmentLabel = $isProtectedRole
+        ? 'Administration'
+        : $selectedRolePermission->department;
+
+    $restrictedModuleLabels = collect($permissionModules)
+        ->except([$roleModuleKey])
+        ->pluck('label')
+        ->values();
+
+    $roleModule = $roleModuleKey
+        ? ($permissionModules[$roleModuleKey] ?? null)
+        : null;
 @endphp
 
 <x-ui.ajax-region
@@ -20,21 +55,27 @@
 >
     <div class="selected-role-header">
         <div class="selected-role-main">
-            <div class="selected-role-icon">
+            <div class="selected-role-icon {{ $isProtectedRole ? 'protected' : $selectedRolePermission->role_type }}">
                 <i class="fa-solid {{ $isProtectedRole ? 'fa-user-shield' : ($selectedRolePermission->role_type === 'head' ? 'fa-user-tie' : 'fa-user') }}"></i>
             </div>
 
             <div>
-                <span class="selected-label">Selected Role</span>
                 <h2>{{ $selectedRolePermission->label }}</h2>
-                <p>{{ $selectedRolePermission->department }} Department · {{ ucfirst($selectedRolePermission->role_type) }} role</p>
+                <p>{{ $selectedRolePermission->department }} Department · {{ $roleTypeLabel }} role</p>
             </div>
         </div>
 
-        <div class="selected-role-state">
-            <span>
-                <i class="fa-solid {{ $isProtectedRole ? 'fa-lock' : 'fa-circle-check' }}"></i>
-                {{ $isProtectedRole ? 'Protected' : $enabledCapabilities . ' of ' . $totalCapabilities . ' Allowed' }}
+        <div class="selected-role-badges">
+            @if($isProtectedRole)
+                <span class="protected-role-badge">
+                    <i class="fa-solid fa-lock"></i>
+                    Protected Role
+                </span>
+            @endif
+
+            <span class="active-role-badge">
+                <i class="fa-solid fa-circle-check"></i>
+                Active Role
             </span>
         </div>
     </div>
@@ -55,18 +96,27 @@
 
         <div class="role-capability-strip">
             <div class="capability-item">
-                <div class="capability-icon view"><i class="fa-solid fa-eye"></i></div>
-                <div><span>Role</span><strong>{{ $selectedRolePermission->label }}</strong></div>
+                <div class="capability-icon view"><i class="fa-solid fa-building"></i></div>
+                <div>
+                    <span>Department</span>
+                    <strong>{{ $departmentLabel }}</strong>
+                </div>
             </div>
 
             <div class="capability-item">
                 <div class="capability-icon edit"><i class="fa-solid fa-layer-group"></i></div>
-                <div><span>Allowed Access</span><strong>{{ $enabledCapabilities }} / {{ $totalCapabilities }}</strong></div>
+                <div>
+                    <span>Role Type</span>
+                    <strong>{{ $roleTypeLabel }}</strong>
+                </div>
             </div>
 
             <div class="capability-item">
-                <div class="capability-icon approve"><i class="fa-solid fa-clock-rotate-left"></i></div>
-                <div><span>Last Updated</span><strong>{{ $selectedRolePermission->updated_at?->diffForHumans() ?? 'Not yet' }}</strong></div>
+                <div class="capability-icon approve"><i class="fa-solid fa-shield-halved"></i></div>
+                <div>
+                    <span>Allowed Access</span>
+                    <strong>{{ $enabledCapabilities }} / {{ $totalCapabilities }}</strong>
+                </div>
             </div>
         </div>
 
@@ -84,7 +134,7 @@
 
                 <div class="permission-edit-banner-copy">
                     <strong>EDIT MODE ACTIVE</strong>
-                    <span>You are editing {{ $selectedRolePermission->label }} permissions. Changes are not saved yet.</span>
+                    <span>Only {{ $selectedRolePermission->department }} permissions can be saved currently. Other modules are shown for review until cross-module authorization is enabled.</span>
                 </div>
 
                 <span class="permission-edit-unsaved">
@@ -94,74 +144,126 @@
             </div>
         @endunless
 
-        <section class="module-access-section">
-            <div class="module-access-heading">
-                <div>
-                    <span class="section-kicker">Module Permissions</span>
-                    <h2>System Access</h2>
-                    <p id="permissionModeText">Review the permissions currently stored for this role.</p>
+        @if($isProtectedRole)
+            <section class="module-access-section system-wide-access">
+                <div class="module-access-heading">
+                    <div>
+                        <span class="section-kicker">Module Permissions</span>
+                        <h2>System-Wide Access</h2>
+                        <p>System Admin has protected access to every GCT module and capability.</p>
+                    </div>
+
+                    <span class="access-count-badge">
+                        <i class="fa-solid fa-circle-check"></i>
+                        {{ $visibleModules->count() }} of {{ $visibleModules->count() }} Modules
+                    </span>
                 </div>
 
-                <div class="access-legend">
-                    <span><i class="fa-solid fa-circle-check"></i> Allowed</span>
-                    <span><i class="fa-solid fa-circle-xmark"></i> Restricted</span>
+                <div class="system-admin-module-list">
+                    @foreach($visibleModules as $moduleKey => $module)
+                        <article class="system-admin-module-row">
+                            <div class="module-access-info">
+                                <div class="module-access-icon {{ $moduleKey }}">
+                                    <i class="fa-solid {{ $module['icon'] }}"></i>
+                                </div>
+
+                                <div>
+                                    <strong>{{ $module['label'] }}</strong>
+                                    <span>{{ $module['description'] }}</span>
+                                </div>
+                            </div>
+
+                            <div class="system-admin-capabilities">
+                                @foreach($module['capabilities'] as $capabilityKey => $capability)
+                                    <span class="protected-capability">
+                                        <i class="fa-solid fa-circle-check"></i>
+                                        {{ $capability['label'] }}
+                                    </span>
+                                @endforeach
+                            </div>
+                        </article>
+                    @endforeach
                 </div>
-            </div>
 
-            <div class="module-access-list">
-                @foreach($permissionModules as $moduleKey => $module)
-                    <article class="module-access-row">
-                        <div class="module-access-info">
-                            <div class="module-access-icon {{ $moduleKey }}">
-                                <i class="fa-solid {{ $module['icon'] }}"></i>
+                <div class="module-restriction-note full-access-note">
+                    <div class="restriction-note-icon">
+                        <i class="fa-solid fa-shield-halved"></i>
+                    </div>
+                    <div>
+                        <strong>Full System Access</strong>
+                        <p>System Admin can access Administration, Analytics, Operation, Maintenance, Purchase, and Warehouse modules.</p>
+                    </div>
+                </div>
+            </section>
+        @else
+            <section class="module-access-section system-wide-access department-module-matrix">
+                <div class="module-access-heading">
+                    <div>
+                        <span class="section-kicker">Module Permissions</span>
+                        <h2>System-Wide Module Access</h2>
+                        <p>Review all GCT modules. Only the home department is editable in this first UI phase; cross-module access is not enabled yet.</p>
+                    </div>
+                    <span class="access-count-badge">{{ $enabledCapabilities }} of {{ $totalCapabilities }} Allowed</span>
+                </div>
+                <div class="system-admin-module-list">
+                    @foreach($visibleModules->except(['administration']) as $moduleKey => $module)
+                        @php
+                            $isHomeModule = $moduleKey === $roleModuleKey;
+                            $capabilities = $module['capabilities'];
+                            // Warehouse approval is shown for design consistency, but it has no
+                            // backend capability yet and must not be submitted as a permission.
+                            if ($moduleKey === 'warehouse') {
+                                $capabilities = array_merge($capabilities, [
+                                    'approve' => ['label' => 'Approve', 'icon' => 'fa-check-double'],
+                                ]);
+                            }
+                        @endphp
+                        <article class="system-admin-module-row">
+                            <div class="module-access-info">
+                                <div class="module-access-icon {{ $moduleKey }}"><i class="fa-solid {{ $module['icon'] }}"></i></div>
+                                <div>
+                                    <strong>{{ $module['label'] }}</strong>
+                                    <span>{{ $module['description'] }}</span>
+                                </div>
                             </div>
-
-                            <div>
-                                <strong>{{ $module['label'] }}</strong>
-                                <span>{{ $module['description'] }}</span>
+                            <div class="system-admin-capabilities">
+                                @foreach($capabilities as $capabilityKey => $capability)
+                                    @php
+                                        $supported = array_key_exists($capabilityKey, $module['capabilities']);
+                                        $editable = $isHomeModule && $supported;
+                                        $isAllowed = $editable && (bool) data_get($selectedPermissions, $moduleKey.'.'.$capabilityKey, false);
+                                        $fieldName = "permissions[{$moduleKey}][{$capabilityKey}]";
+                                    @endphp
+                                    @if($editable)
+                                        <label class="protected-capability permission-option matrix-native-toggle {{ $isAllowed ? 'allowed' : 'restricted' }}" data-permission-option>
+                                            <input type="hidden" name="{{ $fieldName }}" value="0">
+                                            <input type="checkbox" name="{{ $fieldName }}" value="1" @checked($isAllowed) disabled data-permission-input>
+                                            <i class="fa-solid {{ $isAllowed ? 'fa-circle-check' : 'fa-circle-xmark' }} option-state"></i>
+                                            <span>{{ $capability['label'] }}</span>
+                                            <span class="permission-status-text" hidden>{{ $isAllowed ? 'Allowed' : 'Restricted' }}</span>
+                                        </label>
+                                    @else
+                                        <span class="protected-capability matrix-native-locked" title="{{ $supported ? 'Cross-module permissions will be enabled after backend authorization is implemented.' : 'Warehouse approval permission has not been implemented yet.' }}">
+                                            <i class="fa-solid fa-lock"></i> {{ $capability['label'] }}
+                                        </span>
+                                    @endif
+                                @endforeach
                             </div>
-                        </div>
-
-                        <div class="module-permission-options">
-                            @foreach($module['capabilities'] as $capabilityKey => $capability)
-                                @php
-                                    $isAllowed = (bool) data_get(
-                                        $selectedPermissions,
-                                        $moduleKey . '.' . $capabilityKey,
-                                        false
-                                    );
-                                    $fieldName = "permissions[{$moduleKey}][{$capabilityKey}]";
-                                @endphp
-
-                                <input type="hidden" name="{{ $fieldName }}" value="0">
-
-                                <label
-                                    class="permission-option {{ $isAllowed ? 'allowed' : 'restricted' }}"
-                                    data-permission-option
-                                >
-                                    <input
-                                        type="checkbox"
-                                        name="{{ $fieldName }}"
-                                        value="1"
-                                        {{ $isAllowed ? 'checked' : '' }}
-                                        disabled
-                                        hidden
-                                        data-permission-input
-                                    >
-
-                                    <div><i class="fa-solid {{ $capability['icon'] }}"></i></div>
-                                    <span>{{ $capability['label'] }}</span>
-                                    <i class="fa-solid {{ $isAllowed ? 'fa-circle-check' : 'fa-circle-xmark' }} option-state"></i>
-                                </label>
-                            @endforeach
-                        </div>
-                    </article>
-                @endforeach
-            </div>
-        </section>
+                        </article>
+                    @endforeach
+                </div>
+                <div class="module-restriction-note">
+                    <div class="restriction-note-icon"><i class="fa-solid fa-circle-info"></i></div>
+                    <div>
+                        <strong>UI preview — no cross-module access granted</strong>
+                        <p>System Admin can review every module here. Only {{ $selectedRolePermission->department }} permissions are currently saved; cross-module access and Warehouse approval require separate backend implementation.</p>
+                    </div>
+                </div>
+            </section>
+        @endif
 
         @unless($isProtectedRole)
-            <div class="module-access-heading permission-edit-actions">
+            <div class="permission-edit-actions">
                 <div class="selected-role-state" id="permissionEditStatus">
                     <span><i class="fa-solid fa-eye"></i> Review Mode</span>
                 </div>
@@ -178,7 +280,7 @@
                     </button>
 
                     <button type="button" class="primary-btn" id="editPermissionsButton">
-                        <i class="fa-solid fa-pen"></i>
+                        <i class="fa-solid fa-pen-to-square"></i>
                         Edit Permissions
                     </button>
 

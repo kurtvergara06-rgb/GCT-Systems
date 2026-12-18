@@ -4,13 +4,14 @@
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
     'resources/css/Purchase/Requested_Purchase/maintenance-requests.css',
+    'resources/css/Purchase/purchase-module-ui.css',
     'resources/js/Purchase/Requested_Purchase/maintenance-requests.js'
   ]"
 >
   <div class="app">
     <x-layout.sidebar department="Purchase" />
 
-    <main class="main">
+    <main class="main purchase-maintenance-requests-page purchase-module-page records-page">
       <x-layout.topbar
         title="Requested Purchases"
         subtitle="Purchase Department request inbox from Warehouse"
@@ -48,49 +49,22 @@
         />
       </section>
 
-      <section data-ajax-region="records" class="table-card requested-purchase-card">
+      <section data-ajax-region="records" class="table-card requested-purchase-card records-card">
         <div class="section-header">
           <div>
+            <span class="purchase-section-eyebrow">REQUEST INBOX</span>
             <h2>Requested Purchase Records</h2>
             <p>Only active maintenance purchase requests are shown here. Completed records are available in Purchase History.</p>
           </div>
+          <span class="purchase-section-count">{{ $purchaseRequests->total() }} active</span>
         </div>
 
-        <form
-          action="{{ route('maintenance-requests', [], false) }}"
-          method="GET"
-          class="toolbar requested-toolbar"
-        >
-          <div class="search-box">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input
-              type="text"
-              name="search"
-              value="{{ request('search') }}"
-              placeholder="Search PR no., JO no., bus, item, or status..."
-            >
-          </div>
+        <x-ui.table-toolbar action="{{ route('maintenance-requests', [], false) }}" class="records-toolbar" data-server-filter="true" search-label="Search Maintenance Requests" search-placeholder="Search PR no., JO no., bus, item, or status..." :filter-count="(int) (request()->filled('status') && request('status') !== 'All States')" filter-title="Filter Maintenance Requests" :sort-options="['created_at' => 'Created Date', 'pr_no' => 'PR Number', 'status' => 'Status']" default-sort="created_at" default-direction="desc">
+          <x-slot:filters><x-ui.table-toolbar-field label="Status" name="status" default="All States"><option value="All States">All States</option>@foreach(($statuses ?? []) as $status)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field></x-slot:filters>
+        </x-ui.table-toolbar>
 
-          <div class="filter-group">
-            <select
-              name="status"
-              id="requestedStatusFilter"
-              aria-label="Status"
-            >
-              <option value="All States" {{ request('status', 'All States') === 'All States' ? 'selected' : '' }}>
-                All States
-              </option>
-              @foreach(($statuses ?? []) as $status)
-                <option value="{{ $status }}" {{ request('status') === $status ? 'selected' : '' }}>
-                  {{ $status }}
-                </option>
-              @endforeach
-            </select>
-          </div>
-        </form>
-
-        <div class="table-wrap">
-          <table class="requested-purchase-table">
+        <div class="table-wrap records-table-wrap">
+          <table class="requested-purchase-table records-table">
             <thead>
               <tr>
                 <th>PR #</th>
@@ -128,7 +102,7 @@
                     {{ $purchaseRequest->created_at ? $purchaseRequest->created_at->format('m/d/y | h:i A') : '—' }}
                   </td>
                   <td>
-                    <div class="actions">
+                    <div class="actions record-actions">
                       <button
                         type="button"
                         class="action-btn view open-view-requested-pr-modal"
@@ -167,7 +141,9 @@
               @empty
                 <x-ui.empty-row
                   colspan="8"
-                  message="No requested purchases found."
+                  icon="fa-wrench"
+                  message="No Maintenance Requests Found"
+                  description="Maintenance requisitions endorsed for purchasing will appear here."
                 />
               @endforelse
             </tbody>

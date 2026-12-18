@@ -5,13 +5,15 @@ document.addEventListener('DOMContentLoaded', function () {
     const modalIcon = document.getElementById('globalConfirmationIcon');
     const confirmButton = document.getElementById('confirmGlobalAction');
     const cancelButton = document.getElementById('cancelGlobalConfirmation');
+    const closeButton = document.getElementById('closeGlobalConfirmation');
 
-    if (!modal || !modalTitle || !modalMessage || !modalIcon || !confirmButton || !cancelButton) {
+    if (!modal || !modalTitle || !modalMessage || !modalIcon || !confirmButton || !cancelButton || !closeButton) {
         return;
     }
 
     let pendingForm = null;
     let pendingCallback = null;
+    let closeOnCallbackConfirm = false;
     let pendingSubmitter = null;
     let isSubmitting = false;
 
@@ -39,43 +41,83 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function openModal() {
-        const openProfileMenu = document.querySelector('.sidebar-profile-menu.show');
-        if (openProfileMenu) {
-            openProfileMenu.classList.remove('show');
-            const toggle = document.querySelector('.sidebar-profile-toggle.active');
-            if (toggle) {
-                toggle.classList.remove('active');
-                toggle.setAttribute('aria-expanded', 'false');
-            }
+        // Keep the global dialog outside page-level stacking contexts (including
+        // Operation edit modals) so its confirmation buttons remain accessible.
+        if (modal.parentElement !== document.body) {
+            document.body.appendChild(modal);
         }
-
+        modal.style.zIndex = '105000';
         modal.style.display = 'flex';
         modal.classList.add('show', 'active');
         modal.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
 
-        window.setTimeout(() => confirmButton.focus(), 50);
-    }
-
-    function closeModal() {
-        modal.classList.remove('show', 'active');
-        modal.style.display = 'none';
-        modal.setAttribute('aria-hidden', 'true');
-
-        resetConfirmButton();
-
-        pendingForm = null;
-        pendingCallback = null;
-        pendingSubmitter = null;
         if (window.GCTModalBackdrop?.sync) {
             window.GCTModalBackdrop.sync();
         } else {
-            document.body.style.overflow = '';
+            document.body.style.overflow = 'hidden';
+        }
+
+        window.GCTSystemAnimations
+            ?.animateModalOpen?.(modal);
+
+        window.setTimeout(
+            () => confirmButton.focus(),
+            220
+        );
+    }
+
+    function closeModal() {
+        const finalizeClose = () => {
+            modal.classList.remove('show', 'active');
+            modal.style.display = 'none';
+            modal.setAttribute('aria-hidden', 'true');
+
+            resetConfirmButton();
+
+            pendingForm = null;
+            pendingCallback = null;
+            closeOnCallbackConfirm = false;
+            pendingSubmitter = null;
+
+            if (window.GCTModalBackdrop?.sync) {
+                window.GCTModalBackdrop.sync();
+            } else {
+                document.body.style.overflow = '';
+            }
+        };
+
+        if (
+            !window.GCTSystemAnimations
+                ?.animateModalClose?.(
+                    modal,
+                    finalizeClose
+                )
+        ) {
+            finalizeClose();
         }
     }
 
     function getFormMethod(form) {
         return String(form?.getAttribute('method') || 'GET').toUpperCase();
+    }
+
+    function markRealtimeMutationStart() {
+        if (window.GCTRealtimeMutation?.markNativeSubmit) {
+            window.GCTRealtimeMutation.markNativeSubmit();
+            return;
+        }
+
+        if (!window.GCTRealtimeLocalMutation) {
+            window.GCTRealtimeLocalMutation = {
+                pending: 0,
+                quietUntil: 0,
+            };
+        }
+
+        window.GCTRealtimeLocalMutation.quietUntil = Math.max(
+            Number(window.GCTRealtimeLocalMutation.quietUntil || 0),
+            Date.now() + 30000
+        );
     }
 
     function shouldConfirmForm(form) {
@@ -90,8 +132,6 @@ document.addEventListener('DOMContentLoaded', function () {
         switch (type) {
             case 'delete':
                 return { className: 'danger', icon: 'fa-triangle-exclamation' };
-            case 'logout':
-                return { className: 'danger', icon: 'fa-right-from-bracket' };
             case 'create':
                 return { className: 'create', icon: 'fa-plus' };
             case 'update':
@@ -113,7 +153,6 @@ document.addEventListener('DOMContentLoaded', function () {
         switch (type) {
             case 'approve':
                 return ['global-confirm-btn', 'approve-confirm-btn'];
-            case 'logout':
             case 'reject':
             case 'delete':
                 return ['global-confirm-btn', 'danger-btn'];
@@ -167,6 +206,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         isSubmitting = true;
         setConfirmLoading();
+        markRealtimeMutationStart();
         pendingForm.dataset.confirmed = 'true';
 
         const formToSubmit = pendingForm;
@@ -247,6 +287,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pendingForm = null;
         pendingSubmitter = null;
         pendingCallback = typeof callback === 'function' ? callback : null;
+        closeOnCallbackConfirm = options.closeOnConfirm === true;
         isSubmitting = false;
 
         configureModal(options);
@@ -262,6 +303,11 @@ document.addEventListener('DOMContentLoaded', function () {
         if (pendingCallback) {
             const callbackToRun = pendingCallback;
             pendingCallback = null;
+            if (closeOnCallbackConfirm) {
+                closeModal();
+                callbackToRun();
+                return;
+            }
             isSubmitting = true;
             setConfirmLoading();
             callbackToRun();
@@ -272,16 +318,22 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     cancelButton.addEventListener('click', closeModal);
-
-    modal.addEventListener('click', function (event) {
-        if (event.target === modal) {
-            closeModal();
-        }
-    });
+    closeButton.addEventListener('click', closeModal);
 
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && modal.classList.contains('show')) {
             closeModal();
         }
+    });
+
+    window.addEventListener('pageshow', function (event) {
+        if (!event.persisted || !window.GCTRealtimeLocalMutation) {
+            return;
+        }
+
+        window.GCTRealtimeLocalMutation.pending = 0;
+        window.GCTRealtimeLocalMutation.quietUntil = 0;
+        isSubmitting = false;
+        resetConfirmButton();
     });
 });

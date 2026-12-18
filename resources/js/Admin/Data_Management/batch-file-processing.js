@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function () {
+window.GCTPartialNavigation.registerInitializer('admin-batch-processing', '.batch-processing-page', function () {
     const fileInput = document.getElementById('gpsFileInput');
     const dropzone = document.getElementById('gpsDropzone');
     const chooseFileBtn = document.getElementById('chooseGpsFileBtn');
@@ -38,6 +38,9 @@ document.addEventListener('DOMContentLoaded', function () {
     const allowedExtensions = ['pdf', 'csv', 'json', 'txt', 'xls', 'xlsx'];
 
     let hasUnsavedBatchChanges = false;
+
+    const autoOpenPreview = document.querySelector('.batch-processing-page')
+        ?.dataset.autoOpenPreview;
 
     function setLoading(button, text) {
         if (!(button instanceof HTMLButtonElement)) {
@@ -102,6 +105,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!hasOpenModal) {
             document.body.classList.remove('modal-open');
         }
+    }
+
+    if (autoOpenPreview === 'raw') {
+        openModal(rawUploadModal);
+    } else if (autoOpenPreview === 'clean') {
+        openModal(cleanDataModal);
     }
 
     function showNotification(message, type = 'info') {

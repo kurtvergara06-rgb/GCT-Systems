@@ -5,6 +5,47 @@ document.addEventListener('DOMContentLoaded', () => {
   const passwordIcon = document.getElementById('passwordIcon');
   const loginForm = document.getElementById('loginForm');
   const loginButton = document.getElementById('loginBtn');
+  const accountStatusModal = document.querySelector('[data-account-status-modal]');
+  const cooldown = document.querySelector('[data-login-cooldown]');
+  const cooldownLabel = document.querySelector('[data-login-cooldown-label]');
+  if (cooldown && cooldownLabel) {
+    let remaining = Number(cooldown.dataset.loginCooldown) || 0;
+    const renderCooldown = () => {
+      cooldownLabel.textContent = String(Math.max(0, remaining));
+      if (loginButton) loginButton.disabled = remaining > 0;
+      if (remaining <= 0) {
+        cooldown.remove();
+        window.clearInterval(timer);
+      }
+    };
+    const timer = window.setInterval(() => {
+      remaining -= 1;
+      renderCooldown();
+    }, 1000);
+    renderCooldown();
+  }
+
+  const accountStatusClose = document.querySelector('[data-account-status-close]');
+
+  const closeAccountStatusModal = () => {
+    if (!accountStatusModal) return;
+    accountStatusModal.remove();
+    emailInput?.focus();
+  };
+
+  accountStatusClose?.addEventListener('click', closeAccountStatusModal);
+
+  accountStatusModal?.addEventListener('click', (event) => {
+    if (event.target === accountStatusModal) {
+      closeAccountStatusModal();
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && accountStatusModal?.isConnected) {
+      closeAccountStatusModal();
+    }
+  });
 
   const clearFieldError = (input) => {
     if (!input) return;

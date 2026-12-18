@@ -5,9 +5,14 @@ namespace App\Http\Controllers\Operation;
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\Bus;
 use App\Models\Operation\DailyDriverReport;
+use App\Models\Operation\DailyDriverReportTripEntry;
 use App\Models\Operation\Driver;
+use App\Models\Operation\DriverAttendance;
 use App\Models\Operation\TripSchedule;
 use App\Services\Operation\DailyDriverReportScheduleMatchService;
+use App\Services\Operation\TripDdrLifecycleService;
+use App\Services\Operation\OperationNumberSequenceService;
+use App\Support\TableSort;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -15,19 +20,20 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class DailyDriverReportController extends Controller
 {
     public function __construct(
-        private readonly DailyDriverReportScheduleMatchService $scheduleMatchService
-    ) {
-    }
+        private readonly DailyDriverReportScheduleMatchService $scheduleMatchService,
+        private readonly OperationNumberSequenceService $numberSequenceService
+    ) {}
 
     public function index(Request $request): View
     {
         $query = DailyDriverReport::query()
-            ->with(['driver', 'bus'])
+            ->with(['driver', 'bus', 'additionalTrips'])
             ->orderByDesc('report_date')
             ->orderByDesc('id');
 
@@ -42,6 +48,11 @@ class DailyDriverReportController extends Controller
                     ->orWhere('trip_ticket', 'like', "%{$search}%")
                     ->orWhere('from_location', 'like', "%{$search}%")
                     ->orWhere('to_location', 'like', "%{$search}%")
+                    ->orWhereHas('additionalTrips', function ($trips) use ($search) {
+                        $trips->where('trip_ticket', 'like', "%{$search}%")
+                            ->orWhere('from_location', 'like', "%{$search}%")
+                            ->orWhere('to_location', 'like', "%{$search}%");
+                    })
                     ->orWhereHas('bus', function ($busQuery) use ($search) {
                         $busQuery->where('bus_no', 'like', "%{$search}%");
                     });
@@ -69,13 +80,14 @@ class DailyDriverReportController extends Controller
             $query->where('bus_id', $request->integer('bus'));
         }
 
+        TableSort::apply($query, $request, ['report_date' => 'report_date', 'ddr_no' => 'ddr_no', 'driver_name' => 'driver_name', 'passengers' => 'passengers'], 'report_date', 'desc');
         $reports = $query
             ->paginate(8)
             ->withQueryString();
 
         $totalReports = DailyDriverReport::query()->count();
 
-        $today = now()->toDateString();
+        $today = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
 
         $reportsToday = DailyDriverReport::query()
             ->whereDate('report_date', $today)
@@ -83,10 +95,17 @@ class DailyDriverReportController extends Controller
 
         $passengersToday = DailyDriverReport::query()
             ->whereDate('report_date', $today)
-            ->sum('passengers');
+            ->sum('passengers')
+            + DailyDriverReportTripEntry::query()
+                ->whereHas('report', fn ($q) => $q->whereDate('report_date', $today))
+                ->sum('passengers');
 
-        $passengerCount = $reportsToday > 0
-            ? $passengersToday / $reportsToday
+        $tripsToday = DailyDriverReport::query()->whereDate('report_date', $today)->count()
+            + DailyDriverReportTripEntry::query()
+                ->whereHas('report', fn ($q) => $q->whereDate('report_date', $today))->count();
+
+        $passengerCount = $tripsToday > 0
+            ? $passengersToday / $tripsToday
             : 0;
 
         $drivers = Driver::query()
@@ -115,28 +134,11 @@ class DailyDriverReportController extends Controller
         );
     }
 
-    public function create(): View
-    {
-        $drivers = Driver::query()
-            ->orderBy('driver_name')
-            ->get(['driver_id', 'driver_name', 'shift', 'employment_status']);
-
-        [$activeBuses, $tripTicketSuggestions] = $this->encodeLookups();
-
-        return view(
-            'Operation.Daily_Driver_Reports.create',
-            compact(
-                'drivers',
-                'activeBuses',
-                'tripTicketSuggestions'
-            )
-        );
-    }
-
     private function encodeLookups(): array
     {
+        // DDR is a historical record. Do not hide buses that became inactive
+        // or entered maintenance after the date printed on the DDR.
         $activeBuses = Bus::query()
-            ->where('status', 'Active')
             ->orderBy('bus_no')
             ->get(['id', 'bus_no', 'plate_no', 'capacity', 'status']);
 
@@ -169,9 +171,16 @@ class DailyDriverReportController extends Controller
         $validated = $request->validate([
             'report_date' => [
                 'required',
-                'date',
-                'before_or_equal:today',
+                'date_format:Y-m-d',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($value > now(config('app.business_timezone', 'Asia/Manila'))->toDateString()) {
+                        $fail('The report date cannot be in the future.');
+                    }
+                },
             ],
+            'selected_trip_schedule_id' => ['nullable', 'integer', Rule::exists('trip_schedules', 'id')],
+            'unscheduled_mode' => ['sometimes', 'boolean'],
+            'unscheduled_reason' => ['nullable', 'required_if:unscheduled_mode,1', 'string', 'min:10', 'max:500'],
             'driver_id' => [
                 'required',
                 'string',
@@ -211,21 +220,122 @@ class DailyDriverReportController extends Controller
                 'integer',
                 'min:0',
             ],
+            'km' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'additional_trips' => ['sometimes', 'array', 'max:30'],
+            'additional_trips.*.trip_ticket' => ['required', 'string', 'max:50'],
+            'additional_trips.*.selected_trip_schedule_id' => ['nullable', 'integer', Rule::exists('trip_schedules', 'id')],
+            'additional_trips.*.from_location' => ['required', 'string', 'max:150'],
+            'additional_trips.*.to_location' => ['required', 'string', 'max:150'],
+            'additional_trips.*.departure_time' => ['required', 'date_format:H:i'],
+            'additional_trips.*.arrival_time' => ['required', 'date_format:H:i'],
+            'additional_trips.*.passengers' => ['required', 'integer', 'min:0'],
+            'additional_trips.*.km' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
         ]);
 
-        $duplicateExists = DailyDriverReport::query()
-            ->where('report_date', $validated['report_date'])
-            ->where('trip_ticket', $validated['trip_ticket'])
-            ->exists();
+        $unscheduled = (bool) ($validated['unscheduled_mode'] ?? false);
+        if (! $unscheduled && empty($validated['selected_trip_schedule_id'])) {
+            throw ValidationException::withMessages([
+                'selected_trip_schedule_id' => 'Select an assigned trip, or choose Record Unscheduled Trip and provide a reason.',
+            ]);
+        }
+        if ($unscheduled && ! empty($validated['selected_trip_schedule_id'])) {
+            throw ValidationException::withMessages([
+                'selected_trip_schedule_id' => 'An unscheduled report cannot also select a scheduled trip.',
+            ]);
+        }
+        if (! $unscheduled && ! empty($validated['unscheduled_reason'])) {
+            throw ValidationException::withMessages([
+                'unscheduled_reason' => 'Unscheduled reasons are only permitted for unscheduled reports.',
+            ]);
+        }
 
-        if ($duplicateExists) {
-            return redirect()
-                ->back()
-                ->withInput()
-                ->with(
-                    'error',
-                    'A daily driver report for this trip ticket already exists on the selected date.'
-                );
+        $selectedSchedule = null;
+        $selectedAssignment = null;
+        if (! empty($validated['selected_trip_schedule_id'])) {
+            $selectedSchedule = TripSchedule::query()
+                ->whereKey($validated['selected_trip_schedule_id'])
+                ->whereDate('trip_date', $validated['report_date'])
+                ->whereIn('status', ['Scheduled', 'Ready', 'Dispatched', 'Pending DDR', 'Completed', 'Delayed'])
+                ->first();
+            $selectedAssignment = $selectedSchedule?->assignments()
+                ->where('driver_id', $validated['driver_id'])
+                ->where('bus_id', $validated['bus_id'])
+                ->first();
+            if (! $selectedSchedule || ! $selectedAssignment || $selectedSchedule->estimatedArrivalDateTime()->isFuture()) {
+                throw ValidationException::withMessages([
+                    'selected_trip_schedule_id' => 'The selected trip does not match the report date, driver, and bus. Re-select the assigned trip.',
+                ]);
+            }
+            if (DailyDriverReport::query()->where('trip_assignment_id', $selectedAssignment->id)->exists()
+                || DailyDriverReportTripEntry::query()->where('trip_assignment_id', $selectedAssignment->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'selected_trip_schedule_id' => 'A DDR is already linked to this assigned trip. Select another trip or review the existing report.',
+                ]);
+            }
+
+        }
+
+
+        $additionalScheduleLinks = [];
+        $claimedAssignmentIds = $selectedAssignment ? [$selectedAssignment->id] : [];
+        foreach (($validated['additional_trips'] ?? []) as $index => $entry) {
+            $scheduleId = $entry['selected_trip_schedule_id'] ?? null;
+            if ($unscheduled && $scheduleId) {
+                throw ValidationException::withMessages([
+                    "additional_trips.{$index}.selected_trip_schedule_id" => 'Unscheduled reports cannot select assigned trips.',
+                ]);
+            }
+            if (! $unscheduled && ! $scheduleId) {
+                throw ValidationException::withMessages([
+                    "additional_trips.{$index}.selected_trip_schedule_id" => 'Choose the assigned trip for this entry.',
+                ]);
+            }
+            if (! $scheduleId) {
+                continue;
+            }
+            $schedule = TripSchedule::query()
+                ->whereKey($scheduleId)
+                ->whereDate('trip_date', $validated['report_date'])
+                ->whereIn('status', ['Ready', 'Dispatched', 'Pending DDR', 'Completed', 'Delayed'])
+                ->first();
+            $assignment = $schedule?->assignments()
+                ->where('driver_id', $validated['driver_id'])
+                ->where('bus_id', $validated['bus_id'])
+                ->first();
+            if (! $schedule || ! $assignment || $schedule->estimatedArrivalDateTime()->isFuture()
+                || in_array($assignment->id, $claimedAssignmentIds, true)
+                || DailyDriverReport::query()->where('trip_assignment_id', $assignment->id)->exists()
+                || DailyDriverReportTripEntry::query()->where('trip_assignment_id', $assignment->id)->exists()) {
+                throw ValidationException::withMessages([
+                    "additional_trips.{$index}.selected_trip_schedule_id" => 'The selected assignment is invalid, duplicated, or already reported.',
+                ]);
+            }
+            $claimedAssignmentIds[] = $assignment->id;
+            $additionalScheduleLinks[$index] = [$schedule->id, $assignment->id];
+        }
+
+        $allTickets = collect([$validated['trip_ticket']])
+            ->merge(collect($validated['additional_trips'] ?? [])->pluck('trip_ticket'))
+            ->map(fn ($ticket) => trim((string) $ticket));
+        $normalizedTickets = $allTickets->map(fn ($ticket) => mb_strtolower($ticket));
+        if ($normalizedTickets->duplicates()->isNotEmpty()) {
+            return back()->withInput()->with('error', 'A trip ticket cannot be repeated within the same DDR.');
+        }
+
+        $existingTicket = DailyDriverReport::query()
+            ->whereDate('report_date', $validated['report_date'])
+            ->whereIn('trip_ticket', $allTickets)
+            ->exists()
+            || DailyDriverReportTripEntry::query()
+                ->whereIn('trip_ticket', $allTickets)
+                ->whereHas('report', fn ($query) => $query->whereDate('report_date', $validated['report_date']))
+                ->exists();
+
+        if ($existingTicket) {
+            return back()->withInput()->with(
+                'error',
+                'A daily driver report for this trip ticket already exists on the selected date.'
+            );
         }
 
         $driver = Driver::query()
@@ -244,45 +354,126 @@ class DailyDriverReportController extends Controller
 
         $ddrNo = '';
 
-        DB::transaction(function () use ($validated, $driver, $departure, $arrival, &$ddrNo) {
-            $year = substr($validated['report_date'], 0, 4);
+        $year = substr($validated['report_date'], 0, 4);
+        $latestNumber = DailyDriverReport::query()
+            ->where('ddr_no', 'like', "DDR-{$year}-%")
+            ->selectRaw('MAX(CAST(RIGHT(ddr_no, 4) AS UNSIGNED)) AS maximum')
+            ->value('maximum');
+        $nextNumber = $this->numberSequenceService->next(
+            "ddr:{$year}",
+            (int) $latestNumber
+        );
+        $ddrNo = 'DDR-'
+            .$year
+            .'-'
+            .str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
 
-            $latest = DailyDriverReport::query()
-                ->lockForUpdate()
-                ->where('ddr_no', 'like', "DDR-{$year}-%")
-                ->orderByDesc('id')
-                ->first();
+        try {
+            DB::transaction(function () use (
+                $validated,
+                $driver,
+                $departure,
+                $arrival,
+                $allTickets,
+                $normalizedTickets,
+                $ddrNo,
+                $selectedSchedule,
+                $selectedAssignment,
+                $additionalScheduleLinks,
+                $unscheduled
+            ): void {
+                $report = DailyDriverReport::create([
+                    'ddr_no' => $ddrNo,
+                    'report_date' => $validated['report_date'],
+                    'driver_id' => $validated['driver_id'],
+                    'driver_name' => $driver?->driver_name
+                        ?: $validated['driver_id'],
+                    'bus_id' => $validated['bus_id'],
+                    'trip_schedule_id' => $selectedSchedule?->id,
+                    'trip_assignment_id' => $selectedAssignment?->id,
+                    'unscheduled_reason' => $unscheduled ? trim($validated['unscheduled_reason']) : null,
+                    'route_deviation_reason' => $validated['route_deviation_reason'] ?? null,
+                    'trip_ticket' => $validated['trip_ticket'],
+                    'from_location' => $validated['from_location'],
+                    'to_location' => $validated['to_location'],
+                    'departure_time' => $departure->format('H:i:s'),
+                    'arrival_time' => $arrival->format('H:i:s'),
+                    'passengers' => $validated['passengers'],
+                    'km' => $validated['km'] ?? null,
+                    'encoded_by' => auth()->id(),
+                ]);
 
-            $lastNumber = $latest && $latest->ddr_no
-                ? (int) substr($latest->ddr_no, -4)
-                : 0;
+                foreach ($allTickets as $index => $ticket) {
+                    $inserted = DB::table('daily_driver_report_ticket_claims')->insertOrIgnore([
+                        'daily_driver_report_id' => $report->id,
+                        'report_date' => $validated['report_date'],
+                        'normalized_ticket' => $normalizedTickets->get($index),
+                        'trip_ticket' => $ticket,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
 
-            $ddrNo = 'DDR-'
-                . $year
-                . '-'
-                . str_pad(
-                    (string) ($lastNumber + 1),
-                    4,
-                    '0',
-                    STR_PAD_LEFT
+                    if ($inserted !== 1) {
+                        throw ValidationException::withMessages([
+                            'trip_ticket' => 'A daily driver report for this trip ticket already exists on the selected date.',
+                        ]);
+                    }
+                }
+
+                foreach (($validated['additional_trips'] ?? []) as $index => $trip) {
+                    $report->additionalTrips()->create([
+                        'sequence' => $index + 2,
+                        'trip_schedule_id' => $additionalScheduleLinks[$index][0] ?? null,
+                        'trip_assignment_id' => $additionalScheduleLinks[$index][1] ?? null,
+                        'route_deviation_reason' => $trip['route_deviation_reason'] ?? null,
+                        'trip_ticket' => trim($trip['trip_ticket']),
+                        'from_location' => $trip['from_location'],
+                        'to_location' => $trip['to_location'],
+                        'departure_time' => $trip['departure_time'].':00',
+                        'arrival_time' => $trip['arrival_time'].':00',
+                        'passengers' => $trip['passengers'],
+                        'km' => $trip['km'] ?? null,
+                    ]);
+                }
+                // DDR is GCT's evidence of actual attendance. Active drivers
+                // remain eligible for planning even without this record.
+                if ($driver) {
+                    $lockedDriver = Driver::query()
+                        ->whereKey($driver->id)->lockForUpdate()->firstOrFail();
+                    $attendance = DriverAttendance::query()
+                        ->where('driver_id', $lockedDriver->driver_id)
+                        ->whereDate('attendance_date', $validated['report_date'])
+                        ->first();
+
+                    if ($attendance) {
+                        if ($attendance->status !== 'Present') {
+                            $attendance->update(['status' => 'Present']);
+                        }
+                    } else {
+                        DriverAttendance::create([
+                            'driver_id' => $lockedDriver->driver_id,
+                            'driver_name' => $lockedDriver->driver_name,
+                            'shift' => 'Morning',
+                            'attendance_date' => $validated['report_date'],
+                            'status' => 'Present',
+                        ]);
+                    }
+                }
+
+                foreach (collect([$selectedSchedule?->id])->merge(collect($additionalScheduleLinks)->pluck(0))->filter()->unique() as $scheduleId) {
+                    app(TripDdrLifecycleService::class)->reconcile((int) $scheduleId);
+                }
+            }, 5);
+        } catch (ValidationException $exception) {
+            if (isset($exception->errors()['trip_ticket'])) {
+                return back()->withInput()->with(
+                    'error',
+                    $exception->errors()['trip_ticket'][0]
                 );
+            }
 
-            DailyDriverReport::create([
-                'ddr_no' => $ddrNo,
-                'report_date' => $validated['report_date'],
-                'driver_id' => $validated['driver_id'],
-                'driver_name' => $driver?->driver_name
-                    ?: $validated['driver_id'],
-                'bus_id' => $validated['bus_id'],
-                'trip_ticket' => $validated['trip_ticket'],
-                'from_location' => $validated['from_location'],
-                'to_location' => $validated['to_location'],
-                'departure_time' => $departure->format('H:i:s'),
-                'arrival_time' => $arrival->format('H:i:s'),
-                'passengers' => $validated['passengers'],
-                'encoded_by' => auth()->id(),
-            ]);
-        });
+            throw $exception;
+        }
 
         return redirect()
             ->route('daily-driver-reports')
@@ -292,79 +483,199 @@ class DailyDriverReportController extends Controller
             );
     }
 
-    public function show(
-        Request $request,
-        DailyDriverReport $dailyDriverReport
-    ): View {
-        $report = $dailyDriverReport->load(['driver', 'bus', 'encoder']);
+    private function assertDdrEditable(DailyDriverReport $report): void
+    {
+        if ($report->trip_schedule_id !== null || $report->trip_assignment_id !== null
+            || $report->incidents()->exists()
+            || $report->additionalTrips()->where(function ($query) {
+                $query->whereNotNull('trip_schedule_id')->orWhereNotNull('trip_assignment_id');
+            })->exists()) {
+            throw ValidationException::withMessages([
+                'report' => 'This DDR is linked to operational history and cannot be modified.',
+            ]);
+        }
+    }
 
-        $schedule = $this->scheduleMatchService->match($report);
+    public function update(Request $request, DailyDriverReport $dailyDriverReport): RedirectResponse
+    {
+        $data = $request->validate([
+            'from_location' => ['required', 'string', 'max:150'],
+            'to_location' => ['required', 'string', 'max:150'],
+            'departure_time' => ['required', 'date_format:H:i'],
+            'arrival_time' => ['required', 'date_format:H:i'],
+            'passengers' => ['required', 'integer', 'min:0'],
+            'km' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'additional_trips' => ['sometimes', 'array'],
+            'additional_trips.*.id' => ['required', 'integer'],
+            'additional_trips.*.from_location' => ['required', 'string', 'max:150'],
+            'additional_trips.*.to_location' => ['required', 'string', 'max:150'],
+            'additional_trips.*.departure_time' => ['required', 'date_format:H:i'],
+            'additional_trips.*.arrival_time' => ['required', 'date_format:H:i'],
+            'additional_trips.*.passengers' => ['required', 'integer', 'min:0'],
+            'additional_trips.*.km' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+        ]);
 
-        $comparison = $this->scheduleMatchService->comparison(
-            $schedule,
-            $report->departure_time,
-            $report->arrival_time
-        );
+        DB::transaction(function () use ($dailyDriverReport, $data): void {
+            $report = DailyDriverReport::query()->whereKey($dailyDriverReport->id)
+                ->lockForUpdate()->firstOrFail();
+            $this->assertDdrEditable($report);
+            $existingEntries = $report->additionalTrips()->lockForUpdate()->get()->keyBy('id');
+            $submittedEntries = collect($data['additional_trips'] ?? []);
+            $submittedIds = $submittedEntries->pluck('id')->map(fn ($id) => (int) $id);
+            if ($submittedIds->duplicates()->isNotEmpty()
+                || $submittedIds->sort()->values()->all() !== $existingEntries->keys()->sort()->values()->all()) {
+                throw ValidationException::withMessages([
+                    'additional_trips' => 'The trip entries have changed. Reload the report before saving.',
+                ]);
+            }
+            $report->update([
+                'from_location' => $data['from_location'],
+                'to_location' => $data['to_location'],
+                'departure_time' => $data['departure_time'].':00',
+                'arrival_time' => $data['arrival_time'].':00',
+                'passengers' => $data['passengers'],
+                'km' => $data['km'] ?? null,
+            ]);
+            foreach ($submittedEntries as $entryData) {
+                $entry = $existingEntries->get((int) $entryData['id']);
+                $entry->update([
+                    'from_location' => $entryData['from_location'],
+                    'to_location' => $entryData['to_location'],
+                    'departure_time' => $entryData['departure_time'].':00',
+                    'arrival_time' => $entryData['arrival_time'].':00',
+                    'passengers' => $entryData['passengers'],
+                    'km' => $entryData['km'] ?? null,
+                ]);
+            }
+        });
 
-        return view(
-            'Operation.Daily_Driver_Reports.show',
-            compact('report', 'comparison')
-        );
+        return redirect()->route('daily-driver-reports')
+            ->with('success', 'DDR details updated.');
+    }
+
+    public function destroy(DailyDriverReport $dailyDriverReport): RedirectResponse
+    {
+        DB::transaction(function () use ($dailyDriverReport): void {
+            $report = DailyDriverReport::query()
+                ->whereKey($dailyDriverReport->id)->lockForUpdate()->firstOrFail();
+
+            // Apply the same protection to update and delete, including an
+            // additional entry linked through its assignment alone.
+            $this->assertDdrEditable($report);
+
+            $reportDate = $report->report_date?->toDateString();
+            $driverId = $report->driver_id;
+
+            // Only erroneous standalone records may be removed.
+            $report->additionalTrips()->delete();
+            DB::table('daily_driver_report_ticket_claims')
+                ->where('daily_driver_report_id', $report->id)->delete();
+            $report->delete();
+
+            // Remove only an unlinked, time-free Present entry when there is
+            // no remaining DDR evidence for this driver and date.
+            // Records used by trip assignments or containing manual punch
+            // times must be preserved as independent historical evidence.
+            if ($driverId && $reportDate
+                && ! DailyDriverReport::query()
+                    ->where('driver_id', $driverId)
+                    ->whereDate('report_date', $reportDate)->exists()) {
+                $attendance = DriverAttendance::query()
+                    ->where('driver_id', $driverId)
+                    ->whereDate('attendance_date', $reportDate)
+                    ->lockForUpdate()->first();
+
+                if ($attendance && $attendance->status === 'Present'
+                    && $attendance->time_in === null && $attendance->time_out === null
+                    && ! $attendance->tripAssignments()->exists()) {
+                    $attendance->delete();
+                }
+            }
+        });
+
+        return redirect()->route('daily-driver-reports')
+            ->with('success', 'The unlinked daily driver report was deleted.');
+    }
+
+    public function assignedDrivers(Request $request): JsonResponse
+    {
+        $validated = $request->validate(['report_date' => ['required', 'date_format:Y-m-d']]);
+        $driverIds = \App\Models\Operation\TripAssignment::query()
+            ->whereHas('tripSchedule', fn ($query) => $query
+                ->whereDate('trip_date', $validated['report_date'])
+                ->whereNotIn('status', ['Cancelled', 'Missed']))
+            ->distinct()
+            ->pluck('driver_id')
+            ->values();
+
+        return response()->json(['driver_ids' => $driverIds]);
     }
 
     public function scheduleLookup(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
-            'report_date' => ['required', 'date'],
-            'driver_id' => ['required', 'string'],
-            'bus_id' => ['required', 'integer'],
+        $validated = $request->validate([
+            'report_date' => ['required', 'date_format:Y-m-d'],
+            'driver_id' => ['nullable', 'string', Rule::exists('drivers', 'driver_id')],
+            'bus_id' => ['nullable', 'integer', Rule::exists('buses', 'id')],
         ]);
 
-        if ($validator->fails()) {
-            return response()->json([
-                'schedules' => [],
-                'message' => 'Schedule match unavailable.',
-            ], 422);
+        if (empty($validated['driver_id']) && empty($validated['bus_id'])) {
+            return response()->json(['schedules' => [], 'message' => 'Choose a driver or bus to see assignments.']);
         }
 
         $schedules = TripSchedule::query()
-            ->with('shuttleRoute')
-            ->whereDate('trip_date', $validator->validated()['report_date'])
-            ->whereHas('assignment', function ($assignmentQuery) use ($validator) {
-                $assignmentQuery
-                    ->where('driver_id', $validator->validated()['driver_id'])
-                    ->where('bus_id', $validator->validated()['bus_id']);
+            ->with([
+                'shuttleRoute',
+                'assignments' => fn ($query) => $query
+                    ->when(! empty($validated['driver_id']), fn ($q) => $q->where('driver_id', $validated['driver_id']))
+                    ->when(! empty($validated['bus_id']), fn ($q) => $q->where('bus_id', $validated['bus_id']))
+                    ->with('bus'),
+            ])
+            ->whereDate('trip_date', $validated['report_date'])
+            ->whereNotIn('status', ['Cancelled', 'Missed'])
+            ->whereHas('assignments', function ($query) use ($validated): void {
+                if (! empty($validated['driver_id'])) {
+                    $query->where('driver_id', $validated['driver_id']);
+                }
+                if (! empty($validated['bus_id'])) {
+                    $query->where('bus_id', $validated['bus_id']);
+                }
             })
             ->orderBy('departure_time')
             ->get([
-                'trip_code',
-                'shift',
-                'departure_time',
-                'estimated_arrival_time',
-                'status',
+                'id', 'shuttle_route_id', 'trip_code', 'shift', 'trip_date',
+                'departure_time', 'estimated_arrival_time', 'estimated_arrival_date', 'status',
             ]);
 
-        $rows = $schedules->map(fn (TripSchedule $schedule) => [
-            'trip_code' => $schedule->trip_code,
-            'route_label' => $schedule->shuttleRoute
-                ? ($schedule->shuttleRoute->route_code
-                    . ' - ' . $schedule->shuttleRoute->route_name)
-                : null,
-            'origin' => $schedule->shuttleRoute?->origin,
-            'destination' => $schedule->shuttleRoute?->destination,
-            'shift' => $schedule->shift,
-            'departure_time' => substr($schedule->departure_time, 0, 5),
-            'estimated_arrival_time' => substr($schedule->estimated_arrival_time, 0, 5),
-            'status' => $schedule->status,
-        ]);
+        $rows = $schedules->filter(fn (TripSchedule $schedule) => ! $schedule->estimatedArrivalDateTime()->isFuture())
+            ->flatMap(function (TripSchedule $schedule) use ($validated) {
+            return $schedule->assignments
+                ->filter(fn ($assignment) => empty($validated['bus_id'])
+                    || (int) $assignment->bus_id === (int) $validated['bus_id'])
+                ->map(fn ($assignment) => [
+                    'id' => $schedule->id,
+                    'trip_code' => $schedule->trip_code,
+                    'driver_id' => $assignment->driver_id,
+                    'driver_name' => $assignment->driver_name,
+                    'bus_id' => $assignment->bus_id,
+                    'bus_no' => $assignment->bus?->bus_no,
+                    'route_label' => $schedule->shuttleRoute
+                        ? ($schedule->shuttleRoute->route_code.' - '.$schedule->shuttleRoute->route_name)
+                        : null,
+                    'origin' => $schedule->shuttleRoute?->origin,
+                    'destination' => $schedule->shuttleRoute?->destination,
+                    'shift' => $schedule->shift,
+                    'departure_time' => substr((string) $schedule->departure_time, 0, 5),
+                    'estimated_arrival_time' => substr((string) $schedule->estimated_arrival_time, 0, 5),
+                    'status' => $schedule->status,
+                ]);
+        })->values();
 
         return response()->json([
             'schedules' => $rows,
             'message' => $rows->isEmpty()
-                ? 'No scheduled trip matches the selected driver and bus on this date.'
-                : ($rows->count() === 1
-                    ? 'Scheduled trip found for this driver and bus.'
-                    : count($rows) . ' scheduled trips found for this driver and bus. The closest departure will be used for the comparison.'),
+                ? 'No assigned trips were found. You may still encode an unscheduled physical DDR.'
+                : 'Choose the correct assigned trip to prefill its planned route and bus.',
         ]);
     }
 }

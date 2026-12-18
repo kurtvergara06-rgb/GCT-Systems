@@ -11,6 +11,7 @@
     $authUser = auth()->user();
 
     $displayName = trim($authUser?->name ?? $userName ?? 'Guest User');
+    $profilePhotoUrl = $authUser?->profilePhotoUrl();
     $departmentRaw = trim($authUser?->department ?? $department ?? 'Department');
     $roleRaw = strtolower(trim($authUser?->role ?? ''));
 
@@ -72,9 +73,17 @@
                 ],
             ],
             [
+                'label' => 'Attendance & Availability',
+                'icon' => 'fa-calendar-check',
+                'children' => [
+                    ['label' => 'Mechanic Attendance', 'route' => 'mechanic-attendance', 'icon' => 'fa-clipboard-user'],
+                ],
+            ],
+            [
                 'label' => 'Resources',
                 'icon' => 'fa-toolbox',
                 'children' => [
+                    ['label' => 'Mechanic Master List', 'route' => 'maintenance.personnel.mechanics', 'icon' => 'fa-users-gear'],
                     ['label' => 'Mechanic Availability', 'route' => 'mechanic-list', 'icon' => 'fa-user-gear'],
                     ['label' => 'Fuel Reports', 'route' => 'fuel-reports', 'icon' => 'fa-gas-pump'],
                 ],
@@ -126,45 +135,41 @@
     if (in_array($componentDepartment, ['operation', 'operations'], true)) {
         $items = [
             ['label' => 'Dashboard', 'route' => 'dashboard-operation', 'icon' => 'fa-table-cells-large'],
-            ['label' => 'Routes', 'route' => 'operation.routes', 'icon' => 'fa-route'],
             [
-                'label' => 'Scheduling',
+                'label' => 'Master Data',
+                'icon' => 'fa-database',
+                'children' => [
+                    ['label' => 'Driver Master List', 'route' => 'operation.personnel.drivers', 'icon' => 'fa-id-card'],
+                    ['label' => 'Bus Master List', 'route' => 'bus-master-list', 'icon' => 'fa-bus'],
+                    ['label' => 'Route Management', 'route' => 'operation.routes', 'icon' => 'fa-route'],
+                ],
+            ],
+            [
+                'label' => 'Attendance & Availability',
+                'icon' => 'fa-calendar-check',
+                'children' => [
+                    ['label' => 'Driver Attendance', 'route' => 'driver-attendance', 'icon' => 'fa-user-check'],
+                    ['label' => 'Bus Availability', 'route' => 'bus-availability', 'icon' => 'fa-bus-simple'],
+                ],
+            ],
+            [
+                'label' => 'Trip Planning & Scheduling',
                 'icon' => 'fa-calendar-days',
                 'children' => [
                     ['label' => 'Trip Schedule', 'route' => 'trip-schedule', 'icon' => 'fa-calendar-days'],
                     ['label' => 'Driver & Bus Assignment', 'route' => 'driver-bus-assignment', 'icon' => 'fa-user-tie'],
                     ['label' => 'Auto Scheduling', 'route' => 'auto-scheduling', 'icon' => 'fa-wand-magic-sparkles'],
+                    ['label' => 'Client Trip Times', 'route' => 'client-trip-times', 'icon' => 'fa-clock'],
                 ],
             ],
             [
-                'label' => 'Personnel Management',
-                'icon' => 'fa-address-book',
+                'label' => 'Trip Operations',
+                'icon' => 'fa-clipboard-list',
                 'children' => [
-                    ['label' => 'Driver Master List', 'route' => 'operation.personnel.drivers', 'icon' => 'fa-id-card'],
-                    ['label' => 'Mechanic Master List', 'route' => 'operation.personnel.mechanics', 'icon' => 'fa-users-gear'],
+                    ['label' => 'Trip History', 'route' => 'trip-records', 'icon' => 'fa-clock-rotate-left'],
+                    ['label' => 'Daily Drivers Report', 'route' => 'daily-driver-reports', 'icon' => 'fa-file-lines', 'active_routes' => ['daily-driver-reports', 'daily-driver-reports.*']],
+                    ['label' => 'Incident Management', 'route' => 'incidents', 'icon' => 'fa-triangle-exclamation', 'active_routes' => ['incidents', 'incidents.*']],
                 ],
-            ],
-            [
-                'label' => 'Attendance',
-                'icon' => 'fa-calendar-check',
-                'children' => [
-                    ['label' => 'Driver Attendance', 'route' => 'driver-attendance', 'icon' => 'fa-user-check'],
-                    ['label' => 'Mechanic Attendance', 'route' => 'mechanic-attendance', 'icon' => 'fa-clipboard-user'],
-                ],
-            ],
-            ['label' => 'Bus Master List', 'route' => 'bus-master-list', 'icon' => 'fa-bus'],
-            ['label' => 'Trip Records', 'route' => 'trip-records', 'icon' => 'fa-clock-rotate-left'],
-            [
-                'label' => 'Daily Drivers Report',
-                'route' => 'daily-driver-reports',
-                'icon' => 'fa-file-lines',
-                'active_routes' => ['daily-driver-reports', 'daily-driver-reports.*'],
-            ],
-            [
-                'label' => 'Incidents',
-                'route' => 'incidents',
-                'icon' => 'fa-triangle-exclamation',
-                'active_routes' => ['incidents', 'incidents.*'],
             ],
         ];
     }
@@ -329,7 +334,11 @@
         || ($normalizedDepartment === 'admin' && $normalizedRole === 'head');
 @endphp
 
-<aside class="sidebar" id="appSidebar">
+<aside
+    class="sidebar"
+    id="appSidebar"
+    data-gct-shell="{{ $componentDepartment }}"
+>
     <button
         type="button"
         class="sidebar-collapse-btn"
@@ -449,7 +458,13 @@
             aria-expanded="false"
             title="{{ $displayName }}"
         >
-            <div class="avatar"><span>{{ $initials }}</span></div>
+            <div class="avatar">
+                @if($profilePhotoUrl)
+                    <img src="{{ $profilePhotoUrl }}" alt="">
+                @else
+                    <span>{{ $initials }}</span>
+                @endif
+            </div>
             <div class="user-box-text">
                 <h4>{{ $displayName }}</h4>
                 <p>{{ $displayRole }}</p>
@@ -459,7 +474,13 @@
 
         <div class="sidebar-profile-menu" id="sidebarProfileMenu">
             <div class="profile-menu-header">
-                <div class="profile-menu-avatar">{{ $initials }}</div>
+                <div class="profile-menu-avatar">
+                    @if($profilePhotoUrl)
+                        <img src="{{ $profilePhotoUrl }}" alt="">
+                    @else
+                        {{ $initials }}
+                    @endif
+                </div>
                 <div>
                     <h4>{{ $displayName }}</h4>
                     <p>{{ $displayRole }}</p>
@@ -468,10 +489,10 @@
 
             <div class="profile-menu-divider"></div>
 
-            <button type="button" class="profile-menu-item" disabled>
+            <a href="{{ route('account.profile', [], false) }}" class="profile-menu-item">
                 <i class="fa-solid fa-user"></i>
                 <span>Profile</span>
-            </button>
+            </a>
 
             @if($canOpenMaintenanceSettings && \Illuminate\Support\Facades\Route::has('settings'))
                 <a href="{{ route('settings', [], false) }}" class="profile-menu-item">

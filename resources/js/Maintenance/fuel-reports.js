@@ -1,6 +1,12 @@
 import Chart from 'chart.js/auto';
 
-document.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('gct:navigation-before', () => {
+  document.querySelectorAll('.fuel-page canvas').forEach((canvas) => {
+    Chart.getChart(canvas)?.destroy();
+  });
+});
+
+window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fuel-page', () => {
 
   const page =
     document.querySelector(
@@ -77,6 +83,48 @@ document.addEventListener('DOMContentLoaded', () => {
   const fuelModalTitle =
     document.getElementById(
       'fuelModalTitle'
+    );
+
+
+  const fuelModalDescription =
+    document.getElementById(
+      'fuelModalDescription'
+    );
+
+
+  const fuelGpsLookupButton =
+    document.getElementById(
+      'fuelGpsLookupButton'
+    );
+
+
+  const fuelPreviewDistance =
+    document.getElementById(
+      'fuelPreviewDistance'
+    );
+
+
+  const fuelPreviewIdling =
+    document.getElementById(
+      'fuelPreviewIdling'
+    );
+
+
+  const fuelEfficiencyDistance =
+    document.getElementById(
+      'fuelEfficiencyDistance'
+    );
+
+
+  const fuelEfficiencyLiters =
+    document.getElementById(
+      'fuelEfficiencyLiters'
+    );
+
+
+  const fuelRemarksCount =
+    document.getElementById(
+      'fuelRemarksCount'
     );
 
 
@@ -318,6 +366,18 @@ document.addEventListener('DOMContentLoaded', () => {
       gpsIdlingValue.textContent =
         `${Number(idling || 0)} min`;
 
+
+      if (fuelPreviewDistance) {
+        fuelPreviewDistance.textContent =
+          `${Number(distance).toFixed(2)} km`;
+      }
+
+
+      if (fuelPreviewIdling) {
+        fuelPreviewIdling.textContent =
+          `${Number(idling || 0)} min`;
+      }
+
     } else {
 
       gpsStatusDetails.hidden =
@@ -330,6 +390,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
       gpsIdlingValue.textContent =
         '0 min';
+
+
+      if (fuelPreviewDistance) {
+        fuelPreviewDistance.textContent =
+          '0.00 km';
+      }
+
+
+      if (fuelPreviewIdling) {
+        fuelPreviewIdling.textContent =
+          '0 min';
+      }
 
     }
 
@@ -500,6 +572,18 @@ document.addEventListener('DOMContentLoaded', () => {
         kmPerLiter.toFixed(2);
 
 
+      if (fuelEfficiencyDistance) {
+        fuelEfficiencyDistance.textContent =
+          `${distance.toFixed(2)} km`;
+      }
+
+
+      if (fuelEfficiencyLiters) {
+        fuelEfficiencyLiters.textContent =
+          `${fuelLiters.toFixed(2)} L`;
+      }
+
+
       efficiencyStatus.textContent =
         status;
 
@@ -547,6 +631,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (fuelModalTitle) {
         fuelModalTitle.textContent =
           'Add Fuel Record';
+      }
+
+
+      if (fuelModalDescription) {
+        fuelModalDescription.textContent =
+          'Select a bus and date. The system will automatically find the matching processed GPS mileage.';
       }
 
 
@@ -633,6 +723,14 @@ document.addEventListener('DOMContentLoaded', () => {
         'Select a bus and date',
         'The system will search for a processed GPS record.'
       );
+
+
+      if (fuelRemarksCount) {
+        fuelRemarksCount.textContent =
+          String(
+            remarksInput?.value.length || 0
+          );
+      }
 
 
       updateEfficiencyPreview();
@@ -950,6 +1048,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
       if (
+        fuelModalDescription
+      ) {
+        fuelModalDescription.textContent =
+          'Update the saved fuel entry. GPS mileage and efficiency will be recalculated from the latest values.';
+      }
+
+
+      if (
         saveFuelText
       ) {
         saveFuelText.textContent =
@@ -1028,6 +1134,14 @@ document.addEventListener('DOMContentLoaded', () => {
         remarksInput.value =
           button.dataset.remarks ||
           '';
+      }
+
+
+      if (fuelRemarksCount) {
+        fuelRemarksCount.textContent =
+          String(
+            remarksInput?.value.length || 0
+          );
       }
 
 
@@ -1372,6 +1486,13 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
 
+  fuelGpsLookupButton
+    ?.addEventListener(
+      'click',
+      lookupGpsDistance
+    );
+
+
   busNoInput
     ?.addEventListener(
       'change',
@@ -1404,6 +1525,20 @@ document.addEventListener('DOMContentLoaded', () => {
     ?.addEventListener(
       'input',
       updateSaveButtonState
+    );
+
+
+  remarksInput
+    ?.addEventListener(
+      'input',
+      () => {
+        if (fuelRemarksCount) {
+          fuelRemarksCount.textContent =
+            String(
+              remarksInput.value.length
+            );
+        }
+      }
     );
 
 
@@ -1971,7 +2106,7 @@ const enhanceFuelModal = () => {
   }
 };
 
-window.addEventListener('load', () => {
+window.GCTPartialNavigation.registerInitializer('maintenance-fuel-report-charts', '.fuel-page', () => {
   if (!document.querySelector('.fuel-page')) {
     return;
   }

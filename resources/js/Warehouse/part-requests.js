@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function () {
+window.GCTPartialNavigation.registerInitializer('warehouse-part-requests', '.warehouse-part-main', function () {
   function openModal(modal) {
     if (!modal) return;
 
@@ -138,13 +138,86 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  if (viewPrModal) {
-    viewPrModal.addEventListener('click', function (event) {
-      if (event.target === viewPrModal) {
-        closeModal(viewPrModal);
-      }
-    });
+  const issuePartsModal = document.getElementById('issuePartsModal');
+  const issuePartsForm = document.getElementById('issuePartsForm');
+  const issuePartsFields = document.getElementById('issue_parts_fields');
+  const closeIssuePartsModal = document.getElementById('closeIssuePartsModal');
+  const cancelIssueParts = document.getElementById('cancelIssueParts');
+
+  function renderIssueFields(parts) {
+    if (!issuePartsFields) return;
+
+    if (!Array.isArray(parts) || parts.length === 0) {
+      issuePartsFields.innerHTML = '<div class="issue-empty-state">No requested parts found.</div>';
+      return;
+    }
+
+    const cardsHtml = parts.map(function (part) {
+      const requested = Number.parseInt(part.needed || part.quantity || 1, 10);
+      const unit = escapeHtml(part.unit || 'pcs');
+      const requestedText = escapeHtml(part.needed_display || `${requested} ${unit}`);
+      const onHandText = escapeHtml(part.available_display || (part.available !== undefined ? `${part.available} ${unit}` : '0 pcs'));
+
+      return `
+        <div class="issue-part-item-card">
+          <div class="issue-part-item-name">
+            <strong>${escapeHtml(part.name || 'Part')}</strong>
+          </div>
+          <div class="issue-part-item-details">
+            <div class="issue-detail-line">
+              <span class="detail-label">Requested:</span>
+              <strong class="detail-value text-blue">${requestedText}</strong>
+            </div>
+            <div class="issue-detail-line">
+              <span class="detail-label">On Hand:</span>
+              <strong class="detail-value text-green">${onHandText}</strong>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const confirmMessage = parts.length === 1
+      ? `Confirm release of ${escapeHtml(parts[0].needed_display || (parts[0].needed ? `${parts[0].needed} ${parts[0].unit || 'pcs'}` : '1 pcs'))}?`
+      : 'Confirm release of all requested parts?';
+
+    issuePartsFields.innerHTML = `
+      <div class="issue-parts-list">
+        ${cardsHtml}
+      </div>
+      <div class="issue-confirm-prompt">
+        <p>${confirmMessage}</p>
+      </div>
+    `;
   }
+
+  document.addEventListener('click', function (event) {
+    const button = event.target.closest('.open-issue-modal');
+
+    if (!button || !issuePartsForm) return;
+
+    event.preventDefault();
+
+    let parts = [];
+    try {
+      parts = JSON.parse(button.dataset.parts || '[]');
+    } catch (error) {
+      parts = [];
+    }
+
+    issuePartsForm.action = button.dataset.action || '';
+    setField('issue_pr_no', button.dataset.prNo, 'Purchase Request');
+    renderIssueFields(parts);
+    openModal(issuePartsModal);
+  });
+
+  [closeIssuePartsModal, cancelIssueParts].forEach(function (button) {
+    if (button) {
+      button.addEventListener('click', function () {
+        closeModal(issuePartsModal);
+      });
+    }
+  });
 
   const warehouseStatusFilter = document.getElementById('warehouseStatusFilter');
 
@@ -159,6 +232,10 @@ document.addEventListener('DOMContentLoaded', function () {
       'for-delivery',
       'delivered',
       'picked-up',
+      'pending-warehouse-approval',
+      'approved-for-issue',
+      'preparing',
+      'on-hold',
       'issued'
     );
 

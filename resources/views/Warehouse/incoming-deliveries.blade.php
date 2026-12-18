@@ -7,6 +7,12 @@
     'resources/js/Main-js/sidebar.js'
   ]"
 >
+  @php
+    $canEditWarehouse = auth()->user()?->hasSystemPermission('warehouse', 'edit') ?? false;
+    $currentView = $currentView ?? 'active';
+    $isHistory = $currentView === 'history';
+  @endphp
+
   <div class="app">
     <x-layout.sidebar department="Warehouse" />
 
@@ -25,27 +31,44 @@
       </section>
 
       <section data-ajax-region="records" class="table-card incoming-delivery-card">
-        <div class="section-header">
+        <div class="section-header warehouse-record-header">
           <div>
-            <h2>Delivery Records</h2>
-            <p>Purchase Orders marked for delivery appear here for Warehouse receiving.</p>
+            <h2>{{ $isHistory ? 'Delivery History' : 'Active Incoming Deliveries' }}</h2>
+            <p>Purchase Orders ready for Warehouse receiving and completed receipt records.</p>
           </div>
+
+          <nav class="warehouse-record-tabs" aria-label="Incoming delivery record view" role="tablist">
+            <a
+              href="{{ route('incoming-deliveries', ['view' => 'active']) }}"
+              class="warehouse-record-tab {{ !$isHistory ? 'is-active' : '' }}"
+              data-allow-partial-navigation="true"
+              role="tab"
+              aria-selected="{{ !$isHistory ? 'true' : 'false' }}"
+            >
+              <i class="fa-solid fa-list-check"></i>
+              <span>Active</span>
+            </a>
+            <a
+              href="{{ route('incoming-deliveries', ['view' => 'history']) }}"
+              class="warehouse-record-tab {{ $isHistory ? 'is-active' : '' }}"
+              data-allow-partial-navigation="true"
+              role="tab"
+              aria-selected="{{ $isHistory ? 'true' : 'false' }}"
+            >
+              <i class="fa-solid fa-clock-rotate-left"></i>
+              <span>History</span>
+            </a>
+          </nav>
         </div>
 
-        <form action="{{ route('incoming-deliveries') }}" method="GET" class="toolbar delivery-toolbar">
-          <div class="search-box">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search PO no., supplier, item, or delivery...">
-          </div>
+        @if($isHistory)
+          <p class="warehouse-history-note">Warehouse-received purchase orders are kept here for reference and audit history.</p>
+        @endif
 
-          <div class="filter-group">
-            <select name="status" id="deliveryStatus">
-              @foreach(['All Statuses', 'For Delivery', 'For Pick-up', 'Delivered', 'Picked Up', 'Received'] as $status)
-                <option value="{{ $status }}" @selected(request('status', 'All Statuses') === $status)>{{ $status }}</option>
-              @endforeach
-            </select>
-          </div>
-        </form>
+        <x-ui.table-toolbar action="{{ route('incoming-deliveries') }}" data-server-filter="true" search-label="Search Deliveries" search-placeholder="Search PO no., supplier, item, or delivery..." :filter-count="(int) (request()->filled('status') && request('status') !== 'All Statuses')" filter-title="Filter Deliveries" :sort-options="['po_date' => 'PO Date', 'po_no' => 'PO Number', 'supplier_name' => 'Supplier', 'status' => 'Status', 'inventory_posted_at' => 'Received Date']" default-sort="po_date" default-direction="desc">
+          <x-slot:hidden><input type="hidden" name="view" value="{{ $currentView }}"></x-slot:hidden>
+          <x-slot:filters><x-ui.table-toolbar-field label="Status" name="status" default="All Statuses">@foreach(array_merge(['All Statuses'], $statusOptions ?? []) as $status)<option value="{{ $status }}" @selected(request('status', 'All Statuses') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field></x-slot:filters>
+        </x-ui.table-toolbar>
 
         <div class="table-wrap">
           <table class="incoming-delivery-table">
@@ -87,9 +110,11 @@
                     <x-ui.status-badge :status="$displayStatus" class="delivery-status {{ $statusClass }}" />
                   </td>
                   <td>
-                    @if(!$received && in_array($delivery->status, ['For Delivery', 'For Pick-up'], true))
+                    @if($isHistory || $received)
+                      <span class="delivery-status received"><i class="fa-solid fa-lock"></i>&nbsp; Read only</span>
+                    @elseif($canEditWarehouse && in_array($delivery->status, ['For Delivery', 'For Pick-up'], true))
                       <form
-                        action="{{ route('purchase-orders.update-status', $delivery) }}"
+                        action="{{ route('incoming-deliveries.receive', $delivery) }}"
                         method="POST"
                         class="inline-action-form"
                         data-confirm-form
@@ -99,36 +124,29 @@
                         data-confirm-type="approve"
                       >
                         @csrf
-                        @method('PATCH')
-                        <input type="hidden" name="warehouse_receive" value="1">
-                        <input type="hidden" name="status" value="{{ $delivery->status === 'For Pick-up' ? 'Picked Up' : 'Delivered' }}">
                         <button type="submit" class="primary-btn receive-delivery-btn" title="Receive Delivery">
                           <i class="fa-solid fa-box-open"></i>
                           Receive
                         </button>
                       </form>
                     @else
-                      <span class="delivery-status received"><i class="fa-solid fa-circle-check"></i>&nbsp; Received</span>
+                      <span class="delivery-status for-delivery"><i class="fa-solid fa-lock"></i>&nbsp; View only</span>
                     @endif
                   </td>
                 </tr>
               @empty
-                <tr>
-                  <td colspan="8" class="empty-deliveries">
-                    <x-ui.empty-state
-                      class="delivery-empty-state"
-                      icon="fa-truck-ramp-box"
-                      title="No incoming deliveries"
-                      description="Purchase Orders marked For Delivery or For Pick-up will appear here automatically."
-                    />
-                  </td>
-                </tr>
+                <x-ui.empty-row
+                  colspan="8"
+                  icon="fa-truck-ramp-box"
+                  :message="$isHistory ? 'No Delivery History Found' : 'No Incoming Deliveries Found'"
+                  :description="$isHistory ? 'Warehouse-received purchase orders will appear here automatically.' : 'Purchase Orders marked For Delivery or For Pick-up will appear here automatically.'"
+                />
               @endforelse
             </tbody>
           </table>
         </div>
 
-        <x-ui.table-footer :items="$deliveries" />
+        <x-ui.table-footer :items="$deliveries" data-lazy-pagination="true" />
       </section>
     </main>
   </div>

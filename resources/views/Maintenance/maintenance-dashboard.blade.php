@@ -151,9 +151,7 @@
                       @endif
                     </div>
 
-                    <span class="dashboard-status {{ $statusClass }}">
-                      {{ $jobOrder->status ?? 'Unknown' }}
-                    </span>
+                    <x-ui.status-badge :status="$jobOrder->status ?? 'Unknown'" class="dashboard-status {{ $statusClass }}" />
                   </div>
 
                   <div class="recent-job-description">
@@ -280,7 +278,7 @@
                   <div class="roster-info">
                     <div class="roster-name-row">
                       <h4>{{ $mech->name }}</h4>
-                      <span class="roster-pill pill-available">{{ $mech->status }}</span>
+                      <x-ui.status-badge :status="$mech->status" class="roster-pill pill-available" />
                     </div>
                     <p class="roster-assignment text-muted">
                       <i class="fa-solid fa-clock"></i> Shift: {{ $mech->shift }} · Standing by in shop
@@ -303,7 +301,7 @@
                   <div class="roster-info">
                     <div class="roster-name-row">
                       <h4>{{ $mech->name }}</h4>
-                      <span class="roster-pill pill-other">{{ $mech->status }}</span>
+                      <x-ui.status-badge :status="$mech->status" class="roster-pill pill-other" />
                     </div>
                     <p class="roster-assignment text-muted">
                       Shift: {{ $mech->shift }}
@@ -363,19 +361,11 @@
                   </div>
                   <div class="mileage-delta">
                     @if($item->status === 'Overdue')
-                      <span class="pms-status-badge overdue">
-                        <i class="fa-solid fa-circle-exclamation"></i>
-                        @if($item->km_difference <= 0)
-                          {{ number_format(abs($item->km_difference)) }} km overdue
-                        @else
-                          Date overdue ({{ $item->recommended_date?->format('M d, Y') }})
-                        @endif
-                      </span>
+                      <x-ui.status-badge status="Overdue" class="pms-status-badge overdue" :label="$item->km_difference <= 0
+                        ? number_format(abs($item->km_difference)) . ' km overdue'
+                        : 'Date overdue (' . $item->recommended_date?->format('M d, Y') . ')'" />
                     @else
-                      <span class="pms-status-badge due-soon">
-                        <i class="fa-solid fa-triangle-exclamation"></i>
-                        Due in {{ number_format($item->km_difference) }} km
-                      </span>
+                      <x-ui.status-badge status="Due Soon" class="pms-status-badge due-soon" :label="'Due in ' . number_format($item->km_difference) . ' km'" />
                     @endif
                   </div>
                 </div>
@@ -386,7 +376,16 @@
                       <i class="fa-solid fa-screwdriver-wrench"></i> {{ $item->active_job_order->job_order_no }}
                     </span>
                   @else
-                    <a href="{{ route('pms-schedules.create-job-order', $item->schedule) }}" class="btn-create-jo-compact">
+                    <a
+                      href="{{ route('pms-schedules.create-job-order', $item->schedule) }}"
+                      class="btn-create-jo-compact"
+                      data-confirm-action
+                      data-no-partial-navigation
+                      data-confirm-title="Create PMS Job Order?"
+                      data-confirm-message="Are you sure you want to create a Job Order from this PMS task?"
+                      data-confirm-button="Yes, Create Job Order"
+                      data-confirm-type="create"
+                    >
                       <i class="fa-solid fa-plus"></i> Create JO
                     </a>
                   @endif
@@ -465,9 +464,7 @@
                     </p>
                   </div>
                   <div class="blocked-status-side">
-                    <span class="part-status-badge waiting">
-                      {{ $blockedJo->part_status ?: 'Requested' }}
-                    </span>
+                    <x-ui.status-badge :status="$blockedJo->part_status ?: 'Requested'" class="part-status-badge waiting" />
                   </div>
                 </div>
               @empty
@@ -545,9 +542,7 @@
                       <strong>{{ $referral->incident?->incident_no ? (\Illuminate\Support\Str::startsWith($referral->incident->incident_no, 'INC-') ? $referral->incident->incident_no : 'INC-' . $referral->incident->incident_no) : 'Incident' }}</strong>
                       <span class="bus-tag"><i class="fa-solid fa-bus"></i> {{ $referral->incident?->bus?->bus_no ?? 'No Bus' }}</span>
                     </div>
-                    <span class="ref-status-badge {{ $refStatusClass }}">
-                      {{ $referral->status }}
-                    </span>
+                    <x-ui.status-badge :status="$referral->status" class="ref-status-badge {{ $refStatusClass }}" />
                   </div>
 
                   <p class="ref-desc">

@@ -8,17 +8,28 @@
         'resources/js/Operation/Scheduling_And_Dispatch/auto-scheduling.js',
     ]"
 >
+@php
+    $canEditOperation = auth()->user()?->hasSystemPermission('operation', 'edit') ?? false;
+    $canApproveOperation = auth()->user()?->hasSystemPermission('operation', 'approve') ?? false;
+    $canAssignReserve = auth()->user()?->canAssignReserveBus() ?? false;
+@endphp
+
 <div class="app">
   <x-layout.sidebar department="Operation" />
 
-    <main class="main auto-scheduling-page">
+    <main
+        class="main auto-scheduling-page"
+        data-operation-edit="{{ $canEditOperation ? 'true' : 'false' }}"
+        data-operation-approve="{{ $canApproveOperation ? 'true' : 'false' }}"
+        data-reserve-head="{{ $canAssignReserve ? 'true' : 'false' }}"
+    >
         <x-layout.topbar
             title="Auto Scheduling"
-            subtitle="Automatically assign available drivers and shuttle buses to scheduled trips"
+            subtitle="Generate rule-eligible driver and bus recommendations for Operations review"
             notification-count="4"
         />
 
-        <section class="auto-summary-grid">
+        <section data-ajax-region="summary" class="auto-summary-grid">
             <article class="auto-summary-card">
                 <div class="summary-icon blue"><i class="fa-solid fa-calendar-days"></i></div>
                 <div>
@@ -33,25 +44,25 @@
                 <div>
                     <p>Available Drivers</p>
                     <h2 id="summaryDrivers">{{ $availableDrivers }}</h2>
-                    <small>Present or late</small>
+                    <small>Active · assumed present</small>
                 </div>
             </article>
 
             <article class="auto-summary-card">
                 <div class="summary-icon purple"><i class="fa-solid fa-bus"></i></div>
                 <div>
-                    <p>Available Buses</p>
+                    <p>Available Regular Buses</p>
                     <h2 id="summaryBuses">{{ $availableBuses }}</h2>
-                    <small>Active buses</small>
+                    <small>Active · no unresolved job order</small>
                 </div>
             </article>
 
             <article class="auto-summary-card">
                 <div class="summary-icon yellow"><i class="fa-solid fa-triangle-exclamation"></i></div>
                 <div>
-                    <p>Potential Conflicts</p>
+                    <p>Capacity Shortfall Estimate</p>
                     <h2 id="summaryConflicts">{{ $potentialConflicts }}</h2>
-                    <small>Needs review</small>
+                    <small>Preliminary count · generate to check actual conflicts</small>
                 </div>
             </article>
         </section>
@@ -62,9 +73,14 @@
                     <div>
                         <span class="section-eyebrow">Scheduling Setup</span>
                         <h2>Generate Dispatch Schedule</h2>
-                        <p>Select the date, shift, and route to prepare driver and bus recommendations.</p>
+                        <p>Select the date and route to prepare driver and bus recommendations.</p>
                     </div>
-                    <div class="auto-header-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+                    <div class="auto-header-side-actions">
+                        <div class="auto-scheduling-assurance"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>The system checks active drivers, authorization, bus availability, and schedule conflicts before confirming assignments. No attendance record is created.</span></div>
+                        <a class="schedule-secondary-btn auto-client-trip-times-link" href="{{ route('client-trip-times') }}">
+                            <i class="fa-solid fa-clock" aria-hidden="true"></i> Client Trip Times
+                        </a>
+                    </div>
                 </div>
 
                 <form id="autoSchedulingForm" class="auto-scheduling-form">
@@ -84,19 +100,7 @@
                                 >
                             </div>
                         </div>
-
-                        <div class="schedule-field">
-                            <label for="autoScheduleShift">Shift</label>
-                            <div class="field-control">
-                                <i class="fa-solid fa-clock"></i>
-                                <select name="shift" id="autoScheduleShift">
-                                    <option value="all" @selected($selectedShift === 'all')>All Shifts</option>
-                                    <option value="Morning" @selected($selectedShift === 'Morning')>Morning</option>
-                                    <option value="Afternoon" @selected($selectedShift === 'Afternoon')>Afternoon</option>
-                                    <option value="Night" @selected($selectedShift === 'Night')>Night</option>
-                                </select>
-                            </div>
-                        </div>
+                        <input type="hidden" name="shift" value="all">
 
                         <div class="schedule-field">
                             <label for="autoScheduleRoute">Route</label>
@@ -129,12 +133,22 @@
                         </div>
                         <div class="generation-arrow"><i class="fa-solid fa-plus"></i></div>
                         <div class="generation-summary-item">
-                            <span>Buses</span>
+                            <span>Regular Buses</span>
                             <strong id="generationBusCount">{{ $availableBuses }}</strong>
                         </div>
                     </div>
 
-                    <div class="ai-ml-status" id="aiMlStatus" hidden></div>
+                    <div
+                        class="ai-ml-status"
+                        id="aiMlStatus"
+                        role="status"
+                        aria-live="polite"
+                        data-status-url="{{ route('auto-scheduling.ai.training-status') }}"
+                    >
+                        <span class="ai-status-label"><i class="fa-solid fa-microchip" aria-hidden="true"></i> Alternative Score Sources</span>
+                        <span class="ai-status-badge is-pending"><i class="fa-solid fa-bus" aria-hidden="true"></i> Bus: Checking...</span>
+                        <span class="ai-status-badge is-pending"><i class="fa-solid fa-user" aria-hidden="true"></i> Driver: Checking...</span>
+                    </div>
 
                     <button
                         type="submit"
@@ -152,7 +166,7 @@
                 <div class="auto-card-header compact">
                     <div>
                         <span class="section-eyebrow">Resource Status</span>
-                        <h2>Availability</h2>
+                        <h2>Current Availability</h2>
                         <p>Resources eligible for scheduling.</p>
                     </div>
                 </div>
@@ -161,7 +175,7 @@
                     <div class="resource-item">
                         <div class="resource-info">
                             <div class="resource-icon green"><i class="fa-solid fa-user-check"></i></div>
-                            <div><strong>Available Drivers</strong><span>Present or late</span></div>
+                            <div><strong>Available Drivers</strong><span>Active · assumed present</span></div>
                         </div>
                         <strong class="resource-count" id="resourceAvailableDrivers">{{ $availableDrivers }}</strong>
                     </div>
@@ -177,7 +191,7 @@
                     <div class="resource-item">
                         <div class="resource-info">
                             <div class="resource-icon red"><i class="fa-solid fa-user-xmark"></i></div>
-                            <div><strong>Unavailable Drivers</strong><span>Absent, on leave, or on duty</span></div>
+                            <div><strong>Unavailable Drivers</strong><span>Inactive Driver Master records</span></div>
                         </div>
                         <strong class="resource-count">{{ $unavailableDrivers }}</strong>
                     </div>
@@ -194,17 +208,21 @@
         </section>
 
         <section class="auto-card scheduling-rules-card">
-            <div class="auto-card-header">
-                <div>
-                    <span class="section-eyebrow">Dispatch Logic</span>
-                    <h2>Scheduling Rules</h2>
-                    <p>Rules checked before assigning a driver or shuttle bus.</p>
+            <div class="auto-card-header rules-section-header">
+                <div class="rules-section-heading">
+                    <span class="rules-heading-icon"><i class="fa-solid fa-gear" aria-hidden="true"></i></span>
+                    <div>
+                        <span class="section-eyebrow">Dispatch Logic</span>
+                        <h2>Scheduling Rules</h2>
+                        <p>Rules checked before assigning a driver or shuttle bus.</p>
+                    </div>
                 </div>
+                <div class="rules-header-actions"><span class="rules-enforced-label"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Automatically enforced by the system</span><button type="button" class="rules-collapse-toggle" aria-expanded="false" aria-controls="autoSchedulingRulesGrid" data-rules-toggle><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span>Show rules</span></button></div>
             </div>
 
-            <div class="rules-grid">
+            <div class="rules-grid" id="autoSchedulingRulesGrid" hidden>
                 @foreach([
-                    ['Driver must be present', 'Only Present or Late drivers can be assigned.'],
+                    ['Driver must be active', 'Active drivers are assumed present for planning; no attendance row is created.'],
                     ['Driver must be available', 'Prevent overlapping driver assignments.'],
                     ['Bus must be operational', 'Only Active buses are eligible.'],
                     ['Exclude maintenance buses', 'Buses under maintenance cannot be assigned.'],
@@ -220,6 +238,18 @@
         </section>
 
         <section class="auto-card generated-schedule-card" id="generatedScheduleSection">
+            <div class="gct-auto-print-header" aria-hidden="true">
+                <div>
+                    <h1>GCT-Systems</h1>
+                    <h2>Auto Scheduling — Draft Assignment Sheet</h2>
+                    <p>Proposed assignments for Operations review. Not authorized for dispatch.</p>
+                </div>
+                <div class="gct-auto-print-meta">
+                    <strong>DRAFT — NOT CONFIRMED</strong>
+                    <span>Schedule date: <span id="gctAutoPrintDate">—</span></span>
+                    <span>Printed: <span id="gctAutoPrintGenerated">—</span></span>
+                </div>
+            </div>
             <div class="auto-card-header schedule-result-header">
                 <div>
                     <span class="section-eyebrow">Auto-Generated Result</span>
@@ -227,57 +257,210 @@
                     <p>Review the recommendations before saving assignments.</p>
                 </div>
 
-                <div class="schedule-result-badge" id="generatedReadyCount">
+                <div class="auto-draft-navigation">
+                    <span id="autoDraftSaveStatus" class="auto-draft-save-status" role="status" aria-live="polite">No draft loaded</span>
+                    <button type="button" id="openAutoScheduleDrafts" class="schedule-secondary-btn">
+                        <i class="fa-solid fa-folder-open"></i> Saved Drafts
+                    </button>
+                    <a class="schedule-secondary-btn" href="{{ route('driver-bus-assignment') }}">
+                        <i class="fa-solid fa-clipboard-check"></i> Confirmed Assignments
+                    </a>
+                    <div class="schedule-result-badge" id="generatedReadyCount">
                     <i class="fa-solid fa-circle-check"></i>
-                    <span>0 Ready</span>
+                    <span>0 Ready Slots</span>
+                    </div>
                 </div>
             </div>
 
-            <div class="auto-table-wrap">
-                <table class="auto-schedule-table">
-                    <thead>
-                        <tr>
-                            <th>Trip ID</th>
-                            <th>Time</th>
-                            <th>Route</th>
-                            <th>Driver</th>
-                            <th>Bus</th>
-                            <th>Result</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
+            <div class="service-panels-surface auto-service-panels">
+                {{-- Incoming Trips Section --}}
+                <article class="service-direction-panel incoming" id="autoIncomingPanel">
+                    <header class="service-direction-header">
+                        <div class="service-direction-heading">
+                            <span class="service-direction-icon">
+                                <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+                            </span>
+                            <div>
+                                <h3>Incoming Trips</h3>
+                                <p>Buses transporting employees to work</p>
+                            </div>
+                        </div>
+                        <div class="service-direction-metrics">
+                            <div class="service-metric-stat">
+                                <span>Trips</span>
+                                <strong id="incomingTripCount">0</strong>
+                            </div>
+                            <div class="service-metric-stat">
+                                <span>Required Buses</span>
+                                <strong id="incomingRequiredBusesCount">0</strong>
+                            </div>
+                            <div class="service-metric-chips">
+                                <span class="service-chip modified auto-chip-ready">
+                                    <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                                    <span><strong id="incomingReadyCount">0</strong> Ready Slots</span>
+                                </span>
+                                <span class="service-chip cancelled auto-chip-review" id="incomingReviewChip">
+                                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                    <span><strong id="incomingReviewCount">0</strong> Slots to Review</span>
+                                </span>
+                                <span class="service-chip auto-chip-manual"><i class="fa-solid fa-user-gear" aria-hidden="true"></i><span><strong id="incomingManualCount">0</strong> Manual</span></span>
+                            </div>
+                        </div>
+                    </header>
 
-                    <tbody id="autoSchedulePreviewBody">
-                        <tr>
-                            <td colspan="7">
-                                <div class="auto-empty-state">
-                                    <i class="fa-solid fa-wand-magic-sparkles"></i>
-                                    <strong>No schedule generated yet</strong>
-                                    <span>Select the date and filters, then click Generate Schedule.</span>
-                                </div>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                    <div class="auto-table-wrap" role="region" aria-label="Incoming trip recommendations" tabindex="0">
+                        <table class="auto-schedule-table">
+                            <colgroup>
+                                <col style="width:9%">
+                                <col style="width:11%">
+                                <col style="width:18%">
+                                <col style="width:12%">
+                                <col style="width:14%">
+                                <col style="width:14%">
+                                <col style="width:10%">
+                                <col style="width:12%">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th>Trip ID</th>
+                                    <th>Time</th>
+                                    <th>Route</th>
+                                    <th>Required Buses</th>
+                                    <th>Driver</th>
+                                    <th>Bus</th>
+                                    <th>Result</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="autoScheduleIncomingBody">
+                                <tr>
+                                    <td colspan="8">
+                                        <div class="auto-empty-state">
+                                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                            <strong>No schedule generated yet</strong>
+                                            <span>Select the date and filters, then click Generate Schedule.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </article>
+
+                {{-- Outgoing Trips Section --}}
+                <article class="service-direction-panel outgoing" id="autoOutgoingPanel">
+                    <header class="service-direction-header">
+                        <div class="service-direction-heading">
+                            <span class="service-direction-icon">
+                                <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                            </span>
+                            <div>
+                                <h3>Outgoing Trips</h3>
+                                <p>Buses transporting employees home</p>
+                            </div>
+                        </div>
+                        <div class="service-direction-metrics">
+                            <div class="service-metric-stat">
+                                <span>Trips</span>
+                                <strong id="outgoingTripCount">0</strong>
+                            </div>
+                            <div class="service-metric-stat">
+                                <span>Required Buses</span>
+                                <strong id="outgoingRequiredBusesCount">0</strong>
+                            </div>
+                            <div class="service-metric-chips">
+                                <span class="service-chip modified auto-chip-ready">
+                                    <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                                    <span><strong id="outgoingReadyCount">0</strong> Ready Slots</span>
+                                </span>
+                                <span class="service-chip cancelled auto-chip-review" id="outgoingReviewChip">
+                                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                    <span><strong id="outgoingReviewCount">0</strong> Slots to Review</span>
+                                </span>
+                                <span class="service-chip auto-chip-manual"><i class="fa-solid fa-user-gear" aria-hidden="true"></i><span><strong id="outgoingManualCount">0</strong> Manual</span></span>
+                            </div>
+                        </div>
+                    </header>
+
+                    <div class="auto-table-wrap" role="region" aria-label="Outgoing trip recommendations" tabindex="0">
+                        <table class="auto-schedule-table">
+                            <colgroup>
+                                <col style="width:9%">
+                                <col style="width:11%">
+                                <col style="width:18%">
+                                <col style="width:12%">
+                                <col style="width:14%">
+                                <col style="width:14%">
+                                <col style="width:10%">
+                                <col style="width:12%">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th>Trip ID</th>
+                                    <th>Time</th>
+                                    <th>Route</th>
+                                    <th>Required Buses</th>
+                                    <th>Driver</th>
+                                    <th>Bus</th>
+                                    <th>Result</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="autoScheduleOutgoingBody">
+                                <tr>
+                                    <td colspan="8">
+                                        <div class="auto-empty-state">
+                                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                            <strong>No schedule generated yet</strong>
+                                            <span>Select the date and filters, then click Generate Schedule.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </article>
             </div>
 
-            <div class="schedule-footer">
+            <tbody id="autoSchedulePreviewBody" style="display:none;" aria-hidden="true"></tbody>
+
+            <div class="schedule-footer auto-sticky-actions">
                 <div class="schedule-footer-info">
                     <i class="fa-solid fa-circle-info"></i>
                     <span id="generatedFooterMessage">Generate a schedule to view recommendations.</span>
                 </div>
 
                 <div class="schedule-footer-actions">
+                    @if($canEditOperation)
+                        <button type="button" class="schedule-secondary-btn" id="saveAutoScheduleDraftButton">
+                            <i class="fa-solid fa-floppy-disk"></i> Save Draft
+                        </button>
+                    @else
+                        <span title="You don't have authorized access to this action." aria-label="You don't have authorized access to this action." style="display:inline-flex;cursor:not-allowed"><button type="button" class="schedule-secondary-btn" disabled aria-disabled="true" tabindex="-1" style="opacity:.45;filter:grayscale(1);pointer-events:none"><i class="fa-solid fa-floppy-disk"></i> Save Draft</button></span>
+                    @endif
+                    <button type="button" class="schedule-secondary-btn" id="printAutoScheduleDraftButton">
+                        <i class="fa-solid fa-print"></i> Print Draft
+                    </button>
                     <button type="button" class="schedule-secondary-btn" id="regenerateScheduleButton">
                         <i class="fa-solid fa-rotate"></i>
                         Regenerate
                     </button>
 
-                    <button type="button" class="schedule-primary-btn" id="confirmScheduleButton" disabled>
-                        <i class="fa-solid fa-circle-check"></i>
-                        Confirm Schedule
-                    </button>
+                    @if($canEditOperation && $canApproveOperation)
+                        <button type="button" class="schedule-primary-btn" id="confirmScheduleButton" disabled>
+                            <i class="fa-solid fa-circle-check"></i>
+                            Confirm Schedule
+                        </button>
+                    @else
+                        <span title="You don't have authorized access to this action." aria-label="You don't have authorized access to this action." style="display:inline-flex;cursor:not-allowed">
+                          <button type="button" class="schedule-primary-btn" disabled aria-disabled="true" tabindex="-1" style="opacity:.45;filter:grayscale(1);pointer-events:none"><i class="fa-solid fa-circle-check"></i> Confirm Schedule</button>
+                        </span>
+                    @endif
                 </div>
+            </div>
+            <div class="gct-auto-print-signatures" aria-hidden="true">
+                <div>Prepared by / Operations Staff</div>
+                <div>Reviewed by / Operations Head</div>
             </div>
         </section>
 

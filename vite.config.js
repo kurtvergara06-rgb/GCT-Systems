@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
-import { bunny } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
@@ -20,14 +19,18 @@ export default defineConfig({
                 'resources/css/Main-styles/theme.css',
                 'resources/css/Main-styles/main.css',
                 'resources/css/Main-styles/sidebar.css',
+                'resources/css/Main-styles/sidebar-state.css',
+                'resources/css/Main-styles/identifier-text.css',
                 'resources/css/Main-styles/admin-records.css',
+                'resources/css/Main-styles/table-toolbar.css',
                 'resources/css/Main-styles/form-components.css',
-                'resources/css/Main-styles/system-toast.css',
+                'resources/css/Main-styles/record-action-buttons.css',
+                'resources/css/Main-styles/gct-scrollbar.css',
                 'resources/css/Account/account.css',
 
+                'resources/js/Main-js/partial-navigation.js',
                 'resources/js/Main-js/sidebar.js',
                 'resources/js/Main-js/confirmation-modal.js',
-                'resources/js/Main-js/system-toast.js',
                 'resources/js/Account/account.js',
 
                 // ======================================================
@@ -52,6 +55,7 @@ export default defineConfig({
                 'resources/css/Admin/User_Management/permissions.css',
 
                 'resources/js/Admin/User_Management/users.js',
+                'resources/js/Admin/User_Management/permissions.js',
 
                 // ======================================================
                 // ADMIN — DATA MANAGEMENT
@@ -63,7 +67,6 @@ export default defineConfig({
                 'resources/css/Admin/Data_Management/uploading-data.css',
 
                 'resources/js/Admin/Data_Management/batch-file-processing.js',
-                'resources/js/Admin/Data_Management/data-history.js',
 
                 // ======================================================
                 // ADMIN — SYSTEM MONITORING
@@ -129,6 +132,7 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Maintenance/maintenance-dashboard.css',
+                'resources/css/Maintenance/referrals.css',
                 'resources/css/Maintenance/fuel-reports.css',
                 'resources/css/Maintenance/job-order.css',
                 'resources/css/Maintenance/mechanic-list.css',
@@ -146,6 +150,8 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/dashboard-operation.css',
+                'resources/css/Operation/operation-action-buttons.css',
+                'resources/js/Operation/dashboard-operation.js',
 
                 // ======================================================
                 // OPERATION — ATTENDANCE
@@ -154,8 +160,10 @@ export default defineConfig({
                 'resources/css/Operation/Attendance/driver-attendance.css',
                 'resources/css/Operation/Attendance/available-mechanics.css',
                 'resources/css/Operation/Attendance/personnel-master.css',
+                'resources/css/Operation/Attendance/batch-attendance.css',
 
                 'resources/js/Operation/Attendance/driver-attendance.js',
+                'resources/js/Operation/Attendance/batch-attendance.js',
                 'resources/js/Operation/Attendance/mechanic-attendance.js',
                 'resources/js/Operation/Attendance/personnel-master-modal.js',
 
@@ -171,6 +179,7 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/Shuttle_Bus_Management/bus-master-list.css',
+                'resources/css/Operation/Shuttle_Bus_Management/bus-availability.css',
                 'resources/js/Operation/Shuttle_Bus_Management/bus-master-list.js',
 
                 // ======================================================
@@ -178,10 +187,12 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/Scheduling_And_Dispatch/auto-dispatch.css',
+                'resources/css/Operation/Scheduling_And_Dispatch/client-trip-times.css',
                 'resources/css/Operation/Scheduling_And_Dispatch/driver-bus-assignment.css',
                 'resources/css/Operation/Scheduling_And_Dispatch/trip-schedule.css',
 
                 'resources/js/Operation/Scheduling_And_Dispatch/auto-scheduling.js',
+                'resources/js/Operation/Scheduling_And_Dispatch/client-trip-times.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/driver-bus-assignment.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/trip-schedule.js',
 
@@ -213,6 +224,7 @@ export default defineConfig({
                 'resources/css/Purchase/dashboard-purchase.css',
                 'resources/css/Purchase/purchase-orders.css',
                 'resources/css/Purchase/scheduled-purchase.css',
+                'resources/css/Purchase/purchase-module-ui.css',
 
                 'resources/css/Purchase/Requested_Purchase/maintenance-requests.css',
                 'resources/css/Purchase/Requested_Purchase/inventory-restock.css',
@@ -229,24 +241,42 @@ export default defineConfig({
                 'resources/css/Warehouse/dashboard-warehouse.css',
                 'resources/css/Warehouse/inventory.css',
                 'resources/css/Warehouse/part-requests.css',
+                'resources/css/Warehouse/part-requests-cleanup.css',
                 'resources/css/Warehouse/stock-movements.css',
                 'resources/css/Warehouse/incoming-deliveries.css',
 
+                'resources/js/Warehouse/dashboard-warehouse.js',
                 'resources/js/Warehouse/inventory.js',
                 'resources/js/Warehouse/part-requests.js',
+                'resources/js/Warehouse/part-requests-cleanup.js',
             ],
 
             refresh: true,
-
-            fonts: [
-                bunny('Instrument Sans', {
-                    weights: [400, 500, 600],
-                }),
-            ],
         }),
 
         tailwindcss(),
     ],
+
+    build: {
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [
+                        {
+                            name: 'vendor-charts',
+                            test: /node_modules[\\/](?:chart\.js|@kurkle[\\/]color)[\\/]/,
+                            priority: 20,
+                        },
+                        {
+                            name: 'vendor-realtime',
+                            test: /node_modules[\\/](?:laravel-echo|pusher-js|tweetnacl)[\\/]/,
+                            priority: 20,
+                        },
+                    ],
+                },
+            },
+        },
+    },
 
     server: {
         watch: {

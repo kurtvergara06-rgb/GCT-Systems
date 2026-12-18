@@ -1,4 +1,153 @@
-document.addEventListener('DOMContentLoaded', () => {
+import gsap from 'gsap';
+
+window.GCTPartialNavigation.registerInitializer('maintenance-job-orders', '.jo-page', () => {
+
+  /* =========================================================
+     GSAP MOTION HELPERS
+  ========================================================= */
+
+  const prefersReducedMotion = () => {
+    if (
+      window.__GCT_FORCE_MOTION__ === true
+      || window.__GCT_ENABLE_MOTION__ === true
+      || document.documentElement.dataset.gctMotion === 'enabled'
+    ) {
+      return false;
+    }
+
+    return (
+      window.matchMedia?.(
+        '(prefers-reduced-motion: reduce)'
+      )?.matches ?? false
+    );
+  };
+
+
+  function getModalSurface(modal) {
+
+    return modal
+      ?.querySelector(
+        '.ui-form-modal, ' +
+        '.delete-modal-box, ' +
+        '.modal-card, ' +
+        '.success-modal-box'
+      )
+      || null;
+  }
+
+
+  function resetModalAnimationState(
+    modal,
+    surface = null
+  ) {
+
+    const targets = [
+      modal,
+      surface,
+    ].filter(Boolean);
+
+
+    if (targets.length) {
+
+      gsap.set(
+        targets,
+        {
+          clearProps:
+            'opacity,transform',
+        }
+      );
+    }
+
+
+    if (modal) {
+
+      delete modal.dataset
+        .gsapClosing;
+    }
+  }
+
+
+  function animatePartRowIn(row) {
+    if (!row) {
+      return;
+    }
+
+    const isReduced = typeof prefersReducedMotion === 'function'
+      ? prefersReducedMotion()
+      : Boolean(prefersReducedMotion);
+
+    const xOffset = isReduced ? -6 : -16;
+
+    gsap.fromTo(
+      row,
+      {
+        opacity: 0,
+        x: xOffset,
+        y: -6,
+      },
+      {
+        opacity: 1,
+        x: 0,
+        y: 0,
+        duration: isReduced ? 0.22 : 0.30,
+        ease: 'power3.out',
+        clearProps:
+          'opacity,transform',
+      }
+    );
+  }
+
+
+  function animatePartRowOut(
+    row,
+    onComplete
+  ) {
+
+    if (!row) {
+      onComplete?.();
+      return;
+    }
+
+
+    const isReduced = typeof prefersReducedMotion === 'function'
+      ? prefersReducedMotion()
+      : Boolean(prefersReducedMotion);
+
+
+    gsap.killTweensOf(row);
+
+
+    gsap.to(
+      row,
+      {
+        opacity: 0,
+        x: isReduced ? 10 : 24,
+        duration: isReduced ? 0.16 : 0.22,
+        ease: 'power2.in',
+        onComplete: () => {
+
+          gsap.set(
+            row,
+            {
+              clearProps:
+                'opacity,transform',
+            }
+          );
+
+
+          onComplete?.();
+        },
+      }
+    );
+  }
+
+
+  /*
+   * Initial Job Order page reveal is owned by maintenance-animations.js.
+   * Keeping the cards/table at their final layout prevents users from seeing
+   * the page assemble after the navigation loader disappears.
+   */
+
 
   /* =========================================================
      MODAL HELPERS
@@ -10,25 +159,55 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+
     modal.classList.add(
       'show',
       'active'
     );
+
+
+    modal.style.display = '';
+
+
+    delete modal.dataset
+      .gsapClosing;
+
+
+    window.GCTSystemAnimations
+      ?.animateModalOpen?.(modal);
   }
 
-
   function closeModal(modal) {
-
     if (!modal) {
       return;
     }
 
-    modal.classList.remove(
-      'show',
-      'active'
-    );
+    const surface =
+      getModalSurface(modal);
 
-    modal.style.display = '';
+    const finishClose = () => {
+      modal.classList.remove(
+        'show',
+        'active'
+      );
+
+      modal.style.display = '';
+
+      resetModalAnimationState(
+        modal,
+        surface
+      );
+    };
+
+    if (
+      !window.GCTSystemAnimations
+        ?.animateModalClose?.(
+          modal,
+          finishClose
+        )
+    ) {
+      finishClose();
+    }
   }
 
 
@@ -312,13 +491,22 @@ document.addEventListener('DOMContentLoaded', () => {
           ).length;
 
 
+        const row =
+          createPartRow(index);
+
+
         wrapper.appendChild(
-          createPartRow(index)
+          row
         );
 
 
         refreshPartIndexes(
           wrapper
+        );
+
+
+        animatePartRowIn(
+          row
         );
       }
     );
@@ -386,11 +574,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
 
-        row.remove();
+        animatePartRowOut(
+          row,
+          () => {
+
+            row.remove();
 
 
-        refreshPartIndexes(
-          wrapper
+            refreshPartIndexes(
+              wrapper
+            );
+          }
         );
       }
     );
@@ -430,11 +624,114 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
 
+  const isPmsCreateFlow =
+    jobModal?.dataset
+      .pmsCreate ===
+    'true';
+
+
+  function cleanPmsCreateUrl() {
+
+    const cleanUrl =
+      new URL(
+        window.location.href
+      );
+
+
+    [
+      'create_pms',
+      'pms_schedule_id',
+      'bus_no',
+      'maintenance_type',
+      'problem_issue',
+    ].forEach(
+      (key) =>
+        cleanUrl.searchParams
+          .delete(key)
+    );
+
+
+    return cleanUrl.href;
+  }
+
+
+  function cancelNewJobOrder() {
+
+    closeModal(jobModal);
+
+
+    if (!isPmsCreateFlow) {
+      return;
+    }
+
+
+    if (jobModal) {
+      jobModal.dataset.pmsCreate =
+        'false';
+    }
+
+
+    const cleanUrl =
+      cleanPmsCreateUrl();
+
+
+    /*
+     * Replace the PMS-prefill URL immediately so refresh/back/initializer
+     * re-runs cannot reopen a cancelled Job Order modal.
+     */
+    window.history.replaceState(
+      {
+        ...window.history.state,
+      },
+      '',
+      cleanUrl
+    );
+
+
+    window.setTimeout(
+      () => {
+
+        if (
+          window
+            .GCTPartialNavigation
+            ?.navigate
+        ) {
+          void window
+            .GCTPartialNavigation
+            .navigate(
+              cleanUrl,
+              {
+                push: false,
+              }
+            );
+
+          return;
+        }
+
+
+        window.location.replace(
+          cleanUrl
+        );
+      },
+      prefersReducedMotion
+        ? 0
+        : 240
+    );
+  }
+
+
   if (openJobModal) {
 
     openJobModal.addEventListener(
       'click',
       () => {
+
+        /*
+         * Always pull the latest attendance state before the New JO modal
+         * is used. This keeps newly recorded attended/free mechanics
+         * selectable even when Reverb was temporarily disconnected.
+         */
+        void refreshAvailableMechanicsDropdown();
 
         openModal(jobModal);
 
@@ -449,7 +746,7 @@ document.addEventListener('DOMContentLoaded', () => {
       'click',
       () => {
 
-        closeModal(jobModal);
+        cancelNewJobOrder();
 
       }
     );
@@ -462,7 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
       'click',
       () => {
 
-        closeModal(jobModal);
+        cancelNewJobOrder();
 
       }
     );
@@ -473,6 +770,326 @@ document.addEventListener('DOMContentLoaded', () => {
     'partsNeededWrapper',
     'addPartBtn'
   );
+
+
+  /* =========================================================
+     NEW JO REQUIRED-FIELD FEEDBACK
+     Custom dropdowns hide native required selects, so validate
+     before the browser silently blocks submission.
+  ========================================================= */
+
+  const newJobOrderForm =
+    document.getElementById(
+      'newJobOrderForm'
+    );
+
+
+  const saveJobOrderBtn =
+    document.getElementById(
+      'saveJobOrderBtn'
+    );
+
+
+  function clearNewJoValidationState() {
+
+    jobModal
+      ?.querySelectorAll(
+        '.jo-validation-invalid'
+      )
+      .forEach((element) => {
+
+        element.classList.remove(
+          'jo-validation-invalid'
+        );
+
+      });
+  }
+
+
+  function showNewJoValidationError(
+    field,
+    message,
+    focusSelector = null
+  ) {
+
+    clearNewJoValidationState();
+
+
+    const group =
+      field?.closest(
+        '.ui-form-group'
+      );
+
+
+    group?.classList.add(
+      'jo-validation-invalid'
+    );
+
+
+    const focusTarget =
+      focusSelector
+        ? jobModal?.querySelector(
+            focusSelector
+          )
+        : field;
+
+
+    const scrollTarget =
+      group ||
+      focusTarget ||
+      field;
+
+
+    scrollTarget
+      ?.scrollIntoView?.({
+        behavior: 'smooth',
+        block: 'center',
+      });
+
+
+    window.setTimeout(
+      () => {
+
+        focusTarget?.focus?.();
+
+      },
+      180
+    );
+
+
+    if (
+      typeof window
+        .showSystemToast ===
+      'function'
+    ) {
+
+      window.showSystemToast(
+        message,
+        'error',
+        'Validation Error',
+        {
+          timeout: 5000,
+        }
+      );
+
+      return;
+    }
+
+
+    window.alert?.(message);
+  }
+
+
+  function validateNewJobOrderForm() {
+
+    if (!newJobOrderForm) {
+      return true;
+    }
+
+
+    const busField =
+      newJobOrderForm.querySelector(
+        '#jobBusNo'
+      );
+
+
+    const problemField =
+      newJobOrderForm.querySelector(
+        '#jobProblemIssue'
+      );
+
+
+    const workField =
+      newJobOrderForm.querySelector(
+        'textarea[name="work_to_perform"]'
+      );
+
+
+    const maintenanceJobField =
+      newJobOrderForm.querySelector(
+        '#newJoMaintenanceJob'
+      );
+
+
+    const estimatedTimeField =
+      newJobOrderForm.querySelector(
+        'input[name="estimated_duration_value"]'
+      );
+
+
+    const validations = [
+      {
+        field: busField,
+        invalid:
+          !busField?.value?.trim(),
+        message:
+          'Please select a Bus.',
+        focusSelector:
+          '.jo-bus-combobox .jo-mechanic-combobox-trigger',
+      },
+      {
+        field: problemField,
+        invalid:
+          !problemField?.value?.trim(),
+        message:
+          'Please enter the Problem / Issue.',
+      },
+      {
+        field: workField,
+        invalid:
+          !workField?.value?.trim(),
+        message:
+          'Please enter the Work / Repair to Perform.',
+      },
+      {
+        field: maintenanceJobField,
+        invalid:
+          !maintenanceJobField?.value?.trim(),
+        message:
+          'Please select a Maintenance Job.',
+        focusSelector:
+          '.jo-maintenance-job-trigger',
+      },
+      {
+        field: estimatedTimeField,
+        invalid:
+          !estimatedTimeField?.value ||
+          Number(estimatedTimeField.value) <= 0,
+        message:
+          'Please enter a valid Estimated Time.',
+      },
+    ];
+
+
+    const firstInvalid =
+      validations.find(
+        (entry) => entry.invalid
+      );
+
+
+    if (!firstInvalid) {
+
+      clearNewJoValidationState();
+      return true;
+    }
+
+
+    showNewJoValidationError(
+      firstInvalid.field,
+      firstInvalid.message,
+      firstInvalid.focusSelector
+    );
+
+
+    return false;
+  }
+
+
+  if (
+    newJobOrderForm &&
+    saveJobOrderBtn
+  ) {
+
+    saveJobOrderBtn.addEventListener(
+      'click',
+      (event) => {
+
+        if (
+          validateNewJobOrderForm()
+        ) {
+          return;
+        }
+
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+      },
+      true
+    );
+
+
+    newJobOrderForm.addEventListener(
+      'input',
+      (event) => {
+
+        event.target
+          ?.closest(
+            '.ui-form-group'
+          )
+          ?.classList
+          .remove(
+            'jo-validation-invalid'
+          );
+
+      }
+    );
+
+
+    newJobOrderForm.addEventListener(
+      'change',
+      (event) => {
+
+        event.target
+          ?.closest(
+            '.ui-form-group'
+          )
+          ?.classList
+          .remove(
+            'jo-validation-invalid'
+          );
+
+      }
+    );
+
+
+    newJobOrderForm.addEventListener(
+      'invalid',
+      (event) => {
+
+        event.preventDefault();
+
+        const field =
+          event.target;
+
+
+        const fieldMap = {
+          jobBusNo: [
+            'Please select a Bus.',
+            '.jo-bus-combobox .jo-mechanic-combobox-trigger',
+          ],
+          jobProblemIssue: [
+            'Please enter the Problem / Issue.',
+            null,
+          ],
+          newJoWorkToPerform: [
+            'Please enter the Work / Repair to Perform.',
+            null,
+          ],
+          newJoMaintenanceJob: [
+            'Please select a Maintenance Job.',
+            '.jo-maintenance-job-trigger',
+          ],
+        };
+
+
+        const mapped =
+          fieldMap[field?.id];
+
+
+        if (mapped) {
+
+          showNewJoValidationError(
+            field,
+            mapped[0],
+            mapped[1]
+          );
+        }
+
+      },
+      true
+    );
+  }
 
 
   /* =========================================================
@@ -613,6 +1230,24 @@ document.addEventListener('DOMContentLoaded', () => {
   updateNewJoPartsState();
 
 
+  /*
+   * PMS-created Job Orders are opened only after all page initializers
+   * have had a chance to build the standard JO layout/comboboxes.
+   * This avoids the old inline script opening the raw modal too early.
+   */
+  if (isPmsCreateFlow) {
+
+    window.requestAnimationFrame(
+      () => {
+
+        void refreshAvailableMechanicsDropdown();
+
+        openModal(jobModal);
+      }
+    );
+  }
+
+
   /* =========================================================
      EDIT / VIEW MODAL REFERENCES
   ========================================================= */
@@ -733,6 +1368,92 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let currentEditIsViewOnly =
     false;
+
+
+  /* =========================================================
+     CURRENT JOB ORDER BUS
+  ========================================================= */
+
+  function setEditBusOption(
+    currentBus = ''
+  ) {
+
+    if (!editBusNo) {
+      return;
+    }
+
+
+    const busValue =
+      String(
+        currentBus || ''
+      ).trim();
+
+
+    editBusNo
+      .querySelectorAll(
+        'option[data-current-job-bus="true"]'
+      )
+      .forEach(
+        option =>
+          option.remove()
+      );
+
+
+    if (!busValue) {
+
+      editBusNo.value = '';
+      return;
+    }
+
+
+    const existingOption =
+      Array.from(
+        editBusNo.options
+      )
+      .find(
+        option =>
+          String(option.value) ===
+          busValue
+      );
+
+
+    if (!existingOption) {
+
+      const currentOption =
+        document.createElement(
+          'option'
+        );
+
+
+      currentOption.value =
+        busValue;
+
+
+      currentOption.textContent =
+        busValue;
+
+
+      currentOption.dataset
+        .currentJobBus =
+        'true';
+
+
+      editBusNo.appendChild(
+        currentOption
+      );
+
+    }
+
+
+    editBusNo.value =
+      busValue;
+
+
+    editBusNo.dataset
+      .lockedValue =
+      busValue;
+
+  }
 
 
   /* =========================================================
@@ -1197,127 +1918,129 @@ document.addEventListener('DOMContentLoaded', () => {
      OPEN EDIT / VIEW
   ========================================================= */
 
-  document
-    .querySelectorAll(
-      '.open-edit-modal'
-    )
-    .forEach((button) => {
+  document.addEventListener(
+    'click',
+    (event) => {
 
-      button.addEventListener(
-        'click',
-        (event) => {
-
-          event.preventDefault();
+      const button =
+        event.target.closest(
+          '.open-edit-modal'
+        );
 
 
-          const id =
-            button.dataset.id;
+      if (!button) {
+        return;
+      }
 
 
-          const status =
-            button.dataset.status ||
-            'On Going';
+      event.preventDefault();
 
 
-          const isCompleted =
-            status === 'Completed';
+      const id =
+        button.dataset.id;
 
 
-          const isViewOnly =
-            button.dataset
-              .viewOnly ===
-            '1';
+      const status =
+        button.dataset.status ||
+        'On Going';
 
 
-          const shouldBeViewOnly =
-            isCompleted ||
-            isViewOnly;
+      const isCompleted =
+        status === 'Completed';
 
 
-          if (editJobForm) {
-
-            editJobForm.action =
-              button.dataset.updateUrl || '';
-          }
-
-
-          if (editJobOrderNo) {
-
-            editJobOrderNo.value =
-              button.dataset
-                .jobOrderNo ||
-              '';
-          }
+      const isViewOnly =
+        button.dataset
+          .viewOnly ===
+        '1';
 
 
-          if (editBusNo) {
-
-            editBusNo.value =
-              button.dataset
-                .busNo ||
-              '';
-          }
+      const shouldBeViewOnly =
+        isCompleted ||
+        isViewOnly;
 
 
-          if (editProblemIssue) {
+      if (editJobForm) {
 
-            editProblemIssue.value =
-              button.dataset
-                .problemIssue ||
-              '';
-          }
+        editJobForm.action =
+          button.dataset.updateUrl || '';
+      }
 
 
-          if (editMaintenanceType) {
+      if (editJobOrderNo) {
 
-            editMaintenanceType.value =
-              button.dataset
-                .maintenanceType ||
-              '';
-          }
-
-
-          if (editStatus) {
-
-            editStatus.value =
-              status;
-          }
+        editJobOrderNo.value =
+          button.dataset
+            .jobOrderNo ||
+          '';
+      }
 
 
-          setEditMechanicOptions(
-            button.dataset
-              .assignedMechanic ||
-            ''
-          );
-
-
-          renderEditParts(
-            button.dataset
-              .partNeeded ||
-            '',
-            shouldBeViewOnly
-          );
-
-
-          setEditModalReadonly(
-            shouldBeViewOnly
-          );
-
-
-          if (!shouldBeViewOnly) {
-
-            updateEditJoPartsState();
-
-          }
-
-
-          openModal(
-            editJobModal
-          );
-
-        }
+      setEditBusOption(
+        button.dataset
+          .busNo ||
+        ''
       );
-    });
+
+
+      if (editProblemIssue) {
+
+        editProblemIssue.value =
+          button.dataset
+            .problemIssue ||
+          '';
+      }
+
+
+      if (editMaintenanceType) {
+
+        editMaintenanceType.value =
+          button.dataset
+            .maintenanceType ||
+          '';
+      }
+
+
+      if (editStatus) {
+
+        editStatus.value =
+          status;
+      }
+
+
+      setEditMechanicOptions(
+        button.dataset
+          .assignedMechanic ||
+        ''
+      );
+
+
+      renderEditParts(
+        button.dataset
+          .partNeeded ||
+        '',
+        shouldBeViewOnly
+      );
+
+
+      setEditModalReadonly(
+        shouldBeViewOnly
+      );
+
+
+      if (!shouldBeViewOnly) {
+
+        updateEditJoPartsState();
+
+      }
+
+
+      openModal(
+        editJobModal
+      );
+
+    }
+  );
 
 
   /* =========================================================
@@ -1348,14 +2071,23 @@ document.addEventListener('DOMContentLoaded', () => {
               ).length;
 
 
+          const row =
+            createPartRow(index);
+
+
           editPartsNeededWrapper
             .appendChild(
-              createPartRow(index)
+              row
             );
 
 
           refreshPartIndexes(
             editPartsNeededWrapper
+          );
+
+
+          animatePartRowIn(
+            row
           );
 
         }
@@ -1434,11 +2166,17 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
 
-          row.remove();
+          animatePartRowOut(
+            row,
+            () => {
+
+              row.remove();
 
 
-          refreshPartIndexes(
-            editPartsNeededWrapper
+              refreshPartIndexes(
+                editPartsNeededWrapper
+              );
+            }
           );
 
         }
@@ -1526,79 +2264,136 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
 
+  const deleteJobTitle =
+    deleteJobModal
+      ?.querySelector('h2')
+    || null;
+
+
+  const deleteJobMessage =
+    deleteJobModal
+      ?.querySelector('p')
+    || null;
+
+
+  const rejectedPrDeleteWarning =
+    document.createElement(
+      'span'
+    );
+
+
+  rejectedPrDeleteWarning.textContent =
+    ' The rejected Purchase Request and its related notifications will also be removed.';
+
+
+  rejectedPrDeleteWarning.hidden =
+    true;
+
+
+  deleteJobMessage
+    ?.appendChild(
+      rejectedPrDeleteWarning
+    );
+
+
   let selectedDeleteForm =
     null;
 
 
-  document
-    .querySelectorAll(
-      '.open-delete-modal'
-    )
-    .forEach((button) => {
+  document.addEventListener(
+    'click',
+    (event) => {
 
-      button.addEventListener(
-        'click',
-        (event) => {
-
-          event.preventDefault();
-          event.stopPropagation();
+      const button =
+        event.target.closest(
+          '.open-delete-modal'
+        );
 
 
-          if (button.disabled) {
-            return;
-          }
+      if (!button) {
+        return;
+      }
 
 
-          const id =
-            button.dataset.id;
+      event.preventDefault();
+      event.stopPropagation();
 
 
-          const joNo =
-            button.dataset.joNo;
+      if (button.disabled) {
+        return;
+      }
 
 
-          selectedDeleteForm =
-            document.getElementById(
-              `deleteForm-${id}`
-            );
+      const id =
+        button.dataset.id;
 
 
-          if (!selectedDeleteForm) {
-
-            console.error(
-              `Delete form deleteForm-${id} was not found.`
-            );
-
-            return;
-          }
+      const joNo =
+        button.dataset.joNo;
 
 
-          if (deleteJoNo) {
-
-            deleteJoNo.textContent =
-              joNo ||
-              'this job order';
-          }
+      const hasRejectedPr =
+        button.dataset
+          .rejectedPr ===
+        '1';
 
 
-          if (confirmDeleteJob) {
-
-            confirmDeleteJob.disabled =
-              false;
-
-
-            confirmDeleteJob.innerHTML =
-              'Yes, Delete';
-          }
+      selectedDeleteForm =
+        document.getElementById(
+          `deleteForm-${id}`
+        );
 
 
-          openModal(
-            deleteJobModal
-          );
+      if (!selectedDeleteForm) {
 
-        }
+        console.error(
+          `Delete form deleteForm-${id} was not found.`
+        );
+
+        return;
+      }
+
+
+      if (deleteJoNo) {
+
+        deleteJoNo.textContent =
+          joNo ||
+          'this job order';
+      }
+
+
+      if (deleteJobTitle) {
+
+        deleteJobTitle.textContent =
+          hasRejectedPr
+            ? 'Delete Rejected Job Order?'
+            : 'Delete Job Order?';
+      }
+
+
+      rejectedPrDeleteWarning.hidden =
+        !hasRejectedPr;
+
+
+      if (confirmDeleteJob) {
+
+        confirmDeleteJob.disabled =
+          false;
+
+
+        confirmDeleteJob.innerHTML =
+          hasRejectedPr
+            ? 'Yes, Delete JO + PR'
+            : 'Yes, Delete';
+      }
+
+
+      openModal(
+        deleteJobModal
       );
-    });
+
+    }
+  );
 
 
   if (cancelDeleteJob) {
@@ -1799,7 +2594,7 @@ document.addEventListener('DOMContentLoaded', () => {
                   fa-spin
                 "
               ></i>
-              Finishing...
+              Completing...
             `;
 
 
@@ -2179,6 +2974,43 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
 
+  /*
+   * The searchable mechanic combobox is initialized separately below.
+   * Expose this refresh hook so opening that combobox can always fetch
+   * the latest attendance state instead of relying only on page load.
+   */
+  window.GCTRefreshJobOrderMechanics =
+    refreshAvailableMechanicsDropdown;
+
+
+  /*
+   * When attendance is recorded from another browser tab, the JO tab may
+   * have missed the broadcast while it was in the background. Refresh the
+   * open modal as soon as this tab becomes active again.
+   */
+  if (window.GCTJobOrderMechanicFocusHandler) {
+    window.removeEventListener(
+      'focus',
+      window.GCTJobOrderMechanicFocusHandler
+    );
+  }
+
+  window.GCTJobOrderMechanicFocusHandler =
+    () => {
+      if (
+        jobModal?.classList.contains('show') ||
+        jobModal?.classList.contains('active')
+      ) {
+        void refreshAvailableMechanicsDropdown();
+      }
+    };
+
+  window.addEventListener(
+    'focus',
+    window.GCTJobOrderMechanicFocusHandler
+  );
+
+
   /* =========================================================
      REAL-TIME ATTENDANCE UPDATE
   ========================================================= */
@@ -2211,7 +3043,7 @@ document.addEventListener('DOMContentLoaded', () => {
 /* =========================================================
    CONSOLIDATED: resources/js/Maintenance/job-order-finish-guard.js
 ========================================================= */
-document.addEventListener('DOMContentLoaded', () => {
+window.GCTPartialNavigation.registerInitializer('maintenance-job-order-finish-guard', '.jo-page', () => {
   document
     .querySelectorAll('.job-orders-table tbody tr')
     .forEach((row) => {
@@ -2238,11 +3070,11 @@ document.addEventListener('DOMContentLoaded', () => {
       finishButton.disabled = true;
       finishButton.type = 'button';
       finishButton.title =
-        'Revise and resubmit the rejected Purchase Request before finishing this Job Order.';
+        'Cannot complete until required parts are issued by warehouse.';
 
       finishButton.innerHTML = `
         <i class="fa-solid fa-lock"></i>
-        Locked
+        Complete
       `;
     });
 });
@@ -2251,7 +3083,7 @@ document.addEventListener('DOMContentLoaded', () => {
 /* =========================================================
    CONSOLIDATED: resources/js/Maintenance/job-order-edit-combobox.js
 ========================================================= */
-document.addEventListener('DOMContentLoaded', () => {
+window.GCTPartialNavigation.registerInitializer('maintenance-job-order-edit-combobox', '.jo-page', () => {
   const editModal = document.getElementById('editJobModal');
   const editForm = document.getElementById('editJobForm');
   const busSelect = document.getElementById('edit_bus_no');
@@ -2508,14 +3340,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  document.querySelectorAll('.open-edit-modal').forEach((button) => {
-    button.addEventListener('click', () => {
-      window.setTimeout(() => {
-        lockCurrentBus();
-        renderOptions();
-        syncDisabledState();
-      }, 0);
-    });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.open-edit-modal')) {
+      return;
+    }
+
+    window.setTimeout(() => {
+      lockCurrentBus();
+      renderOptions();
+      syncDisabledState();
+    }, 0);
   });
 
   const mechanicObserver = new MutationObserver(() => {
@@ -2538,7 +3372,7 @@ document.addEventListener('DOMContentLoaded', () => {
 /* =========================================================
    CONSOLIDATED: resources/js/Maintenance/job-order-new-combobox.js
 ========================================================= */
-document.addEventListener('DOMContentLoaded', () => {
+window.GCTPartialNavigation.registerInitializer('maintenance-job-order-new-combobox', '.jo-page', () => {
   const modal = document.getElementById('jobModal');
   const busSelect = document.getElementById('jobBusNo');
   const mechanicSelect = document.getElementById('jobAssignedMechanic');
@@ -2562,7 +3396,11 @@ document.addEventListener('DOMContentLoaded', () => {
     inputWrap.classList.add('jo-native-mechanic-select');
 
     const combobox = document.createElement('div');
-    combobox.className = 'jo-mechanic-combobox jo-new-combobox';
+    combobox.className = [
+      'jo-mechanic-combobox',
+      'jo-new-combobox',
+      config.className || '',
+    ].filter(Boolean).join(' ');
 
     const trigger = document.createElement('button');
     trigger.type = 'button';
@@ -2599,6 +3437,64 @@ document.addEventListener('DOMContentLoaded', () => {
     const label = trigger.querySelector('.jo-mechanic-combobox-label');
     const searchInput = menu.querySelector('input');
     const optionsContainer = menu.querySelector('.jo-mechanic-combobox-options');
+    const isBusCombobox = config.className === 'jo-bus-combobox';
+    const modalScroller = modal.querySelector('.ui-form-modal-scrollable');
+
+    if (isBusCombobox) {
+      menu.classList.add('jo-bus-menu-portal');
+    }
+
+    const positionBusMenu = () => {
+      if (!isBusCombobox || menu.hidden || !document.body.contains(menu)) {
+        return;
+      }
+
+      const triggerRect = trigger.getBoundingClientRect();
+      const gap = 7;
+      const availableBelow = Math.max(
+        180,
+        window.innerHeight - triggerRect.bottom - gap - 12
+      );
+
+      Object.assign(menu.style, {
+        position: 'fixed',
+        top: `${Math.round(triggerRect.bottom + gap)}px`,
+        left: `${Math.round(triggerRect.left)}px`,
+        right: 'auto',
+        width: `${Math.round(triggerRect.width)}px`,
+        maxHeight: `${Math.min(270, availableBelow)}px`,
+        // The shared modal backdrop is 99999. Because this menu is portalled
+        // to <body>, it must sit above that backdrop instead of behind it.
+        zIndex: '110500',
+      });
+    };
+
+    const mountBusMenu = () => {
+      if (!isBusCombobox) {
+        return;
+      }
+
+      document.body.appendChild(menu);
+      positionBusMenu();
+
+      window.addEventListener('resize', positionBusMenu);
+      modalScroller?.addEventListener('scroll', positionBusMenu, { passive: true });
+    };
+
+    const restoreBusMenu = () => {
+      if (!isBusCombobox) {
+        return;
+      }
+
+      window.removeEventListener('resize', positionBusMenu);
+      modalScroller?.removeEventListener('scroll', positionBusMenu);
+
+      if (menu.parentElement !== combobox) {
+        combobox.appendChild(menu);
+      }
+
+      menu.removeAttribute('style');
+    };
 
     const getDisplayText = (option) => {
       const originalText = option?.textContent?.trim() || '';
@@ -2612,6 +3508,7 @@ document.addEventListener('DOMContentLoaded', () => {
       menu.hidden = true;
       combobox.classList.remove('is-open');
       trigger.setAttribute('aria-expanded', 'false');
+      restoreBusMenu();
     };
 
     const updateLabel = () => {
@@ -2696,21 +3593,43 @@ document.addEventListener('DOMContentLoaded', () => {
       updateLabel();
     };
 
-    const openMenu = () => {
+    const openMenu = async () => {
       if (select.disabled) {
         return;
+      }
+
+      /*
+       * Attendance can be recorded in another tab while Job Orders stays
+       * open. Refresh immediately before showing the mechanic list so the
+       * user never has to reload the whole JO page.
+       */
+      if (
+        select === mechanicSelect &&
+        typeof window.GCTRefreshJobOrderMechanics === 'function'
+      ) {
+        await window.GCTRefreshJobOrderMechanics();
+        renderOptions();
       }
 
       menu.hidden = false;
       combobox.classList.add('is-open');
       trigger.setAttribute('aria-expanded', 'true');
+
+      if (isBusCombobox) {
+        mountBusMenu();
+      }
+
       searchInput.value = '';
       filterOptions();
       window.setTimeout(() => searchInput.focus(), 0);
     };
 
     trigger.addEventListener('click', () => {
-      menu.hidden ? openMenu() : closeMenu();
+      if (menu.hidden) {
+        void openMenu();
+      } else {
+        closeMenu();
+      }
     });
 
     searchInput.addEventListener('input', filterOptions);
@@ -2733,7 +3652,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.addEventListener('click', (event) => {
-      if (!combobox.contains(event.target)) {
+      if (!combobox.contains(event.target) && !menu.contains(event.target)) {
         closeMenu();
       }
     });
@@ -2755,26 +3674,15 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   setupSearchableSelect(busSelect, {
+    className: 'jo-bus-combobox',
     icon: 'fa-bus',
     placeholder: 'Select Bus',
-    searchPlaceholder: 'Search bus number or plate...',
+    searchPlaceholder: 'Search bus ID or plate number...',
     emptyMessage: 'No bus matches your search.',
-    optionHint: 'Available bus',
-    formatOptionText: (text) => {
-      const parts = text
-        .split(' - ')
-        .map((part) => part.trim())
-        .filter(Boolean);
-
-      if (
-        parts.length === 2 &&
-        parts[0].toLowerCase() === parts[1].toLowerCase()
-      ) {
-        return parts[0];
-      }
-
-      return text;
-    },
+    optionHint: 'Bus ID · Plate number',
+    // The native value remains bus_no for submission. The visible label shows
+    // both identifiers so Maintenance can confirm the correct physical bus.
+    formatOptionText: (text) => text,
   });
 
   setupSearchableSelect(mechanicSelect, {

@@ -4,71 +4,88 @@
     'resources/css/Main-styles/main.css',
     'resources/css/Main-styles/sidebar.css',
     'resources/css/Warehouse/part-requests.css',
-    'resources/js/Warehouse/part-requests.js'
+    'resources/css/Warehouse/part-requests-cleanup.css',
+    'resources/js/Warehouse/part-requests.js',
+    'resources/js/Warehouse/part-requests-cleanup.js'
   ]"
 >
+  @php
+    $canEditWarehouse = auth()->user()?->hasSystemPermission('warehouse', 'edit') ?? false;
+    $currentView = $currentView ?? 'active';
+    $isHistory = $currentView === 'history';
+  @endphp
   <div class="app">
     <x-layout.sidebar department="Warehouse" />
 
-    <main class="main">
+    <main class="main warehouse-part-main">
       <x-layout.topbar
         title="Part Requests"
-        subtitle="Approved purchase requests from Maintenance for warehouse processing"
+        subtitle="Review stock availability, prepare releases, and issue parts for maintenance"
         notification-count="6"
       />
 
       <section data-ajax-region="summary" class="stats-grid inventory-stats">
-        <x-ui.summary-card label="Approved" value="{{ $approved ?? 0 }}" small="Ready to process" icon="fa-check" color="green" />
-        <x-ui.summary-card label="For Purchase" value="{{ $forPurchase ?? 0 }}" small="Parts unavailable" icon="fa-cart-shopping" color="blue" />
-        <x-ui.summary-card label="Delivered" value="{{ $delivered ?? 0 }}" small="Supplier delivered" icon="fa-box" color="yellow" />
-        <x-ui.summary-card label="Issued" value="{{ $issued ?? 0 }}" small="Released parts" icon="fa-box-open" color="gray" />
+        <x-ui.summary-card label="Approved Requests" value="{{ $approved ?? 0 }}" small="Ready for Warehouse processing" icon="fa-clipboard-check" color="yellow" />
+        <x-ui.summary-card label="For Purchase" value="{{ $forPurchase ?? 0 }}" small="Parts unavailable in stock" icon="fa-cart-shopping" color="blue" />
+        <x-ui.summary-card label="Delivered" value="{{ $delivered ?? 0 }}" small="Supplier delivered" icon="fa-truck-ramp-box" color="green" />
+        <x-ui.summary-card label="Issued" value="{{ $issued ?? 0 }}" small="Released to maintenance" icon="fa-box-open" color="gray" />
       </section>
 
       <section data-ajax-region="records" class="table-card inventory-card warehouse-part-card">
-        <div class="section-header">
+        <div class="section-header warehouse-record-header">
           <div>
-            <h2>Warehouse Part Request Records</h2>
-            <p>Track active approved requests, unavailable parts, and inventory availability.</p>
+            <span class="dashboard-eyebrow">REQUISITION MANAGEMENT</span>
+            <h2>{{ $isHistory ? 'Part Request History' : 'Active Part Requests' }}</h2>
+            <p>Review stock availability, authorize releases, and track Warehouse processing.</p>
           </div>
+
+          <nav class="warehouse-record-tabs" aria-label="Part request record view" role="tablist">
+            <a
+              href="{{ route('part-requests', ['view' => 'active']) }}"
+              class="warehouse-record-tab {{ !$isHistory ? 'is-active' : '' }}"
+              data-allow-partial-navigation="true"
+              role="tab"
+              aria-selected="{{ !$isHistory ? 'true' : 'false' }}"
+            >
+              <i class="fa-solid fa-list-check"></i>
+              <span>Active</span>
+            </a>
+            <a
+              href="{{ route('part-requests', ['view' => 'history']) }}"
+              class="warehouse-record-tab {{ $isHistory ? 'is-active' : '' }}"
+              data-allow-partial-navigation="true"
+              role="tab"
+              aria-selected="{{ $isHistory ? 'true' : 'false' }}"
+            >
+              <i class="fa-solid fa-clock-rotate-left"></i>
+              <span>History</span>
+            </a>
+          </nav>
         </div>
 
-        <form action="{{ route('part-requests') }}" method="GET" class="toolbar inventory-toolbar warehouse-part-toolbar">
-          <div class="search-box">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input
-              type="text"
-              name="search"
-              value="{{ request('search') }}"
-              placeholder="Search PR no., JO no., bus, or item..."
-            >
-          </div>
+        @if($isHistory)
+          <p class="warehouse-history-note">Completed and closed Warehouse requisitions are kept here for reference and audit history.</p>
+        @endif
 
-          <div class="filter-group">
-            <select
-              name="status"
-              id="warehouseStatusFilter"
-              class="warehouse-status-select"
-              onchange="this.form.requestSubmit()"
-            >
-              <option value="All Statuses" @selected(request('status', 'All Statuses') === 'All Statuses')>All Statuses</option>
-              @foreach(($statuses ?? []) as $status)
-                <option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>
-              @endforeach
-            </select>
-          </div>
-        </form>
+        <div class="gct-table-toolbar-row">
+          <span class="toolbar-count-chip"><i class="fa-solid fa-list-check"></i>{{ $purchaseRequests->total() }} {{ \Illuminate\Support\Str::plural('Requisition', $purchaseRequests->total()) }}</span>
+          <x-ui.table-toolbar action="{{ route('part-requests') }}" data-server-filter="true" search-label="Search Part Requests" search-placeholder="Search PR no., JO no., bus, or item..." :filter-count="(int) (request()->filled('status') && request('status') !== 'All Statuses')" filter-title="Filter Part Requests" :sort-options="['pr_no' => 'PR Number', 'created_at' => 'Request Date', 'status' => 'Status']" default-sort="created_at" default-direction="desc">
+            <x-slot:hidden><input type="hidden" name="view" value="{{ $currentView }}"></x-slot:hidden>
+            <x-slot:filters><x-ui.table-toolbar-field label="Status" name="status" default="All Statuses"><option value="All Statuses">All Statuses</option>@foreach(($statusOptions ?? []) as $status)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</x-ui.table-toolbar-field></x-slot:filters>
+          </x-ui.table-toolbar>
+        </div>
 
         <div class="table-wrap">
-          <table class="inventory-table warehouse-part-table">
+          <table class="inventory-table warehouse-part-table warehouse-part-table-clean">
             <thead>
               <tr>
                 <th>PR #</th>
                 <th>Item</th>
-                <th class="qty-col">Quantity</th>
+                <th class="qty-col">Qty</th>
                 <th class="qty-col">On Hand</th>
                 <th class="status-col">Inventory</th>
-                <th class="status-col">Purchase Status</th>
-                <th>Date</th>
+                <th class="status-col">Purchase</th>
+                <th class="status-col">Warehouse</th>
                 <th class="actions-col">Actions</th>
               </tr>
             </thead>
@@ -82,28 +99,58 @@
                   $inventoryStatus = $partRequest->first_inventory_status ?? $partRequest->inventory_label ?? 'Not Available';
                   $onHandClass = $inventoryStatus === 'Available' ? 'enough' : 'low';
                   $missingPrAlreadyCreated = $partRequest->missing_pr_already_created ?? false;
-                  $canSendToPurchase = ($partRequest->needs_purchase ?? false)
+                  $canSendToPurchase = ($partRequest->needs_purchase ?? false) && $canEditWarehouse
                     && !$missingPrAlreadyCreated
                     && $status === 'Approved';
-                  $canIssue = ($partRequest->can_issue ?? false)
-                    && $inventoryStatus === 'Available'
-                    && in_array($status, ['Approved', 'Delivered', 'Picked Up'], true);
+                  $canIssue = ($partRequest->can_issue ?? false) && $canEditWarehouse
+                    && $inventoryStatus === 'Available';
+                  $warehouseStatus = $isHistory
+                    ? ($partRequest->warehouse_status ?: $partRequest->status)
+                    : ($partRequest->warehouse_workflow_status ?? 'Ready to Issue');
+                  $warehouseStatusLabel = $warehouseStatus;
                 @endphp
 
                 <tr>
-                  <td><strong>{{ $partRequest->pr_no ?? '—' }}</strong></td>
-                  <td class="item-col">{{ $itemName }}</td>
-                  <td class="qty-col">{{ $quantity }}</td>
-                  <td class="qty-col"><span class="on-hand-pill {{ $onHandClass }}">{{ $onHand }}</span></td>
+                  <td>
+                    <div class="pr-ref-cell">
+                      <strong class="pr-main-num">{{ $partRequest->pr_no ?? '—' }}</strong>
+                      @if($partRequest->job_order_no || $partRequest->bus_no)
+                        <div class="pr-sub-tags">
+                          @if($partRequest->job_order_no)
+                            <span class="pr-meta-tag jo-tag" title="Job Order"><i class="fa-solid fa-wrench"></i> {{ $partRequest->job_order_no }}</span>
+                          @endif
+                          @if($partRequest->bus_no)
+                            <span class="pr-meta-tag bus-tag" title="Bus Number"><i class="fa-solid fa-bus"></i> {{ $partRequest->bus_no }}</span>
+                          @endif
+                        </div>
+                      @endif
+                    </div>
+                  </td>
+                  <td class="item-col" title="{{ $itemName }}">
+                    <div class="item-display-cell">
+                      <strong class="item-name-text">{{ $itemName }}</strong>
+                    </div>
+                  </td>
+                  <td class="qty-col">
+                    <span class="qty-needed-badge">{{ $quantity }}</span>
+                  </td>
+                  <td class="qty-col">
+                    <span class="on-hand-pill {{ $onHandClass }}" title="Quantity on hand in inventory">
+                      <i class="fa-solid {{ $onHandClass === 'enough' ? 'fa-circle-check' : 'fa-triangle-exclamation' }}"></i>
+                      {{ $onHand }}
+                    </span>
+                  </td>
                   <td class="status-col"><x-ui.status-badge :status="$inventoryStatus" type="inventory" /></td>
                   <td class="status-col"><x-ui.status-badge :status="$status" type="purchase" /></td>
-                  <td>{{ $partRequest->created_at?->format('M d, Y') ?? '—' }}</td>
+                  <td class="status-col">
+                    <x-ui.status-badge :status="$warehouseStatusLabel" class="warehouse-status-pill" title="{{ $warehouseStatus }}" />
+                  </td>
                   <td class="actions-col">
                     <div class="actions warehouse-actions">
                       <button
                         type="button"
-                        class="view-btn open-view-pr-modal"
-                        title="View Details"
+                        class="action-btn view view-btn open-view-pr-modal"
+                        title="View Requisition Details"
                         data-pr-no="{{ $partRequest->pr_no }}"
                         data-job-order-no="{{ $partRequest->job_order_no }}"
                         data-bus-no="{{ $partRequest->bus_no }}"
@@ -112,6 +159,8 @@
                         data-on-hand="{{ $onHand }}"
                         data-inventory-status="{{ $inventoryStatus }}"
                         data-status="{{ $status }}"
+                        data-warehouse-status="{{ $warehouseStatusLabel }}"
+                        data-issued-quantities='@json($partRequest->warehouse_issue_quantities ?? [])'
                         data-remarks="{{ $partRequest->remarks ?? 'No remarks' }}"
                         data-created="{{ $partRequest->created_at?->format('M d, Y') ?? '—' }}"
                         data-parts='@json($partRequest->parts_breakdown ?? [])'
@@ -119,6 +168,7 @@
                         <i class="fa-solid fa-eye"></i>
                       </button>
 
+                      @unless($isHistory)
                       @if($canSendToPurchase)
                         <form
                           action="{{ route('part-requests.send-to-purchase', $partRequest->id) }}"
@@ -135,65 +185,62 @@
                             <i class="fa-solid fa-cart-shopping"></i>
                           </button>
                         </form>
-                      @else
-                        <button type="button" class="send-purchase-btn icon-only-btn disabled-action-btn" title="No purchase action available" disabled>
-                          <i class="fa-solid fa-cart-shopping"></i>
-                        </button>
                       @endif
 
                       @if($canIssue)
-                        <form
-                          action="{{ route('part-requests.issue', $partRequest->id) }}"
-                          method="POST"
-                          class="inline-action-form"
-                          data-confirm-form
-                          data-confirm-title="Issue Parts?"
-                          data-confirm-message="Are you sure you want to release these parts from inventory?"
-                          data-confirm-button="Yes, Issue Parts"
-                          data-confirm-type="issue"
+                        <button
+                          type="button"
+                          class="issue-part-btn icon-only-btn open-issue-modal"
+                          title="Record and Issue Parts"
+                          data-action="{{ route('part-requests.issue', $partRequest->id) }}"
+                          data-pr-no="{{ $partRequest->pr_no }}"
+                          data-parts='@json($partRequest->parts_breakdown ?? [])'
                         >
-                          @csrf
-                          <button type="submit" class="issue-part-btn icon-only-btn" title="Issue Parts">
-                            <i class="fa-solid fa-box-open"></i>
-                          </button>
-                        </form>
-                      @else
-                        <button type="button" class="issue-part-btn icon-only-btn disabled-action-btn" title="Parts are not ready to issue" disabled>
                           <i class="fa-solid fa-box-open"></i>
                         </button>
                       @endif
+                      @endunless
                     </div>
                   </td>
                 </tr>
               @empty
-                <x-ui.empty-row colspan="8" message="No active part requests found." />
+                <x-ui.empty-row
+                  colspan="8"
+                  icon="fa-clipboard-list"
+                  :message="$isHistory ? 'No Part Request History Found' : 'No Active Part Requests Found'"
+                  :description="$isHistory ? 'Issued and fulfilled part requests will appear here.' : 'Maintenance part requisitions awaiting fulfillment will appear here.'"
+                />
               @endforelse
             </tbody>
           </table>
         </div>
 
-        <x-ui.table-footer :items="$purchaseRequests" />
+        <x-ui.table-footer :items="$purchaseRequests" data-lazy-pagination="true" />
       </section>
     </main>
   </div>
 
   <div id="viewPrModal" class="modal-overlay warehouse-view-overlay">
-    <div class="warehouse-edit-style-modal">
+    <div class="warehouse-edit-style-modal warehouse-request-details-modal">
       <div class="warehouse-edit-header">
         <div>
           <h2>Purchase Request Details</h2>
           <h3>PR Information</h3>
-          <p>This is a read-only view of the selected purchase request.</p>
+          <p>Request, stock availability, and issuance details.</p>
         </div>
         <button type="button" id="closeViewPrModal" class="warehouse-edit-close">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
 
-      <div class="warehouse-edit-form-grid">
+      <div class="warehouse-edit-form-grid warehouse-request-meta-grid">
         <div class="warehouse-field">
           <label>PR No.</label>
           <input id="view_pr_no" type="text" value="—" readonly>
+        </div>
+        <div class="warehouse-field">
+          <label>Date Created</label>
+          <input id="view_created" type="text" value="—" readonly>
         </div>
         <div class="warehouse-field">
           <label>JO No.</label>
@@ -204,13 +251,23 @@
           <input id="view_bus_no" type="text" value="—" readonly>
         </div>
         <div class="warehouse-field">
-          <label>Date Created</label>
-          <input id="view_created" type="text" value="—" readonly>
+          <label>Purchase Status</label>
+          <input id="view_purchase_status" type="text" value="—" readonly>
+        </div>
+        <div class="warehouse-field">
+          <label>Warehouse Status</label>
+          <input id="view_warehouse_status" type="text" value="—" readonly>
         </div>
         <div class="warehouse-field full">
           <label>Requested Parts Breakdown</label>
           <div id="view_parts_breakdown" class="parts-breakdown-box">
             <div class="parts-breakdown-empty">No parts found.</div>
+          </div>
+        </div>
+        <div class="warehouse-field full">
+          <label>Actual Issued Quantities</label>
+          <div id="view_issue_quantities" class="warehouse-issued-quantities">
+            <div class="parts-breakdown-empty">No parts have been issued yet.</div>
           </div>
         </div>
         <div class="warehouse-field full">
@@ -223,5 +280,31 @@
         <button type="button" id="closeViewPrModalBottom" class="warehouse-cancel-btn">Close</button>
       </div>
     </div>
+  </div>
+
+  <div id="issuePartsModal" class="modal-overlay warehouse-view-overlay">
+    <form id="issuePartsForm" method="POST" class="warehouse-edit-style-modal warehouse-issue-modal">
+      @csrf
+      <div class="warehouse-edit-header">
+        <div>
+          <h2>Issue Parts</h2>
+          <h3 id="issue_pr_no">Purchase Request</h3>
+          <p>Confirm the approved parts being released from Warehouse inventory.</p>
+        </div>
+        <button type="button" id="closeIssuePartsModal" class="warehouse-edit-close" title="Close">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div id="issue_parts_fields" class="issue-parts-fields"></div>
+
+      <div class="warehouse-edit-footer issue-modal-footer">
+        <button type="button" id="cancelIssueParts" class="warehouse-cancel-btn">Cancel</button>
+        <button type="submit" class="confirm-issue-btn">
+          <i class="fa-solid fa-box-open"></i>
+          Confirm Issue
+        </button>
+      </div>
+    </form>
   </div>
 </x-layout.app>

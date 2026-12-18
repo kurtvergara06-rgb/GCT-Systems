@@ -7,10 +7,13 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Storage;
 
 #[Fillable([
     'name',
+    'google_id',
     'email',
     'password',
     'must_change_password',
@@ -20,12 +23,13 @@ use Illuminate\Notifications\Notifiable;
     'role',
     'status',
     'last_login_at',
+    'avatar_path',
 ])]
 #[Hidden([
     'password',
     'remember_token',
 ])]
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
@@ -44,7 +48,7 @@ class User extends Authenticatable
             return 'admin_head';
         }
 
-        return str_replace(' ', '_', $department) . '_' . $role;
+        return str_replace(' ', '_', $department).'_'.$role;
     }
 
     public function rolePermission(): ?RolePermission
@@ -54,6 +58,13 @@ class User extends Authenticatable
 
     public function hasSystemPermission(string $module, string $capability): bool
     {
+        $department = strtolower(trim((string) $this->department));
+        $role = strtolower(trim((string) $this->role));
+
+        if (($department === 'admin' && $role === 'head') || $role === 'system admin') {
+            return true;
+        }
+
         $rolePermission = $this->rolePermission();
 
         if (! $rolePermission) {
@@ -62,9 +73,29 @@ class User extends Authenticatable
 
         return (bool) data_get(
             $rolePermission->permissions,
-            $module . '.' . $capability,
+            $module.'.'.$capability,
             false
         );
+    }
+
+    public function canAssignReserveBus(): bool
+    {
+        $department = strtolower(trim((string) $this->department));
+        $role = strtolower(trim((string) $this->role));
+
+        return $this->hasSystemPermission('operation', 'edit')
+            && $this->hasSystemPermission('operation', 'approve')
+            && $role === 'head'
+            && in_array($department, ['operation', 'admin'], true);
+    }
+
+    public function profilePhotoUrl(): ?string
+    {
+        if (! $this->avatar_path) {
+            return null;
+        }
+
+        return Storage::disk('public')->url($this->avatar_path);
     }
 
     protected function casts(): array

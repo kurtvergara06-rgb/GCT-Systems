@@ -2,6 +2,15 @@ const toastRootSelector = '.system-toast-root';
 const toastSelector = '[data-system-toast]';
 const closeButtonSelector = '.system-toast-close';
 const removeDelay = 4000;
+const removeAnimationDelay = 180;
+
+const toastTimeoutByType = {
+    success: 4000,
+    info: 4500,
+    warning: 6000,
+    error: 7000,
+};
+const toastTimers = new WeakMap();
 
 const getToastRoot = () => {
     let root = document.querySelector(toastRootSelector);
@@ -17,30 +26,106 @@ const getToastRoot = () => {
     return root;
 };
 
-const attachToastBehavior = (toast) => {
-    if (toast.dataset.toastInitialized === 'true') {
+const clearToastTimers = (toast) => {
+    const timers = toastTimers.get(toast);
+    if (!timers) return;
+
+    if (timers.removeTimer) {
+        window.clearTimeout(timers.removeTimer);
+    }
+
+    if (timers.cleanupTimer) {
+        window.clearTimeout(timers.cleanupTimer);
+    }
+
+    toastTimers.delete(toast);
+};
+
+const removeToast = (toast) => {
+    if (!toast?.isConnected || toast.classList.contains('is-removing')) {
         return;
     }
 
-    toast.dataset.toastInitialized = 'true';
-
-    const closeButton = toast.querySelector(closeButtonSelector);
-
-    const removeToast = () => {
-        toast.classList.add('is-removing');
-
-        window.setTimeout(() => {
-            toast.remove();
-        }, 250);
+    clearToastTimers(toast);
+    const finishRemoval = () => {
+        toast.remove();
+        toastTimers.delete(toast);
     };
 
-    closeButton?.addEventListener('click', removeToast);
+    toast.classList.add('is-removing');
 
-    window.setTimeout(() => {
-        toast.classList.add('is-visible');
-    }, 20);
+    if (window.GCTSystemAnimations?.animateToastOut?.(toast, finishRemoval)) {
+        return;
+    }
 
-    window.setTimeout(removeToast, removeDelay);
+    const cleanupTimer = window.setTimeout(finishRemoval, removeAnimationDelay);
+
+    toastTimers.set(toast, { cleanupTimer });
+};
+
+const resolveToastTimeout = (
+    toast,
+    timeout = null
+) => {
+    const explicitDuration = Number(timeout);
+
+    if (
+        timeout !== null
+        && timeout !== undefined
+        && Number.isFinite(explicitDuration)
+        && explicitDuration > 0
+    ) {
+        return explicitDuration;
+    }
+
+    const typeName =
+        toast?.getAttribute('data-type')
+        || 'info';
+
+    return toastTimeoutByType[typeName]
+        || removeDelay;
+};
+
+const scheduleToastRemoval = (
+    toast,
+    timeout = null
+) => {
+    if (!toast?.isConnected) return;
+
+    clearToastTimers(toast);
+
+    const duration =
+        resolveToastTimeout(
+            toast,
+            timeout
+        );
+
+    const removeTimer = window.setTimeout(() => {
+        removeToast(toast);
+    }, duration);
+
+    toastTimers.set(toast, { removeTimer });
+};
+
+const attachToastBehavior = (toast, timeout = null) => {
+    if (toast.dataset.toastInitialized !== 'true') {
+        toast.dataset.toastInitialized = 'true';
+
+        const closeButton = toast.querySelector(closeButtonSelector);
+        closeButton?.addEventListener('click', () => removeToast(toast));
+
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                if (!toast.isConnected) return;
+                toast.classList.remove('is-removing');
+                if (!window.GCTSystemAnimations?.animateToastIn?.(toast)) {
+                    toast.classList.add('is-visible');
+                }
+            });
+        });
+    }
+
+    scheduleToastRemoval(toast, timeout);
 };
 
 const initSystemToasts = () => {
@@ -50,7 +135,18 @@ const initSystemToasts = () => {
         const toasts = root.querySelectorAll(toastSelector);
 
         toasts.forEach((toast) => {
-            attachToastBehavior(toast);
+            const configuredTimeout =
+                toast.dataset.toastTimeout;
+
+            const timeout =
+                configuredTimeout === undefined
+                    ? null
+                    : Number(configuredTimeout);
+
+            attachToastBehavior(
+                toast,
+                timeout
+            );
         });
     });
 };
@@ -81,7 +177,12 @@ window.showSystemToast = function (message, type = 'info', title = null, options
     });
 
     if (duplicateToast) {
+        duplicateToast.classList.remove('is-removing');
         duplicateToast.classList.add('is-visible');
+        scheduleToastRemoval(
+            duplicateToast,
+            options.timeout ?? null
+        );
         return duplicateToast;
     }
 
@@ -128,13 +229,10 @@ window.showSystemToast = function (message, type = 'info', title = null, options
     toast.appendChild(closeButton);
     root.appendChild(toast);
 
-    attachToastBehavior(toast);
-
-    const timeout = options.timeout ?? removeDelay;
-    window.setTimeout(() => {
-        toast.classList.add('is-removing');
-        window.setTimeout(() => toast.remove(), 250);
-    }, timeout);
+    attachToastBehavior(
+        toast,
+        options.timeout ?? null
+    );
 
     return toast;
 };
@@ -267,6 +365,7 @@ const showResolutionSummary = (review, responseData = {}) => {
         </div>
     `;
 
+    overlay.dataset.pageOwned = 'true';
     document.body.appendChild(overlay);
     document.body.classList.add('ai-modal-open');
 

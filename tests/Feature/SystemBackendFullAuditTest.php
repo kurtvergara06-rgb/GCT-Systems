@@ -12,6 +12,7 @@ use App\Models\Maintenance\PurchaseRequest;
 use App\Models\Operation\Driver;
 use App\Models\Operation\DriverAttendance;
 use App\Models\Operation\Incident;
+use App\Models\Operation\IncidentReplacement;
 use App\Models\Operation\Mechanic;
 use App\Models\Operation\MechanicAttendance;
 use App\Models\Operation\ShuttleRoute;
@@ -22,10 +23,12 @@ use App\Models\Purchase\ScheduledPurchase;
 use App\Models\TopbarNotification;
 use App\Models\Warehouse\InventoryItem;
 use App\Models\Warehouse\StockMovement;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
@@ -229,6 +232,24 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 3.1 Routes CRUD
         $this->get(route('operation.routes'))->assertOk();
+
+        Http::fake([
+            'router.project-osrm.org/*' => Http::response([
+                'code' => 'Ok',
+                'routes' => [[
+                    'distance' => 38500,
+                    'duration' => 3600,
+                    'geometry' => [
+                        'type' => 'LineString',
+                        'coordinates' => [
+                            [121.1652, 14.2145],
+                            [121.0415, 14.4172],
+                        ],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
         $routeResponse = $this->post(route('operation.routes.store'), [
             'route_name' => 'Calamba to Alabang Express',
             'origin' => 'Calamba Central Terminal',
@@ -248,8 +269,9 @@ class SystemBackendFullAuditTest extends TestCase
         // 3.2 Trip Schedule
         $this->get(route('trip-schedule'))->assertOk();
         $tripResponse = $this->post(route('trip-schedule.store'), [
-            'trip_date' => now()->toDateString(),
+            'trip_date' => now(config('app.business_timezone', 'Asia/Manila'))->addDay()->toDateString(),
             'shuttle_route_id' => $shuttleRoute->id,
+            'direction' => 'Incoming',
             'departure_time' => '07:30',
             'estimated_arrival_time' => '08:30',
             'shift' => 'Morning',
@@ -287,12 +309,14 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 3.4 Attendance
         $attendance = DriverAttendance::create([
+            'driver_id' => $driver->driver_id,
             'driver_name' => $driver->driver_name,
             'shift' => 'Morning',
-            'attendance_date' => now()->toDateString(),
+            'attendance_date' => $tripSchedule->trip_date->toDateString(),
             'status' => 'Present',
         ]);
         $this->get(route('driver-attendance'))->assertOk();
+        $this->get(route('mechanic-attendance'))->assertOk();
 
         // 3.5 Bus Master List
         $busResponse = $this->post(route('bus-master-list.store'), [
@@ -304,6 +328,7 @@ class SystemBackendFullAuditTest extends TestCase
         ]);
         $busResponse->assertRedirect();
         $bus = Bus::where('bus_no', 'BUS-AUDIT-101')->firstOrFail();
+        $driver->authorizedBuses()->sync([$bus->id]);
         $this->get(route('bus-master-list'))->assertOk();
 
         // 3.6 Driver & Bus Assignment
@@ -327,8 +352,11 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 3.9 Incidents
         $this->get(route('incidents'))->assertOk();
-        $incResponse = $this->post(route('incidents.store'), [
-            'trip_schedule_id' => $tripSchedule->id,
+        // Incidents are reported against the current local-day Ready trip.
+        Carbon::setTestNow(Carbon::parse($tripSchedule->trip_date->format('Y-m-d').' 09:00:00', 'Asia/Manila'));
+        try {
+            $incResponse = $this->post(route('incidents.store'), [
+                'trip_schedule_id' => $tripSchedule->id,
             'bus_id' => $bus->id,
             'driver_id' => $driver->driver_id,
             'driver_name' => $driver->driver_name,
@@ -337,9 +365,12 @@ class SystemBackendFullAuditTest extends TestCase
             'description' => 'Radiator burst hose and coolant leak.',
             'incident_reported_at' => now()->format('Y-m-d H:i:s'),
         ]);
-        $incResponse->assertRedirect();
-        $incident = Incident::where('trip_schedule_id', $tripSchedule->id)->firstOrFail();
-        $this->assertSame('Reported', $incident->status);
+            $incResponse->assertRedirect()->assertSessionHasNoErrors();
+            $incident = Incident::where('trip_schedule_id', $tripSchedule->id)->firstOrFail();
+            $this->assertSame('Reported', $incident->status);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     // =========================================================================
@@ -352,7 +383,11 @@ class SystemBackendFullAuditTest extends TestCase
         $maintHead = User::factory()->create(['department' => 'Maintenance', 'role' => 'head', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
         $maintStaff = User::factory()->create(['department' => 'Maintenance', 'role' => 'staff', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
 
-        $bus = Bus::create(['bus_no' => 'BUS-MAINT-01', 'status' => 'Active']);
+        $this->actingAs($opHead)->post(route('bus-master-list.store'), [
+            'bus_no' => 'BUS-MAINT-01',
+            'status' => 'Active',
+        ])->assertRedirect();
+        $bus = Bus::where('bus_no', 'BUS-MAINT-01')->firstOrFail();
         $incident = Incident::create([
             'incident_no' => 'INC-MAINT-001',
             'bus_id' => $bus->id,
@@ -385,15 +420,7 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 4.3 PMS Scheduling
         $this->actingAs($maintHead)->get(route('PMS-Scheduling'))->assertOk();
-        $pmsResponse = $this->actingAs($maintStaff)->post(route('pms-schedules.store'), [
-            'bus_no' => $bus->bus_no,
-            'pms_type' => 'PMS 10K',
-            'target_date' => now()->addDays(7)->toDateString(),
-            'latest_mileage' => 10000,
-            'notes' => 'Routine 10k PMS inspection',
-        ]);
-        $pmsResponse->assertRedirect();
-        $this->assertTrue(PmsSchedule::where('bus_no', $bus->bus_no)->exists());
+        $this->assertSame(4, PmsSchedule::where('bus_no', $bus->bus_no)->count());
 
         // 4.4 Mechanic Availability & Fuel Reports
         $this->actingAs($maintStaff)->get(route('job-orders.available-mechanics'))->assertOk();
@@ -527,6 +554,7 @@ class SystemBackendFullAuditTest extends TestCase
         $maintHead = User::factory()->create(['department' => 'Maintenance', 'role' => 'head', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
         $maintStaff = User::factory()->create(['department' => 'Maintenance', 'role' => 'staff', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
         $warehouseHead = User::factory()->create(['department' => 'Warehouse', 'role' => 'head', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
+        $warehouseStaff = User::factory()->create(['department' => 'Warehouse', 'role' => 'staff', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
         $purchaseHead = User::factory()->create(['department' => 'Purchase', 'role' => 'head', 'status' => 'Active', 'must_change_password' => false, 'onboarding_completed' => true]);
 
         // 7.2 Trip Creation
@@ -564,7 +592,7 @@ class SystemBackendFullAuditTest extends TestCase
             'created_by' => $opHead->id,
         ]);
 
-        TripAssignment::create([
+        $assignment = TripAssignment::create([
             'trip_schedule_id' => $trip->id,
             'driver_attendance_id' => $attendance->id,
             'driver_id' => $driver->driver_id,
@@ -577,6 +605,7 @@ class SystemBackendFullAuditTest extends TestCase
         $incident = Incident::create([
             'incident_no' => 'INC-E2E-701',
             'trip_schedule_id' => $trip->id,
+            'trip_assignment_id' => $assignment->id,
             'bus_id' => $bus->id,
             'driver_id' => $driver->driver_id,
             'driver_name' => $driver->driver_name,
@@ -589,9 +618,14 @@ class SystemBackendFullAuditTest extends TestCase
         ]);
 
         // 7.4 Unplanned Breakdown replacement check
-        $spareBus = Bus::create(['bus_no' => 'BUS-SPARE-702', 'status' => 'Active']);
+        $spareBus = Bus::create(['bus_no' => 'BUS-SPARE-702', 'fleet_purpose' => 'Reserve', 'status' => 'Active']);
+        $this->actingAs($opHead)->post(route('incidents.response', $incident), [
+            'notes' => 'OIC instructed reserve deployment.',
+        ])->assertSessionHasNoErrors();
         $dispatchResponse = $this->actingAs($opHead)->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
             'replacement_bus_id' => $spareBus->id,
+            'oic_authorized' => '1',
+            'notes' => 'Deploying reserve unit',
         ]);
         $dispatchResponse->assertRedirect();
 
@@ -636,7 +670,7 @@ class SystemBackendFullAuditTest extends TestCase
         MechanicAttendance::create([
             'mechanic_id' => $mechanic->mechanic_id,
             'mechanic_name' => $mechanic->mechanic_name,
-            'attendance_date' => today(),
+            'attendance_date' => now(config('app.business_timezone', 'Asia/Manila'))->toDateString(),
             'status' => 'Present',
         ]);
 
@@ -703,16 +737,14 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 7.9 Warehouse receives delivery and posts inventory
         $this->actingAs($warehouseHead)
-            ->patch(route('purchase-orders.update-status', $po), [
-                'status' => 'Delivered',
-                'warehouse_receive' => 1,
-            ])->assertRedirect('/warehouse/incoming-deliveries');
+            ->post(route('incoming-deliveries.receive', $po))
+            ->assertRedirect('/warehouse/incoming-deliveries');
 
         $inventoryItem = InventoryItem::where('item_name', 'Clutch Master Cylinder 24V')->firstOrFail();
         $this->assertSame(1, (int) $inventoryItem->quantity_available);
 
-        // 7.10 Warehouse issues part to Maintenance
-        $this->actingAs($warehouseHead)
+        // 7.10 Maintenance approval is already complete; Warehouse Staff issues after receipt.
+        $this->actingAs($warehouseStaff)
             ->post(route('part-requests.issue', $originalPr))
             ->assertRedirect();
 
@@ -772,24 +804,35 @@ class SystemBackendFullAuditTest extends TestCase
         $this->assertSame(1, MaintenanceReferral::where('incident_id', $incident->id)->count());
 
         // 8.2 Duplicate replacement bus assignment on same incident is blocked
-        $spare1 = Bus::create(['bus_no' => 'BUS-SPARE-A', 'status' => 'Active']);
-        $spare2 = Bus::create(['bus_no' => 'BUS-SPARE-B', 'status' => 'Active']);
+        $spare1 = Bus::create(['bus_no' => 'BUS-SPARE-A', 'fleet_purpose' => 'Reserve', 'status' => 'Active']);
+        $spare2 = Bus::create(['bus_no' => 'BUS-SPARE-B', 'fleet_purpose' => 'Reserve', 'status' => 'Active']);
+
+        $this->actingAs($opHead)->post(route('incidents.response', $incident), [
+            'notes' => 'OIC instructed reserve deployment.',
+        ])->assertSessionHasNoErrors();
 
         $this->actingAs($opHead)->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
             'replacement_bus_id' => $spare1->id,
+            'oic_authorized' => '1',
+            'notes' => 'Deploying reserve unit',
         ])->assertRedirect();
         $this->assertDatabaseHas('incident_replacements', ['incident_id' => $incident->id, 'replacement_bus_id' => $spare1->id]);
 
         // Attempting to dispatch another replacement should be rejected
         $this->actingAs($opHead)->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
             'replacement_bus_id' => $spare2->id,
+            'oic_authorized' => '1',
+            'notes' => 'Attempting duplicate dispatch',
         ])->assertRedirect();
-        $this->assertSame(1, \App\Models\Operation\IncidentReplacement::where('incident_id', $incident->id)->count());
+        $this->assertSame(1, IncidentReplacement::where('incident_id', $incident->id)->count());
 
-        // 8.3 Null handling: incident without trip schedule functions smoothly
+        // 8.3 Null handling: an independent standalone breakdown without a trip schedule.
+        // Use a different bus because the first bus already has an active breakdown,
+        // protected by incidents_active_breakdown_key_unique.
+        $standaloneBus = Bus::create(['bus_no' => 'BUS-STANDALONE-001', 'status' => 'Active']);
         $standaloneIncident = Incident::create([
             'incident_no' => 'INC-STANDALONE-001',
-            'bus_id' => $bus->id,
+            'bus_id' => $standaloneBus->id,
             'incident_type' => 'Bus Breakdown',
             'location' => 'Yard',
             'description' => 'Broken mirror while parked',

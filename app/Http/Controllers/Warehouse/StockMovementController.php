@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Warehouse;
 
 use App\Http\Controllers\Controller;
 use App\Models\Warehouse\StockMovement;
+use App\Support\TableSort;
 use Illuminate\Http\Request;
 
 class StockMovementController extends Controller
@@ -32,10 +33,6 @@ class StockMovementController extends Controller
             $movementQuery->where('movement_type', $request->type);
         }
 
-        if ($request->filled('source') && $request->source !== 'All Sources') {
-            $movementQuery->where('source', $request->source);
-        }
-
         if ($request->date_filter === 'Today') {
             $movementQuery->whereDate('created_at', today());
         } elseif ($request->date_filter === 'This Week') {
@@ -44,20 +41,19 @@ class StockMovementController extends Controller
             $movementQuery->whereYear('created_at', now()->year)->whereMonth('created_at', now()->month);
         }
 
-        $stockMovements = $movementQuery->latest()->paginate(20)->withQueryString();
+        TableSort::apply($movementQuery, $request, ['created_at' => 'created_at', 'item_name' => 'item_name', 'movement_type' => 'movement_type', 'quantity' => 'quantity', 'reference_no' => 'reference_no'], 'created_at', 'desc');
+        $stockMovements = $movementQuery->paginate(20)->withQueryString();
         $totalMovements = StockMovement::count();
         $stockIn = StockMovement::where('movement_type', 'Stock In')->count();
         $stockOut = StockMovement::where('movement_type', 'Stock Out')->count();
         $adjustments = StockMovement::where('movement_type', 'Adjustment')->count();
-        $genuineTransactions = StockMovement::where('source', 'app')->count();
 
         return compact(
             'stockMovements',
             'totalMovements',
             'stockIn',
             'stockOut',
-            'adjustments',
-            'genuineTransactions'
+            'adjustments'
         );
     }
 }

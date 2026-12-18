@@ -2,29 +2,21 @@
 
 namespace App\Http\Controllers\Purchase;
 
-use Illuminate\Support\Facades\Schema;
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\JobOrder;
 use App\Models\Purchase\MaintenanceRequest;
 use App\Models\Purchase\PurchaseOrder;
-use App\Models\Warehouse\InventoryItem;
-use App\Services\Warehouse\InventoryLedgerService;
+use App\Support\TableSort;
 use App\Traits\SystemDataUpdateBroadcaster;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseOrderController extends Controller
 {
     use SystemDataUpdateBroadcaster;
-
-    private InventoryLedgerService $ledger;
-
-    public function __construct(InventoryLedgerService $ledger)
-    {
-        $this->ledger = $ledger;
-    }
 
     private array $statuses = [
         'Ordered',
@@ -57,8 +49,8 @@ class PurchaseOrderController extends Controller
             $query->where('status', $request->status);
         }
 
+        TableSort::apply($query, $request, ['po_date' => 'po_date', 'po_no' => 'po_no', 'supplier_name' => 'supplier_name', 'total_amount' => 'net_amount', 'status' => 'status'], 'po_date', 'desc');
         $purchaseOrders = $query
-            ->latest()
             ->paginate(8)
             ->withQueryString();
 
@@ -122,7 +114,7 @@ class PurchaseOrderController extends Controller
             'delivery_fee' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
             'vat' => 'nullable|numeric|min:0',
-            'status' => 'required|string|in:Ordered,For Pick-up,For Delivery,Delivered,Picked Up',
+            'status' => 'required|string|in:Ordered',
             'items' => 'required|array|min:1',
             'items.*.pr_no' => 'nullable|string|max:255',
             'items.*.bus_no' => 'nullable|string|max:255',
@@ -141,6 +133,12 @@ class PurchaseOrderController extends Controller
 
         $totals = $this->calculateTotals($items, $request->delivery_fee, $request->discount, $request->vat);
 
+        if ($totals['net_amount'] < 0) {
+            throw ValidationException::withMessages([
+                'discount' => 'Discount cannot make the purchase order total negative.',
+            ]);
+        }
+
         $maintenanceRequest = null;
 
         if (! empty($validated['purchase_request_id'])) {
@@ -154,6 +152,25 @@ class PurchaseOrderController extends Controller
         $newPurchaseOrder = null;
 
         DB::transaction(function () use ($validated, $items, $totals, $maintenanceRequest, &$newPurchaseOrder) {
+            if ($maintenanceRequest) {
+                $maintenanceRequest = MaintenanceRequest::query()
+                    ->whereKey($maintenanceRequest->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($maintenanceRequest->status !== 'For Purchase') {
+                    throw ValidationException::withMessages([
+                        'purchase_request_id' => 'Only a For Purchase request can be linked to a new purchase order.',
+                    ]);
+                }
+
+                if (PurchaseOrder::query()->where('purchase_request_id', $maintenanceRequest->id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'purchase_request_id' => 'A purchase order already exists for this purchase request.',
+                    ]);
+                }
+            }
+
             $newPurchaseOrder = PurchaseOrder::create([
                 'po_no' => $this->generatePoNo(),
                 'po_date' => now()->toDateString(),
@@ -169,10 +186,10 @@ class PurchaseOrderController extends Controller
                 'discount' => $totals['discount'],
                 'vat' => $totals['vat'],
                 'net_amount' => $totals['net_amount'],
-                'status' => $validated['status'],
+                'status' => 'Ordered',
             ]);
 
-            $this->syncRelatedMaintenanceRequestsAndJobOrders($newPurchaseOrder, $validated['status']);
+            $this->syncRelatedMaintenanceRequestsAndJobOrders($newPurchaseOrder, 'Ordered');
         });
 
         if ($newPurchaseOrder) {
@@ -186,8 +203,15 @@ class PurchaseOrderController extends Controller
 
     public function update(Request $request, PurchaseOrder $purchaseOrder)
     {
+        if (strtolower(trim((string) $purchaseOrder->status)) !== 'ordered') {
+            return redirect()->back()->with(
+                'error',
+                'Only purchase orders that are still Ordered can be edited.'
+            );
+        }
+
         $validated = $request->validate([
-            'po_no' => 'required|string|max:255|unique:purchase_orders,po_no,' . $purchaseOrder->id,
+            'po_no' => 'required|string|max:255|unique:purchase_orders,po_no,'.$purchaseOrder->id,
             'po_date' => 'required|date',
             'purchase_request_id' => 'nullable|exists:purchase_requests,id',
             'supplier_name' => 'required|string|max:255',
@@ -198,7 +222,7 @@ class PurchaseOrderController extends Controller
             'delivery_fee' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
             'vat' => 'nullable|numeric|min:0',
-            'status' => 'required|string|in:Ordered,For Pick-up,For Delivery,Delivered,Picked Up',
+            'status' => 'required|string|in:Ordered',
             'items' => 'required|array|min:1',
             'items.*.pr_no' => 'nullable|string|max:255',
             'items.*.bus_no' => 'nullable|string|max:255',
@@ -217,6 +241,12 @@ class PurchaseOrderController extends Controller
 
         $totals = $this->calculateTotals($items, $request->delivery_fee, $request->discount, $request->vat);
 
+        if ($totals['net_amount'] < 0) {
+            throw ValidationException::withMessages([
+                'discount' => 'Discount cannot make the purchase order total negative.',
+            ]);
+        }
+
         $maintenanceRequest = null;
 
         if (! empty($validated['purchase_request_id'])) {
@@ -228,9 +258,40 @@ class PurchaseOrderController extends Controller
         }
 
         DB::transaction(function () use ($purchaseOrder, $validated, $items, $totals, $maintenanceRequest) {
-            $oldInventoryPostedAt = $purchaseOrder->inventory_posted_at;
+            $lockedOrder = PurchaseOrder::query()
+                ->whereKey($purchaseOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            $purchaseOrder->update([
+            if ($lockedOrder->status !== 'Ordered' || $lockedOrder->inventory_posted_at !== null) {
+                throw ValidationException::withMessages([
+                    'status' => 'Only an unreceived Ordered purchase order can be edited.',
+                ]);
+            }
+
+            $oldRequests = $this->relatedMaintenanceRequests($lockedOrder, true);
+            $oldInventoryPostedAt = $lockedOrder->inventory_posted_at;
+
+            if ($maintenanceRequest) {
+                $lockedRequest = MaintenanceRequest::query()
+                    ->whereKey($maintenanceRequest->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $alreadyLinked = $oldRequests->contains('id', $lockedRequest->id);
+                $linkedToAnotherOrder = PurchaseOrder::query()
+                    ->whereKeyNot($lockedOrder->id)
+                    ->where('purchase_request_id', $lockedRequest->id)
+                    ->exists();
+
+                if ((! $alreadyLinked && $lockedRequest->status !== 'For Purchase') || $linkedToAnotherOrder) {
+                    throw ValidationException::withMessages([
+                        'purchase_request_id' => 'The selected purchase request is not available for this purchase order.',
+                    ]);
+                }
+            }
+
+            $lockedOrder->update([
                 'po_no' => $validated['po_no'],
                 'po_date' => $validated['po_date'],
                 'purchase_request_id' => $maintenanceRequest?->id,
@@ -245,11 +306,16 @@ class PurchaseOrderController extends Controller
                 'discount' => $totals['discount'],
                 'vat' => $totals['vat'],
                 'net_amount' => $totals['net_amount'],
-                'status' => $validated['status'],
+                'status' => 'Ordered',
                 'inventory_posted_at' => $oldInventoryPostedAt,
             ]);
 
-            $this->syncRelatedMaintenanceRequestsAndJobOrders($purchaseOrder, $validated['status']);
+            $this->syncRelatedMaintenanceRequestsAndJobOrders($lockedOrder, 'Ordered');
+
+            $newRequestIds = $this->relatedMaintenanceRequests($lockedOrder, true)->pluck('id');
+            $oldRequests
+                ->reject(fn (MaintenanceRequest $request) => $newRequestIds->contains($request->id))
+                ->each(fn (MaintenanceRequest $request) => $this->resetRequestAfterOrderRemoval($request));
         });
 
         $this->broadcastSystemDataUpdated('Purchase', 'PurchaseOrder', 'updated', $purchaseOrder->id, 'A purchase order was updated.');
@@ -261,189 +327,81 @@ class PurchaseOrderController extends Controller
     public function updateStatus(Request $request, PurchaseOrder $purchaseOrder)
     {
         $validated = $request->validate([
-            'status' => 'required|string|in:For Pick-up,For Delivery,Delivered,Picked Up',
-            'warehouse_receive' => 'nullable|boolean',
+            'status' => 'required|string|in:For Pick-up,For Delivery',
         ]);
 
-        $warehouseReceive = $request->boolean('warehouse_receive');
-        $allowedTransitions = $warehouseReceive
-            ? [
-                'For Delivery' => ['Delivered'],
-                'For Pick-up' => ['Picked Up'],
-            ]
-            : [
-                'Ordered' => ['For Pick-up', 'For Delivery'],
-            ];
+        $allowedTransitions = [
+            'Ordered' => ['For Pick-up', 'For Delivery'],
+        ];
 
         if (! in_array($validated['status'], $allowedTransitions[$purchaseOrder->status] ?? [], true)) {
             return redirect()->back()->with('error', 'That purchase order status change is not allowed from the current workflow state.');
         }
 
-        DB::transaction(function () use ($purchaseOrder, $validated, $warehouseReceive) {
-            $purchaseOrder->update(['status' => $validated['status']]);
-            $this->syncRelatedMaintenanceRequestsAndJobOrders($purchaseOrder, $validated['status']);
+        DB::transaction(function () use ($purchaseOrder, $validated, $allowedTransitions) {
+            $lockedOrder = PurchaseOrder::query()
+                ->whereKey($purchaseOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            if ($warehouseReceive) {
-                $this->postPurchaseOrderToInventory($purchaseOrder);
+            if (! in_array($validated['status'], $allowedTransitions[$lockedOrder->status] ?? [], true)) {
+                throw ValidationException::withMessages([
+                    'status' => 'That purchase order status change is no longer allowed.',
+                ]);
             }
+
+            $lockedOrder->update(['status' => $validated['status']]);
+            $this->syncRelatedMaintenanceRequestsAndJobOrders($lockedOrder, $validated['status']);
         });
 
         $this->broadcastSystemDataUpdated(
-            $warehouseReceive ? 'Warehouse' : 'Purchase',
+            'Purchase',
             'PurchaseOrder',
-            $warehouseReceive ? 'received' : 'status_updated',
+            'status_updated',
             $purchaseOrder->id,
-            $warehouseReceive ? 'Warehouse received a purchase order.' : 'A purchase order status was updated.'
+            'A purchase order status was updated.'
         );
 
-        session()->flash(
-            'success',
-            $warehouseReceive ? 'Delivery received and inventory updated successfully.' : 'Purchase order status updated successfully.'
-        );
+        session()->flash('success', 'Purchase order status updated successfully.');
 
-        return new RedirectResponse($warehouseReceive ? '/warehouse/incoming-deliveries' : '/purchase-orders');
+        return new RedirectResponse('/purchase-orders');
     }
 
     public function destroy(PurchaseOrder $purchaseOrder)
     {
+        if ($purchaseOrder->inventory_posted_at !== null || in_array($purchaseOrder->status, ['Delivered', 'Picked Up'], true)) {
+            return redirect()->back()->with(
+                'error',
+                'A received purchase order cannot be deleted because its inventory movement must remain auditable.'
+            );
+        }
+
         $purchaseOrderId = $purchaseOrder->id;
 
         DB::transaction(function () use ($purchaseOrder) {
-            $maintenanceRequest = $purchaseOrder->maintenanceRequest;
-            $purchaseOrder->delete();
+            $lockedOrder = PurchaseOrder::query()
+                ->whereKey($purchaseOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            if ($maintenanceRequest && in_array($maintenanceRequest->status, $this->statuses, true)) {
-                $maintenanceRequest->update(['status' => 'For Purchase']);
-                $this->updateRelatedJobOrderPartStatus($maintenanceRequest, 'For Purchase');
+            if ($lockedOrder->inventory_posted_at !== null || in_array($lockedOrder->status, ['Delivered', 'Picked Up'], true)) {
+                throw ValidationException::withMessages([
+                    'purchase_order' => 'A received purchase order cannot be deleted.',
+                ]);
             }
+
+            $maintenanceRequests = $this->relatedMaintenanceRequests($lockedOrder, true);
+            $lockedOrder->delete();
+
+            $maintenanceRequests->each(
+                fn (MaintenanceRequest $request) => $this->resetRequestAfterOrderRemoval($request)
+            );
         });
 
         $this->broadcastSystemDataUpdated('Purchase', 'PurchaseOrder', 'deleted', $purchaseOrderId, 'A purchase order was deleted.');
         session()->flash('success', 'Purchase order deleted successfully.');
 
         return new RedirectResponse('/purchase-orders');
-    }
-
-    private function postPurchaseOrderToInventory(PurchaseOrder $purchaseOrder): void
-    {
-        $purchaseOrder->refresh();
-
-        if ($purchaseOrder->inventory_posted_at) {
-            return;
-        }
-
-        $items = $purchaseOrder->items;
-
-        if (! is_array($items) || count($items) === 0) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            $rawItemName = trim($item['item_description'] ?? '');
-
-            if ($rawItemName === '') {
-                continue;
-            }
-
-            $quantity = max(1, (int) ($item['quantity'] ?? 1));
-            $unit = trim($item['unit'] ?? 'PC');
-            $supplier = $purchaseOrder->supplier_name ?: 'N/A';
-            $referenceNo = $purchaseOrder->po_no ?: ('PO-' . strtoupper(Str::random(8)));
-
-            foreach ($this->splitItemNames($rawItemName) as $itemName) {
-                $inventoryItem = $this->findInventoryItem($itemName);
-
-                if ($inventoryItem) {
-                    $this->ledger->stockIn(
-                        $inventoryItem,
-                        $quantity,
-                        $referenceNo,
-                        'Received from Purchase Order.',
-                        auth()->id()
-                    );
-
-                    $this->syncSupplierAndUnit($inventoryItem, $supplier, $unit);
-                } else {
-                    $inventoryItem = InventoryItem::create([
-                        'item_code' => $this->generateInventoryItemCode(),
-                        'item_name' => $itemName,
-                        'category' => 'Auto Parts',
-                        'quantity_available' => 0,
-                        'unit_of_measurement' => $unit ?: 'PC',
-                        'reorder_level' => 5,
-                        'supplier' => $supplier,
-                        'storage_location' => 'Warehouse',
-                    ]);
-
-                    $this->ledger->stockIn(
-                        $inventoryItem,
-                        $quantity,
-                        $referenceNo,
-                        'Received from Purchase Order.',
-                        auth()->id()
-                    );
-                }
-            }
-        }
-
-        $purchaseOrder->update(['inventory_posted_at' => now()]);
-    }
-
-    private function splitItemNames(string $itemName): array
-    {
-        return collect(explode(',', $itemName))
-            ->map(fn ($name) => trim($name))
-            ->filter(fn ($name) => $name !== '')
-            ->values()
-            ->toArray();
-    }
-
-    private function findInventoryItem(string $itemName): ?InventoryItem
-    {
-        $itemName = strtolower(trim($itemName));
-
-        if ($itemName === '') {
-            return null;
-        }
-
-        return InventoryItem::query()
-            ->where(function ($q) use ($itemName) {
-                $q->whereRaw('LOWER(item_name) = ?', [$itemName]);
-
-                if (Schema::hasColumn('inventory_items', 'parts_name')) {
-                    $q->orWhereRaw('LOWER(parts_name) = ?', [$itemName]);
-                }
-
-                $q->orWhereRaw('LOWER(item_code) = ?', [$itemName]);
-            })
-            ->first();
-    }
-
-    private function generateInventoryItemCode(): string
-    {
-        do {
-            $code = 'PART-' . strtoupper(Str::random(5));
-        } while (InventoryItem::where('item_code', $code)->exists());
-
-        return $code;
-    }
-
-    private function syncSupplierAndUnit(InventoryItem $inventoryItem, string $supplier, string $unit): void
-    {
-        $updates = [];
-
-        if (empty($inventoryItem->supplier)) {
-            $updates['supplier'] = $supplier;
-        }
-
-        if (empty($inventoryItem->unit ?? $inventoryItem->unit_of_measurement)) {
-            $updates['unit_of_measurement'] = $unit ?: 'PC';
-            $updates['unit'] = $unit ?: 'PC';
-        }
-
-        if ($updates !== []) {
-            $inventoryItem->update($updates);
-        }
     }
 
     private function syncRelatedMaintenanceRequestsAndJobOrders(PurchaseOrder $purchaseOrder, string $status): void
@@ -462,7 +420,9 @@ class PurchaseOrderController extends Controller
                 continue;
             }
 
-            $maintenanceRequest = MaintenanceRequest::where('pr_no', $prNo)->first();
+            $maintenanceRequest = MaintenanceRequest::where('pr_no', $prNo)
+                ->lockForUpdate()
+                ->first();
             if ($maintenanceRequest) {
                 $maintenanceRequests->push($maintenanceRequest);
             }
@@ -491,6 +451,52 @@ class PurchaseOrderController extends Controller
         }
 
         $jobOrder->update(['part_status' => $partStatus]);
+    }
+
+    private function relatedMaintenanceRequests(PurchaseOrder $purchaseOrder, bool $lock = false): Collection
+    {
+        $ids = collect([$purchaseOrder->purchase_request_id])->filter();
+        $prNumbers = collect($purchaseOrder->items ?? [])
+            ->map(fn (array $item) => $this->normalizePrNo($item['pr_no'] ?? null))
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty() && $prNumbers->isEmpty()) {
+            return collect();
+        }
+
+        $query = MaintenanceRequest::query()
+            ->where(function ($builder) use ($ids, $prNumbers) {
+                if ($ids->isNotEmpty()) {
+                    $builder->whereIn('id', $ids);
+                }
+
+                if ($prNumbers->isNotEmpty()) {
+                    $method = $ids->isNotEmpty() ? 'orWhereIn' : 'whereIn';
+                    $builder->{$method}('pr_no', $prNumbers);
+                }
+            });
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->get();
+    }
+
+    private function resetRequestAfterOrderRemoval(MaintenanceRequest $maintenanceRequest): void
+    {
+        if ($maintenanceRequest->status === 'Issued') {
+            return;
+        }
+
+        if (PurchaseOrder::query()->where('purchase_request_id', $maintenanceRequest->id)->exists()) {
+            return;
+        }
+
+        $maintenanceRequest->update(['status' => 'For Purchase']);
+        $this->updateRelatedJobOrderPartStatus($maintenanceRequest, 'For Purchase');
     }
 
     private function findFirstMaintenanceRequest(array $items): ?MaintenanceRequest
@@ -575,6 +581,7 @@ class PurchaseOrderController extends Controller
     private function cleanCurrency($value): float
     {
         $cleaned = preg_replace('/[^\d.]/', '', (string) $value);
+
         return $cleaned !== '' ? (float) $cleaned : 0;
     }
 
@@ -589,13 +596,13 @@ class PurchaseOrderController extends Controller
             return "PO-{$year}-0001";
         }
 
-        preg_match('/PO-' . $year . '-(\d+)/', $lastPurchaseOrder->po_no, $matches);
+        preg_match('/PO-'.$year.'-(\d+)/', $lastPurchaseOrder->po_no, $matches);
         $nextNumber = (isset($matches[1]) ? (int) $matches[1] : 0) + 1;
-        $newPoNo = 'PO-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+        $newPoNo = 'PO-'.$year.'-'.str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
 
         while (PurchaseOrder::where('po_no', $newPoNo)->exists()) {
             $nextNumber++;
-            $newPoNo = 'PO-' . $year . '-' . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+            $newPoNo = 'PO-'.$year.'-'.str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
         }
 
         return $newPoNo;
