@@ -565,20 +565,21 @@
 
     inset: 0;
 
-    z-index: 10000;
+    z-index: var(--modal-backdrop-z-index, 99999);
 
     display: none;
     align-items: center;
     justify-content: center;
 
     padding: 20px;
+    box-sizing: border-box;
 
     overflow-y: auto;
+    overscroll-behavior: contain;
 
-    background:
-        rgba(6, 31, 61, 0.58);
-
-    backdrop-filter: blur(4px);
+    background: var(--modal-backdrop-bg, rgba(15, 23, 42, 0.42));
+    backdrop-filter: var(--modal-backdrop-blur, blur(5px));
+    -webkit-backdrop-filter: var(--modal-backdrop-blur, blur(5px));
 }
 
 .pms-modal-overlay.show,
@@ -802,12 +803,36 @@
 ========================================================= */
 
 .pms-tasks-popup .pms-table .badge {
-    min-width: 80px;
+    min-width: unset;
     min-height: 24px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    text-transform: capitalize;
+    letter-spacing: normal;
+}
 
-    padding: 0 8px;
+.pms-tasks-popup .pms-table .badge.upcoming {
+    background: #dcfce7 !important;
+    border: 1px solid #bbf7d0 !important;
+    color: #15803d !important;
+}
 
-    font-size: 10px;
+.pms-tasks-popup .pms-table .badge.due-soon {
+    background: #fef3c7 !important;
+    border: 1px solid #fde68a !important;
+    color: #b45309 !important;
+}
+
+.pms-tasks-popup .pms-table .badge.overdue {
+    background: #fee2e2 !important;
+    border: 1px solid #fecaca !important;
+    color: #dc2626 !important;
 }
 
 

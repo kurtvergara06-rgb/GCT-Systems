@@ -29,6 +29,8 @@
 
     $pageAssets = [
         'resources/css/Admin/Analytics/overview/analytics-stage-hub.css',
+        'resources/css/Admin/Analytics/overview/live-data.css',
+        'resources/css/Admin/Analytics/model-status-stage.css',
         'resources/css/Admin/Analytics/predictive/all.css',
     ];
 
@@ -36,10 +38,18 @@
         $pageAssets[] = $domainStyles[$activeDomain];
     }
 
+    if ($activeDomain === 'fuel') {
+        $pageAssets[] = 'resources/css/Admin/Analytics/predictive/fuel-model.css';
+    }
+
     $pageAssets[] = 'resources/css/Admin/Analytics/design-system.css';
     $pageAssets[] = $activeDomain === 'fleet-trip'
         ? 'resources/js/Admin/Analytics/predictive/fleet.js'
         : 'resources/js/Admin/Analytics/predictive/charts.js';
+
+    if ($activeDomain === 'fuel') {
+        $pageAssets[] = 'resources/js/Admin/Analytics/predictive/fuel-model.js';
+    }
 @endphp
 
 <x-layout.app title="FROMS - Predictive Analytics" :assets="$pageAssets">
@@ -95,7 +105,15 @@
                 </form>
             </section>
 
+            @if($activeDomain === 'all')
+                <x-analytics.model-status />
+            @endif
+
             @include($domainViews[$activeDomain])
+
+            @if($activeDomain === 'inventory')
+                @include('Admin.Analytics.predictive.inventory-ml')
+            @endif
         </main>
     </div>
 </x-layout.app>

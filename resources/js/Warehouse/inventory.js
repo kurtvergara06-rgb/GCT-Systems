@@ -187,24 +187,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
   /*
   |--------------------------------------------------------------------------
-  | IMPORT MODAL
-  |--------------------------------------------------------------------------
-  */
-
-  const importModal = document.getElementById('importModal');
-  const openImportModalButton = document.getElementById('openImportModal');
-
-  if (openImportModalButton && importModal) {
-    openImportModalButton.addEventListener('click', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      openModal(importModal);
-    });
-  }
-
-  /*
-  |--------------------------------------------------------------------------
   | EDIT ITEM MODAL
   |--------------------------------------------------------------------------
   */

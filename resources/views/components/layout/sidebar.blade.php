@@ -66,6 +66,7 @@
                 'label' => 'Work Management',
                 'icon' => 'fa-screwdriver-wrench',
                 'children' => [
+                    ['label' => 'Maintenance Referrals', 'route' => 'maintenance-referrals', 'icon' => 'fa-arrow-right-arrow-left'],
                     ['label' => 'Job Orders', 'route' => 'job-orders', 'icon' => 'fa-clipboard-list'],
                     ['label' => 'PMS Scheduling', 'route' => 'PMS-Scheduling', 'icon' => 'fa-calendar-check'],
                 ],
@@ -153,6 +154,18 @@
             ],
             ['label' => 'Bus Master List', 'route' => 'bus-master-list', 'icon' => 'fa-bus'],
             ['label' => 'Trip Records', 'route' => 'trip-records', 'icon' => 'fa-clock-rotate-left'],
+            [
+                'label' => 'Daily Drivers Report',
+                'route' => 'daily-driver-reports',
+                'icon' => 'fa-file-lines',
+                'active_routes' => ['daily-driver-reports', 'daily-driver-reports.*'],
+            ],
+            [
+                'label' => 'Incidents',
+                'route' => 'incidents',
+                'icon' => 'fa-triangle-exclamation',
+                'active_routes' => ['incidents', 'incidents.*'],
+            ],
         ];
     }
 
@@ -205,7 +218,7 @@
                 'icon' => 'fa-database',
                 'children' => [
                     [
-                        'label' => 'Batch File Processing',
+                        'label' => 'Data Import Management',
                         'route' => 'admin.batch-file-processing',
                         'icon' => 'fa-file-import',
                         'active_routes' => [
@@ -475,9 +488,20 @@
             <div class="profile-menu-divider"></div>
 
             @if(\Illuminate\Support\Facades\Route::has('logout'))
-                <form action="{{ route('logout', [], false) }}" method="POST" class="profile-logout-form">
+                <form
+                    action="{{ route('logout', [], false) }}"
+                    method="POST"
+                    class="profile-logout-form"
+                    id="profileLogoutForm"
+                    data-confirm-form
+                    data-confirm-title="Log Out"
+                    data-confirm-message="Are you sure you want to log out?"
+                    data-confirm-button="Log Out"
+                    data-confirm-type="logout"
+                    data-confirm-loading-text="Logging out..."
+                >
                     @csrf
-                    <button type="submit" class="profile-menu-item logout">
+                    <button type="submit" class="profile-menu-item logout" id="sidebarLogoutBtn">
                         <i class="fa-solid fa-right-from-bracket"></i>
                         <span>Log out</span>
                     </button>

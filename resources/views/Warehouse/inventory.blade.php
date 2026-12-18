@@ -90,11 +90,6 @@
             </select>
           </div>
 
-          <button type="button" class="secondary-btn" id="openImportModal">
-            <i class="fa-solid fa-file-import"></i>
-            Import Inventory Data
-          </button>
-
           <button type="button" class="primary-btn" id="openAddModal">
             <i class="fa-solid fa-plus"></i>
             Add Item
@@ -105,16 +100,13 @@
           <table class="inventory-table">
             <thead>
               <tr>
-                <th>Item Code</th>
-                <th>Parts Name</th>
+                <th>Item</th>
                 <th>Category</th>
-                <th>On Hand</th>
-                <th>Unit</th>
+                <th>Stock</th>
                 <th>Reorder Level</th>
                 <th>Status</th>
                 <th>Supplier</th>
                 <th>Location</th>
-                <th>Last Updated</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -132,11 +124,19 @@
                 @endphp
 
                 <tr class="{{ $rowClass }}">
-                  <td>{{ $item->item_code }}</td>
-                  <td>{{ $item->item_name }}</td>
+                  <td>
+                    <div class="inventory-item-cell">
+                      <strong>{{ $item->item_name }}</strong>
+                      <small>{{ $item->item_code }}</small>
+                    </div>
+                  </td>
                   <td>{{ $item->category }}</td>
-                  <td><strong>{{ $item->quantity_available }}</strong></td>
-                  <td>{{ $item->unit_of_measurement }}</td>
+                  <td>
+                    <span class="inventory-stock-cell">
+                      <strong>{{ $item->quantity_available }}</strong>
+                      <small>{{ $item->unit_of_measurement }}</small>
+                    </span>
+                  </td>
                   <td><strong>{{ $item->reorder_level }}</strong></td>
                   <td>
                     <x-ui.status-badge
@@ -144,12 +144,21 @@
                       type="inventory"
                     />
                   </td>
-                  <td>{{ $item->supplier ?? '—' }}</td>
+                  <td class="inventory-supplier" title="{{ $item->supplier ?? 'No supplier recorded' }}">
+                    {{ $item->supplier ?? '—' }}
+                  </td>
                   <td>{{ $item->storage_location ?? '—' }}</td>
-                  <td>{{ $item->updated_at->format('M d, Y') }}</td>
 
                   <td>
                     <div class="actions">
+
+                      <a
+                        href="{{ route('inventory.movements', $item) }}"
+                        class="action-btn"
+                        title="Movement History"
+                      >
+                        <i class="fa-solid fa-clock-rotate-left"></i>
+                      </a>
 
                       <button
                           type="button"
@@ -195,7 +204,7 @@
                 </tr>
               @empty
                 <x-ui.empty-row
-                  colspan="11"
+                  colspan="8"
                   message="No inventory items found."
                 />
               @endforelse
@@ -420,52 +429,6 @@
       <div class="modal-actions full-width">
         <button type="button" class="secondary-btn cancel-btn closeModal">Close</button>
       </div>
-
-    </div>
-  </div>
-
-  {{-- IMPORT MODAL --}}
-  <div class="modal-overlay" id="importModal">
-    <div class="modal-box">
-
-      <div class="modal-header">
-        <h2>Import Inventory Data</h2>
-        <button type="button" class="close-btn closeModal">&times;</button>
-      </div>
-
-      <form
-        action="/inventory/import"
-        method="POST"
-        enctype="multipart/form-data"
-        data-confirm-form
-        data-confirm-title="Import Inventory Data?"
-        data-confirm-message="Are you sure you want to import this inventory data file?"
-        data-confirm-button="Yes, Import Data"
-        data-confirm-type="warning"
-      >
-        @csrf
-
-        <div class="form-group full-width">
-          <label>Upload CSV File</label>
-          <input
-            type="file"
-            name="inventory_file"
-            id="inventoryFile"
-            accept=".csv,.txt"
-            required
-          >
-
-          <small>
-            CSV format: item_code, parts_name, category, on_hand, unit, reorder_level, supplier, storage_location
-          </small>
-        </div>
-
-        <div class="modal-actions full-width">
-          <button type="button" class="secondary-btn cancel-btn closeModal">Cancel</button>
-          <button type="submit" class="primary-btn">Import Data</button>
-        </div>
-
-      </form>
 
     </div>
   </div>

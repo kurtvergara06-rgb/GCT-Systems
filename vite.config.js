@@ -89,10 +89,12 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Admin/Analytics/overview/overview.css',
+                'resources/css/Admin/Analytics/overview/live-data.css',
                 'resources/css/Admin/Analytics/overview/analytics-stage-hub.css',
                 'resources/css/Admin/Analytics/overview/fleet-trip.css',
                 'resources/css/Admin/Analytics/overview/fleet-trip-redesign.css',
                 'resources/css/Admin/Analytics/overview/fleet-trip-rankings.css',
+                'resources/css/Admin/Analytics/model-status-stage.css',
                 'resources/css/Admin/Analytics/descriptive/all.css',
                 'resources/css/Admin/Analytics/descriptive/fleet-trip.css',
                 'resources/css/Admin/Analytics/descriptive/fuel.css',
@@ -106,9 +108,11 @@ export default defineConfig({
                 'resources/css/Admin/Analytics/predictive/all.css',
                 'resources/css/Admin/Analytics/predictive/fleet-trip.css',
                 'resources/css/Admin/Analytics/predictive/fuel.css',
+                'resources/css/Admin/Analytics/predictive/fuel-model.css',
                 'resources/css/Admin/Analytics/predictive/bus-health.css',
                 'resources/css/Admin/Analytics/predictive/inventory.css',
                 'resources/css/Admin/Analytics/prescriptive/all.css',
+                'resources/css/Admin/Analytics/prescriptive/readiness.css',
                 'resources/css/Admin/Analytics/prescriptive/fleet-trip.css',
                 'resources/css/Admin/Analytics/prescriptive/fuel.css',
                 'resources/css/Admin/Analytics/prescriptive/bus-health.css',
@@ -117,6 +121,7 @@ export default defineConfig({
 
                 'resources/js/Admin/Analytics/predictive/charts.js',
                 'resources/js/Admin/Analytics/predictive/fleet.js',
+                'resources/js/Admin/Analytics/predictive/fuel-model.js',
                 'resources/js/Admin/Analytics/prescriptive/charts.js',
 
                 // ======================================================
@@ -168,7 +173,7 @@ export default defineConfig({
                 'resources/css/Operation/Shuttle_Bus_Management/bus-master-list.css',
                 'resources/js/Operation/Shuttle_Bus_Management/bus-master-list.js',
 
-               // ======================================================
+                // ======================================================
                 // OPERATION — SCHEDULING AND DISPATCH
                 // ======================================================
 
@@ -185,6 +190,21 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/Trip_Records/trip-records.css',
+                'resources/js/Operation/Trip_Records/trip-records.js',
+
+                // ======================================================
+                // OPERATION — DAILY DRIVER REPORTS
+                // ======================================================
+
+                'resources/css/Operation/Daily_Driver_Reports/daily-driver-reports.css',
+                'resources/js/Operation/Daily_Driver_Reports/daily-driver-reports.js',
+
+                // ======================================================
+                // OPERATION — INCIDENTS
+                // ======================================================
+
+                'resources/css/Operation/Incidents/incidents.css',
+                'resources/js/Operation/Incidents/incidents.js',
 
                 // ======================================================
                 // PURCHASE

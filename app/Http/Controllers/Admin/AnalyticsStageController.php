@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\Bus;
 use App\Models\Warehouse\InventoryItem;
+use App\Services\EtaPredictionService;
 use App\Services\FleetTripPredictionService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -33,7 +34,8 @@ class AnalyticsStageController extends Controller
     public function show(
         Request $request,
         string $stage,
-        FleetTripPredictionService $predictionService
+        FleetTripPredictionService $predictionService,
+        EtaPredictionService $etaService
     ): View {
         abort_unless(array_key_exists($stage, self::STAGES), 404);
 
@@ -42,7 +44,7 @@ class AnalyticsStageController extends Controller
             $domain = 'all';
         }
 
-        $fleet = app(FleetTripAnalyticsController::class)->data($request, $predictionService);
+        $fleet = app(FleetTripAnalyticsController::class)->data($request, $predictionService, $etaService);
         $fuel = app(FuelAnalyticsController::class)->data($request);
 
         $inventoryItems = InventoryItem::query()
@@ -427,6 +429,14 @@ class AnalyticsStageController extends Controller
             ->take(8)
             ->values()
             ->map(function ($prediction): array {
+                $mlEtaArrival = $prediction->eta_estimated_arrival_at ?? null;
+                $statisticalArrival = $prediction->estimated_arrival_at ?? null;
+                // ML ETA -> statistical ETA -> "—" fallback order.
+                $etaArrival = $mlEtaArrival ?? $statisticalArrival;
+                $etaSource = $mlEtaArrival !== null
+                    ? 'ml'
+                    : ($statisticalArrival !== null ? 'statistical' : null);
+
                 return [
                     $prediction->trip_code ?? 'Scheduled Trip',
                     (string) ($prediction->bus_no ?? '—'),
@@ -436,6 +446,8 @@ class AnalyticsStageController extends Controller
                     'Delay Risk',
                     $prediction->risk_level ?? 'Low',
                     'Scheduled',
+                    $etaArrival ? $etaArrival->format('M j, Y h:i A') : '—',
+                    'eta_source' => $etaSource,
                 ];
             });
 
@@ -987,6 +999,7 @@ class AnalyticsStageController extends Controller
 
         // 1. ALL DOMAIN PRESCRIPTIVE
         $allPrescriptive = (object) [
+            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
             'kpis' => [
                 ['label' => 'Immediate Action Items', 'value' => '7', 'icon' => 'fa-bolt', 'tone' => 'danger', 'caption' => 'Critical operational tasks pending'],
                 ['label' => 'Projected Fuel Recovery', 'value' => '168 L/mo', 'icon' => 'fa-gas-pump', 'tone' => 'success', 'caption' => 'Idle cutoff + injector tuning'],
@@ -1097,6 +1110,7 @@ class AnalyticsStageController extends Controller
 
         // 2. FLEET & TRIP PRESCRIPTIVE
         $fleetPrescriptive = (object) [
+            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
             'kpis' => [
                 ['label' => 'Active Prescriptions', 'value' => '4 Plans', 'icon' => 'fa-clipboard-list', 'tone' => 'blue', 'caption' => 'Headway & standby allocation'],
                 ['label' => 'Delay Recovery Potential', 'value' => '24 mins', 'icon' => 'fa-clock-rotate-left', 'tone' => 'success', 'caption' => 'Estimated peak schedule recovery'],
@@ -1145,6 +1159,7 @@ class AnalyticsStageController extends Controller
 
         // 3. FUEL PRESCRIPTIVE
         $fuelPrescriptive = (object) [
+            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
             'kpis' => [
                 ['label' => 'Prescribed Savings Target', 'value' => '168 L/mo', 'icon' => 'fa-gas-pump', 'tone' => 'green', 'caption' => '42 L/week across 4 flagged units'],
                 ['label' => 'Idle Mitigation Potential', 'value' => '-42 mins/day', 'icon' => 'fa-clock', 'tone' => 'blue', 'caption' => 'Across top 5 idling units'],
@@ -1189,6 +1204,7 @@ class AnalyticsStageController extends Controller
 
         // 4. BUS HEALTH PRESCRIPTIVE
         $busHealthPrescriptive = (object) [
+            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
             'kpis' => [
                 ['label' => 'Expedited Work Orders', 'value' => '12 Jobs', 'icon' => 'fa-screwdriver-wrench', 'tone' => 'danger', 'caption' => 'Preventing active fleet groundings'],
                 ['label' => 'Turnaround Compression', 'value' => '-36 Hours', 'icon' => 'fa-bolt', 'tone' => 'purple', 'caption' => 'Average repair cycle reduction'],
@@ -1233,6 +1249,7 @@ class AnalyticsStageController extends Controller
 
         // 5. INVENTORY PRESCRIPTIVE
         $inventoryPrescriptive = (object) [
+            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
             'kpis' => [
                 ['label' => 'Prescribed Purchase Orders', 'value' => '10 Parts', 'icon' => 'fa-cart-shopping', 'tone' => 'danger', 'caption' => 'Replenishing depleted reserves'],
                 ['label' => 'Total Reorder Volume', 'value' => '47 Qty', 'icon' => 'fa-boxes-stacked', 'tone' => 'blue', 'caption' => 'Consolidated replenishment batch'],
