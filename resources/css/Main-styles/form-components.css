@@ -48,6 +48,7 @@
     box-sizing: border-box;
 
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
 
     background: var(--modal-backdrop-bg, rgba(15, 23, 42, 0.42));
@@ -69,6 +70,9 @@
 
 .ui-form-modal {
     box-sizing: border-box;
+    /* Center when there is room; allow top/bottom scrolling on short laptops. */
+    margin: auto;
+    flex-shrink: 0;
 
     width: 100%;
 
@@ -97,12 +101,12 @@
 
 
 .ui-form-modal-lg {
-    max-width: 780px;
+    max-width: 740px;
 }
 
 
 .ui-form-modal-xl {
-    max-width: 920px;
+    max-width: 860px;
 }
 
 
@@ -112,7 +116,7 @@
 
 .ui-form-modal-header {
     padding:
-        24px 26px 20px;
+        18px 22px 16px;
 
     display: flex;
     align-items: flex-start;
@@ -256,7 +260,7 @@
     width: 100%;
 
     padding:
-        22px 26px 26px;
+        16px 22px 18px;
 }
 
 
@@ -301,7 +305,7 @@
         repeat(2, minmax(0, 1fr));
 
     gap:
-        18px 20px;
+        14px 16px;
 }
 
 
@@ -862,7 +866,7 @@
     align-items: center;
     justify-content: flex-end;
 
-    gap: 10px;
+    gap: var(--gct-space-3, 12px);
 
     border-top:
         1px solid var(--ui-soft-border);
@@ -874,7 +878,7 @@
 ========================================================= */
 
 .ui-form-btn {
-    min-height: 42px;
+    min-height: var(--gct-button-height, 40px);
 
     padding:
         0 18px;
@@ -885,9 +889,10 @@
 
     gap: 7px;
 
-    border-radius: 9px;
+    border-radius: var(--gct-radius-control, 8px);
 
-    font-size: 12px;
+    font-family: var(--gct-font-family, 'Poppins', Arial, sans-serif);
+    font-size: var(--gct-font-size-body, 12px);
     font-weight: 700;
 
     line-height: 1;
@@ -1183,4 +1188,59 @@
     display: none;
     width: 0;
     height: 0;
+}
+
+
+/* GCT shared form modal scroll contract (all <x-ui.form-modal> consumers).
+   Header and footer must stay visible while ONLY fields scroll. This
+   also eliminates nested shell/overlay scrollbars on short laptops.
+   Specialized modals may retain their own scoped grid and spacing. */
+.ui-form-overlay > .ui-form-modal {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: calc(100dvh - 48px);
+    overflow: hidden;
+}
+.ui-form-overlay > .ui-form-modal > .ui-form-modal-header {
+    flex: 0 0 auto;
+}
+.ui-form-overlay > .ui-form-modal > .ui-form-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+.ui-form-overlay > .ui-form-modal > .ui-form-content > .ui-form-modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+.ui-form-overlay > .ui-form-modal > .ui-form-content > .ui-form-modal-body > .ui-form-modal-scrollable {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+}
+.ui-form-overlay > .ui-form-modal > .ui-form-content > .ui-form-modal-body > .ui-form-actions {
+    flex: 0 0 auto;
+    margin-top: 12px;
+    padding-top: 16px;
+    padding-bottom: 2px;
+    background: var(--ui-surface, #fff);
+}
+@media (max-width: 760px) {
+    .ui-form-overlay > .ui-form-modal {
+        max-height: calc(100dvh - 28px);
+    }
+}
+@media (max-width: 480px) {
+    .ui-form-overlay > .ui-form-modal {
+        max-height: calc(100dvh - 16px);
+    }
 }

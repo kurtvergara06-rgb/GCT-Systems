@@ -283,6 +283,32 @@ class FrontendUiUxComprehensiveTest extends TestCase
     // =========================================================================
     // 1. GLOBAL LAYOUT TEST
     // =========================================================================
+    public function test_account_banners_and_navigation_respect_light_and_dark_appearance(): void
+    {
+        $accountCss = file_get_contents(resource_path('css/Account/account.css'));
+        $preferenceCss = file_get_contents(resource_path('css/Main-styles/account-preferences.css'));
+
+        foreach ([
+            'profile' => 'account-profile-primary',
+            'personalization' => 'gct-personalization-intro',
+            'preferences' => 'gct-settings-intro',
+            'settings' => 'account-security-hero',
+        ] as $view => $selector) {
+            $blade = file_get_contents(resource_path("views/Account/{$view}.blade.php"));
+            $this->assertStringContainsString($selector, $blade);
+        }
+
+        $this->assertStringContainsString('background: linear-gradient(120deg, #ffffff 0%, #e8f2ff 60%, #dcecff 100%);', $accountCss);
+        $this->assertStringContainsString('background: #eaf1fa;', $accountCss);
+        $this->assertStringContainsString('background: linear-gradient(115deg, #ffffff, #e8f2ff 75%, #dcecff);', $accountCss);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .account-page:has(.account-profile-primary) .account-hero-card', $accountCss);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .account-page:has(.account-security-hero) .account-security-hero', $accountCss);
+        $this->assertStringContainsString('background: linear-gradient(110deg,#ffffff 0%,#e9f2ff 75%,#d9eafe 100%);', $preferenceCss);
+        $this->assertStringContainsString('background: linear-gradient(110deg, #ffffff, #e3efff);', $preferenceCss);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .account-page .gct-personalization-intro', $preferenceCss);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .account-page .gct-settings-intro', $preferenceCss);
+    }
+
     public function test_global_layout_components(): void
     {
         $response = $this->actingAs($this->adminUser)->get(route('admin.dashboard'));
@@ -326,7 +352,6 @@ class FrontendUiUxComprehensiveTest extends TestCase
             'Activity Logs' => route('admin.activity-logs'),
             'Notifications' => route('admin.notifications'),
             'Data Import Management' => route('admin.batch-file-processing'),
-            'Import / Export' => route('admin.import-export'),
             'Data History' => route('admin.data-history'),
             'Analytics Overview' => route('analytics.overview'),
             'Analytics Descriptive' => route('analytics.descriptive'),
@@ -334,7 +359,6 @@ class FrontendUiUxComprehensiveTest extends TestCase
             'Analytics Predictive' => route('analytics.stage', ['stage' => 'predictive']),
             'Analytics Prescriptive' => route('analytics.stage', ['stage' => 'prescriptive']),
             'General Settings' => route('admin.settings.general'),
-            'Notification Settings' => route('admin.settings.notifications'),
             'Security Settings' => route('admin.settings.security'),
         ];
 
@@ -381,16 +405,16 @@ class FrontendUiUxComprehensiveTest extends TestCase
 
     public function test_topbar_has_no_horizontal_divider_across_modules(): void
     {
-        // 1. Verify CSS files enforce no topbar bottom border or pseudo divider
+        // One shared theme contract prevents dividers; page styles must not duplicate it.
         $mainCss = file_get_contents(resource_path('css/Main-styles/main.css'));
         $designCss = file_get_contents(resource_path('css/Admin/Analytics/design-system.css'));
         $themeCss = file_get_contents(resource_path('css/Main-styles/theme.css'));
         $enhancementsCss = file_get_contents(resource_path('css/Main-styles/shared-ui-enhancements.css'));
 
-        $this->assertStringContainsString('border-bottom: none !important', $mainCss);
-        $this->assertStringContainsString('border-bottom: none !important', $designCss);
+        $this->assertStringNotContainsString('.topbar::after', $mainCss);
+        $this->assertStringNotContainsString('.topbar::after', $designCss);
         $this->assertStringContainsString('border-bottom: none !important', $themeCss);
-        $this->assertStringContainsString('border-bottom: none !important', $enhancementsCss);
+        $this->assertStringNotContainsString('.topbar::after', $enhancementsCss);
 
         // 2. Verify all five departments render topbar without <hr> or hardcoded divider markup
         $modulePages = [
@@ -475,9 +499,64 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $resp->assertSee('id="tripModalTitle"', false);
         $resp->assertSee('id="tripSubmitText"', false);
         $resp->assertSee('id="viewTripModal"', false);
-        $resp->assertSee('trip-editor-grid', false);
+        $resp->assertSee('trip-editor-reference-layout', false);
+        $resp->assertSee('trip-reference-grid', false);
+        $resp->assertSee('name="trip_mode_choice" value="client"', false);
+        $resp->assertSee('name="trip_mode_choice" value="general"', false);
         $resp->assertSee('id="departureTimeSlot" disabled hidden', false);
         $resp->assertSee('trip-details-hero', false);
+    }
+
+    public function test_operation_dialog_and_toolbar_viewport_guards_are_present(): void
+    {
+        $popoverScript = file_get_contents(resource_path('js/Main-js/table-toolbar.js'));
+        $operationStyles = file_get_contents(resource_path('css/Operation/operation-action-buttons.css'));
+        $modalRuntime = file_get_contents(resource_path('js/Main-js/global-modal-backdrop.js'));
+
+        // The browser top layer avoids fixed-position offsets caused by GSAP
+        // transforms. Form fields remain inside the original toolbar element.
+        $this->assertStringContainsString("popover.showPopover()", $popoverScript);
+        $this->assertStringContainsString("popover.hidePopover()", $popoverScript);
+        $this->assertStringContainsString("getBoundingClientRect()", $popoverScript);
+        $this->assertStringContainsString("window.visualViewport?.addEventListener('resize'", $popoverScript);
+
+        // This is scoped to Operation and also supports dialogs that the
+        // shared modal portal has moved from <main> into <body>.
+        $this->assertStringContainsString('Operation-only viewport modal contract', $operationStyles);
+        $this->assertStringContainsString('max-width: min(100%, calc(100vw - 24px))', $operationStyles);
+        $this->assertStringContainsString('hasFixedPositionContainingBlock(overlay)', $modalRuntime);
+        $this->assertStringContainsString('document.body.appendChild(overlay)', $modalRuntime);
+
+        $assignmentScript = file_get_contents(resource_path('js/Operation/Scheduling_And_Dispatch/driver-bus-assignment.js'));
+        $datePickerScript = file_get_contents(resource_path('js/Main-js/date-time-picker.js'));
+
+        // Searchable assignment menus also escape the modal scrollport,
+        // without moving their option lists out of their comboboxes.
+        $this->assertStringContainsString("showAssignmentMenu(assignmentDriverMenu, assignmentDriverTrigger)", $assignmentScript);
+        $this->assertStringContainsString("showAssignmentMenu(assignmentBusMenu, assignmentBusTrigger)", $assignmentScript);
+        $this->assertStringContainsString("menu.showPopover()", $assignmentScript);
+        $this->assertStringContainsString("menu.hidePopover()", $assignmentScript);
+        $this->assertStringContainsString("const dropdownOpen = assignmentDriverMenu?.classList.contains('show')", $assignmentScript);
+
+        // Filter calendar must share its native top-layer popup so it is not
+        // obscured by the filter itself.
+        $this->assertStringContainsString("input.closest('.gct-table-tool-popover')", $datePickerScript);
+        $this->assertStringContainsString('portalTarget.appendChild(this.popover)', $datePickerScript);
+        $this->assertStringContainsString("toolbarPopover?.matches(':popover-open')", $datePickerScript);
+        $this->assertStringContainsString('this.popover.showPopover()', $datePickerScript);
+        $this->assertStringContainsString("this.popover.removeAttribute('popover')", $datePickerScript);
+        $this->assertStringContainsString("menu.removeAttribute('popover')", $assignmentScript);
+        $this->assertStringContainsString("popover.removeAttribute('popover')", $popoverScript);
+        $this->assertStringContainsString("picker?.querySelector('.gct-picker-close')?.click()", $popoverScript);
+
+        // Both bespoke Operation record overlays get the same viewport portal
+        // and backdrop-dismissal protection as shared form modals.
+        $this->assertStringContainsString("'.ddr-record-overlay'", $modalRuntime);
+        $this->assertStringContainsString("'.inc-record-modal-backdrop'", $modalRuntime);
+        $this->assertSame(2, substr_count(
+            $modalRuntime,
+            "attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']"
+        ));
     }
 
     // =========================================================================
@@ -523,8 +602,8 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $resp = $this->actingAs($this->maintenanceUser)->get(route('fuel-reports'));
         $resp->assertOk();
 
-        $resp->assertSee('fuelEfficiencyChart', false);
-        $resp->assertSee('fuelUsageChart', false);
+        $resp->assertSee('fuel-records', false);
+        $resp->assertSee('efficiencyPreview', false);
         $resp->assertSee('fuelAnalyticsData', false);
     }
 
@@ -640,21 +719,17 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $response = $this->actingAs($this->warehouseUser)->get(route('inventory'));
         $response
             ->assertOk()
-            ->assertDontSee('Issue Stock')
-            ->assertDontSee('Import Inventory Data')
-            ->assertDontSee('openIssueModal', false)
-            ->assertDontSee('openImportModal', false)
-            ->assertDontSee('issueModal', false)
-            ->assertDontSee('importModal', false);
+            ->assertSee('Issue Stock')
+            ->assertSee('id="issueModal"', false);
 
         preg_match('/<table class="inventory-table">.*?<\/table>/s', $response->getContent(), $matches);
         $table = $matches[0] ?? '';
 
         $this->assertNotSame('', $table);
         $this->assertSame(8, substr_count($table, '<th>'));
-        $this->assertStringContainsString('<th>Item</th>', $table);
-        $this->assertStringContainsString('<th>Stock</th>', $table);
-        $this->assertStringContainsString('<th>Supplier</th>', $table);
+        $this->assertStringContainsString('<th>Item / Part</th>', $table);
+        $this->assertStringContainsString('<th>On Hand</th>', $table);
+        $this->assertStringContainsString('Supplier:', $table);
         $this->assertStringNotContainsString('<th>Last Updated</th>', $table);
         $this->assertStringContainsString('inventory-item-cell', $table);
         $this->assertStringContainsString('inventory-stock-cell', $table);
@@ -807,7 +882,6 @@ class FrontendUiUxComprehensiveTest extends TestCase
             'Maintenance Requests' => route('maintenance-requests'),
             'Inventory Restock' => route('inventory-restock'),
             'Purchase History' => route('maintenance-requests', ['view' => 'history']),
-            'Scheduled Purchase' => route('scheduled-purchase'),
         ];
 
         foreach ($pages as $label => $url) {
@@ -817,6 +891,196 @@ class FrontendUiUxComprehensiveTest extends TestCase
                 "Purchase page '{$label}' failed with status {$resp->status()} at {$url}"
             );
         }
+    }
+
+    public function test_sidebar_account_menu_and_compact_profile_keep_supported_actions(): void
+    {
+        $sidebar = file_get_contents(resource_path('views/components/layout/sidebar.blade.php'));
+        $sidebarScript = file_get_contents(resource_path('js/Main-js/sidebar.js'));
+        $sidebarStyles = file_get_contents(resource_path('css/Main-styles/sidebar.css'));
+        $profile = file_get_contents(resource_path('views/Account/profile.blade.php'));
+
+        $this->assertStringContainsString("route('account.profile', [], false)", $sidebar);
+        $this->assertStringContainsString("route('account.settings', [], false)", $sidebar);
+        $this->assertStringContainsString("route('onboarding.show', ['replay' => 1], false)", $sidebar);
+        $this->assertStringContainsString('data-confirm-type="logout"', $sidebar);
+        $this->assertStringContainsString('aria-controls="sidebarProfileMenu"', $sidebar);
+        $this->assertStringNotContainsString('class="profile-menu-item" disabled', $sidebar);
+        $this->assertStringNotContainsString("const accountUrl = label === 'profile'", $sidebarScript);
+        $this->assertStringContainsString("profileMenu.setAttribute('aria-hidden', 'false')", $sidebarScript);
+        $this->assertStringContainsString('Compact account menu: GCT', $sidebarStyles);
+
+        $this->assertStringContainsString('class="account-card account-activity-card"', $profile);
+        $this->assertStringContainsString('account-profile-grid', $profile);
+        $this->assertStringContainsString("route('account.profile.update', [], false)", $profile);
+        $this->assertStringContainsString("route('account.profile.photo.update', [], false)", $profile);
+        $this->assertStringContainsString('account-access-section', $profile);
+        $this->assertStringContainsString('account-profile-aside', $profile);
+        $this->assertStringContainsString('account-profile-tabs', $profile);
+        $this->assertStringContainsString('account-nav-tabs', $profile);
+        $this->assertStringContainsString('account-profile-metrics', $profile);
+        $this->assertStringContainsString('account-profile-photo-fields', $profile);
+        $this->assertStringContainsString('account-quick-actions', $profile);
+        $this->assertStringContainsString('account-activity-timeline', $profile);
+        $this->assertStringContainsString("route('account.settings')", $profile);
+        $this->assertStringNotContainsString('Changed password</strong>', $profile);
+        $this->assertStringContainsString('aria-label="Profile summary"', $profile);
+        $this->assertStringContainsString('width="96" height="96"', $profile);
+        $this->assertStringNotContainsString('style="display:grid;place-items:center;', $profile);
+        $this->assertStringContainsString('account-profile-primary', $profile);
+        $this->assertStringContainsString('data-avatar-change-button', $profile);
+        $this->assertSame(1, substr_count($profile, 'data-avatar-upload-form'));
+        $this->assertSame(1, substr_count($profile, 'action="{{ route(\'account.profile.update\', [], false) }}"'));
+        $accountScript = file_get_contents(resource_path('js/Account/account.js'));
+        $this->assertStringContainsString("avatarTrigger?.click()", $accountScript);
+        $this->assertStringContainsString('System Access', $profile);
+        $this->assertStringContainsString('Account History', $profile);
+        $this->assertStringContainsString('Member Since', $profile);
+        $this->assertStringContainsString('Last recorded sign-in', $profile);
+        $this->assertStringContainsString("route('account.personalization')", $profile);
+        $this->assertStringContainsString("route('account.preferences')", $profile);
+        $this->assertStringNotContainsString('<input type="text" value="{{ $department }}" readonly>', $profile);
+        $this->assertStringNotContainsString('<input type="text" value="{{ $displayRole }}" readonly>', $profile);
+    }
+
+    public function test_routes_inactive_summary_uses_supported_neutral_icon_box(): void
+    {
+        $routes = file_get_contents(resource_path('views/Operation/Routes/routes-stops.blade.php'));
+        $sharedStyles = file_get_contents(resource_path('css/Main-styles/main.css'));
+
+        // "orange" has no shared .stat-icon palette definition and would
+        // leave the Inactive Routes icon floating without a background box.
+        $this->assertMatchesRegularExpression(
+            '/label="Inactive Routes"\\s+:value="\\$routeStats\\[\\x27inactive\\x27\\]"\\s+small="Currently unavailable"\\s+icon="fa-circle-pause"\\s+color="gray"/',
+            $routes
+        );
+        $this->assertStringContainsString('.stat-icon.gray', $sharedStyles);
+    }
+
+    public function test_routes_dark_theme_keeps_headers_and_sticky_actions_readable(): void
+    {
+        $styles = file_get_contents(resource_path('css/Main-styles/account-preferences.css'));
+
+        // The sticky-actions utility uses a light default background unless
+        // its semantic dark-mode properties are explicitly provided.
+        $this->assertStringContainsString('Routes dark-mode contrast contract', $styles);
+        $this->assertStringContainsString('--gct-sticky-actions-background: var(--gct-theme-surface, #1d2b40)', $styles);
+        $this->assertStringContainsString('--gct-sticky-actions-heading: var(--gct-theme-surface-raised, #243750)', $styles);
+        $this->assertStringContainsString('--gct-sticky-actions-hover: var(--gct-theme-hover, #293c56)', $styles);
+        // Auto-ID badges use a global black-text !important rule. Their
+        // narrow Routes dark-mode override must restore readable ID text.
+        $this->assertStringContainsString('.routes-table tbody td:first-child .system-id-badge', $styles);
+        $this->assertStringContainsString('color: #edf5ff !important', $styles);
+        $this->assertStringContainsString('.routes-table .route-action:is(.view,.edit)', $styles);
+        $this->assertStringContainsString('.routes-table .route-action.delete', $styles);
+        $this->assertStringContainsString('.route-action:focus-visible', $styles);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .routes-page .routes-table thead th', $styles);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .routes-page .routes-table tbody tr > td', $styles);
+        $this->assertStringContainsString('.routes-record-controls > .routes-segmented-tabs', $styles);
+    }
+
+    public function test_personalization_and_general_settings_are_separate_authenticated_pages(): void
+    {
+        $this->get(route('account.personalization'))->assertRedirect(route('login'));
+        $this->get(route('account.preferences'))->assertRedirect(route('login'));
+
+        $this->actingAs($this->operationUser)
+            ->get(route('account.personalization'))
+            ->assertOk()
+            ->assertSeeText('Make your workspace yours')
+            ->assertSeeText('Appearance')
+            ->assertSeeText('Typography')
+            ->assertSeeText('Workspace')
+            ->assertSee('data-gct-preference="theme"', false)
+            ->assertSee('data-gct-preference="font"', false)
+            ->assertSee('data-gct-preference="fontSize"', false)
+            ->assertSee('data-gct-preference="density"', false)
+            ->assertSee('data-gct-preference="reducedMotion"', false)
+            ->assertSee('data-gct-reset-preferences', false);
+
+        $this->actingAs($this->operationUser)
+            ->get(route('account.preferences'))
+            ->assertOk()
+            ->assertSeeText('My Account Settings')
+            ->assertSee('data-gct-reset-preferences', false)
+            ->assertSee(route('account.settings', [], false), false);
+
+        // Both account pages must load their component styling after account.css.
+        // Depending on Vite CSS extraction, relying on the app.js import alone
+        // can leave the theme cards and introduction banner unstyled.
+        $personalization = file_get_contents(resource_path('views/Account/personalization.blade.php'));
+        $settingsPage = file_get_contents(resource_path('views/Account/preferences.blade.php'));
+        $explicitCss = "'resources/css/Account/account.css', 'resources/css/Main-styles/account-preferences.css'";
+        $this->assertStringContainsString($explicitCss, $personalization);
+        $this->assertStringContainsString($explicitCss, $settingsPage);
+        $this->assertStringContainsString('gct-personalization-intro', $personalization);
+        $this->assertStringContainsString('gct-theme-options', $personalization);
+
+        $sidebar = file_get_contents(resource_path('views/components/layout/sidebar.blade.php'));
+        $this->assertStringContainsString("route('account.personalization', [], false)", $sidebar);
+        $this->assertStringContainsString("route('account.preferences', [], false)", $sidebar);
+
+        // Require a matching authenticated identity before reading account-local preferences.
+        $layout = file_get_contents(resource_path('views/components/layout/app.blade.php'));
+        $this->assertStringContainsString('name="gct-account-id"', $layout);
+        $this->assertStringContainsString('content="{{ auth()->id() }}"', $layout);
+        $this->assertStringContainsString('data-gct-user-id="{{ $authUser?->id }}"', $sidebar);
+
+
+        $runtime = file_get_contents(resource_path('js/Main-js/account-preferences.js'));
+        $this->assertStringContainsString("keyForCurrentUser", $runtime);
+
+        $this->assertStringContainsString("currentAccountId", $runtime);
+        $this->assertStringContainsString('meta[name="gct-account-id"]', $runtime);
+        $this->assertStringContainsString('serverId === sidebarId', $runtime);
+        $this->assertStringContainsString("window.addEventListener('pageshow', renderPreferences)", $runtime);
+        $this->assertStringContainsString("window.addEventListener('pageshow', renderSoundPreference)", $runtime);
+        $this->assertStringContainsString("localStorage.setItem", $runtime);
+        $this->assertStringContainsString("localStorage.removeItem", $runtime);
+        $this->assertStringContainsString("gct-reduced-motion", $runtime);
+        $this->assertStringContainsString("gct-density-compact", $runtime);
+        $this->assertStringContainsString("root.dataset.gctTheme", $runtime);
+        $this->assertStringContainsString("root.dataset.gctFont", $runtime);
+        $this->assertStringContainsString("root.dataset.gctFontSize", $runtime);
+        $this->assertStringContainsString("prefers-color-scheme: dark", $runtime);
+        $styles = file_get_contents(resource_path('css/Main-styles/account-preferences.css'));
+        $this->assertStringContainsString('html[data-gct-theme="dark"]', $styles);
+        $this->assertStringContainsString('.gct-theme-options', $styles);
+    }
+
+    public function test_operation_master_lists_use_ten_row_scrollable_table_viewports(): void
+    {
+        $views = [
+            'Operation/Shuttle_Bus_Management/bus-master-list.blade.php',
+            'Operation/Personnel Management/driver_master_list.blade.php',
+            'Operation/Personnel Management/mechanic_master_list.blade.php',
+            'Operation/Clients/index.blade.php',
+        ];
+
+        foreach ($views as $view) {
+            $contents = file_get_contents(resource_path('views/'.$view));
+            $this->assertStringContainsString('gct-master-scroll-10', $contents, $view);
+        }
+
+        $runtime = file_get_contents(resource_path('js/Main-js/master-list-scroll.js'));
+        $this->assertStringContainsString('const VISIBLE_ROWS = 10;', $runtime);
+        $this->assertStringContainsString('rows.slice(0, VISIBLE_ROWS)', $runtime);
+        $this->assertStringContainsString('gct:navigation-ready', $runtime);
+
+        $app = file_get_contents(resource_path('js/app.js'));
+        $this->assertStringContainsString("import './Main-js/master-list-scroll.js';", $app);
+
+        $styles = file_get_contents(resource_path('css/Main-styles/gct-scrollbar.css'));
+        $this->assertStringContainsString('gct-master-scroll-10.is-master-scrollable', $styles);
+        $this->assertStringContainsString('position: sticky;', $styles);
+
+        $busStyles = file_get_contents(resource_path('css/Operation/Shuttle_Bus_Management/bus-master-list.css'));
+        $this->assertStringContainsString('gct-master-scroll-10.is-master-scrollable', $busStyles);
+        $this->assertStringContainsString('overflow-y: auto !important;', $busStyles);
+        $this->assertStringNotContainsString('.table-wrap:has(tbody > tr:nth-child(8))', $busStyles);
+
+        $this->assertStringContainsString('MutationObserver(refreshMasterScroll)', $runtime);
+        $this->assertStringContainsString('observeMasterRows()', $runtime);
     }
 
     public function test_driver_master_view_edit_modals_receive_decodable_record_attributes(): void
@@ -845,4 +1109,116 @@ class FrontendUiUxComprehensiveTest extends TestCase
         $this->assertStringContainsString('data-personnel-modal', $html);
         $this->assertStringContainsString('data-personnel-view-notice', $html);
     }
+    public function test_incident_management_dark_mode_covers_form_and_workflow_cards(): void
+    {
+        $css = file_get_contents(resource_path('css/Operation/Incidents/incidents.css'));
+
+        foreach ([
+            '.inc-page .inc-table thead :is(th, td)',
+            '#incidentReportModal .inc-bus-trip-summary',
+            '#incidentReportModal .inc-summary-detail strong',
+            '#incidentReportModal .inc-form-note',
+            '.inc-wf-details-grid dd',
+            '.inc-wf-records-grid article > strong',
+            '.inc-wf-details-description',
+        ] as $selector) {
+            $this->assertStringContainsString($selector, $css);
+        }
+
+        $this->assertStringContainsString(
+            'html[data-gct-theme="dark"] body[data-gct-operation-page="1"]',
+            $css
+        );
+    }
+
+    public function test_incident_records_dark_mode_overrides_legacy_light_table_and_badges(): void
+    {
+        $css = file_get_contents(resource_path('css/Operation/Incidents/incidents.css'));
+
+        $this->assertStringContainsString('Incident Records Active/History — verified dark table selectors', $css);
+        $this->assertStringContainsString('background-color: #22324a !important;', $css);
+        foreach ([
+            '.inc-page .inc-table td .inc-type-pill.breakdown',
+            '.inc-page .inc-table td .inc-type-pill.accident',
+            '.inc-page .inc-table td .inc-status-dot-pill[data-ui-component="status-badge"]',
+            '[data-status-key="resolved"]',
+            '.inc-page .inc-table .inc-record-actions .inc-action:not(:disabled):not(.inc-action-disabled)',
+            '.inc-page .inc-table .inc-history-actions button.inc-history-view-action',
+            '.inc-page .inc-table .inc-incident-id-cell .system-id-badge',
+        ] as $selector) {
+            $this->assertStringContainsString($selector, $css);
+        }
+        $this->assertStringContainsString('html[data-gct-theme="dark"] body[data-gct-operation-page="1"]', $css);
+    }
+
+    public function test_incident_records_compact_table_and_shared_action_cells_have_no_divider(): void
+    {
+        $incident = file_get_contents(resource_path('css/Operation/Incidents/incidents.css'));
+        $shared = file_get_contents(resource_path('css/Main-styles/gct-scrollbar.css'));
+
+        $this->assertStringContainsString('Compact Incident Records in both Active / History', $incident);
+        $this->assertStringContainsString('.inc-page .inc-table :is(th, td):nth-child(6) { width: 13%; }', $incident);
+        $this->assertStringContainsString('.inc-page .inc-table td .inc-status-dot-pill[data-ui-component="status-badge"]', $incident);
+        $this->assertStringContainsString('background: #1b2a40;', $incident);
+        $this->assertStringContainsString('One shared seamless Action rule for all table widths.', $shared);
+        $this->assertStringContainsString('box-shadow: none !important;', $shared);
+        $this->assertStringContainsString('border-left: 0 !important;', $shared);
+        $this->assertStringNotContainsString('box-shadow: -1px 0 0 #dce5ef', $shared);
+    }
+    public function test_read_only_incident_details_modal_uses_compact_responsive_cards(): void
+    {
+        $view = file_get_contents(resource_path('views/Operation/Incidents/index.blade.php'));
+        $styles = file_get_contents(resource_path('css/Operation/Incidents/incidents.css'));
+
+        $this->assertStringContainsString('data-incident-view-panel', $view);
+        $this->assertStringContainsString('data-incident-edit-panel', $view);
+        $this->assertStringContainsString('Compact read-only Incident Details: balanced desktop cards', $styles);
+        $this->assertStringContainsString('grid-template-columns: repeat(2, minmax(0, 1fr));', $styles);
+        $this->assertStringContainsString('@media screen and (max-width: 760px)', $styles);
+        $this->assertStringContainsString(
+            '#incidentRecordModal [data-incident-view-panel]:not([hidden])',
+            $styles
+        );
+    }
+
+
+    public function test_security_settings_dashboard_preserves_password_form_and_theme_navigation(): void
+    {
+        $blade = file_get_contents(resource_path('views/Account/settings.blade.php'));
+        $css = file_get_contents(resource_path('css/Account/account.css'));
+
+        $this->assertStringContainsString('account-security-hero', $blade);
+        $this->assertStringContainsString('account-security-grid', $blade);
+        $this->assertStringContainsString('account-security-tabs', $blade);
+        $this->assertStringContainsString("route('account.personalization', [], false)", $blade);
+        $this->assertStringNotContainsString('Coming soon', $blade);
+        $this->assertStringContainsString("route('account.password.update', [], false)", $blade);
+        foreach (['currentPassword', 'newPassword', 'confirmPassword', 'pwStrengthBar', 'pwMatchFeedback'] as $id) {
+            $this->assertStringContainsString('id="' . $id . '"', $blade);
+        }
+        $this->assertStringContainsString('data-target="currentPassword"', $blade);
+        $this->assertStringContainsString('data-target="newPassword"', $blade);
+        $this->assertStringContainsString('data-target="confirmPassword"', $blade);
+        $this->assertStringContainsString('data-rbac-preview', $blade);
+        $this->assertStringContainsString('Account Security Center: compact, distinct from My Profile', $css);
+        $this->assertStringContainsString('html[data-gct-theme="dark"] .account-page:has(.account-security-hero)', $css);
+        $this->assertStringContainsString('@media (max-width: 730px)', $css);
+    }
+
+    public function test_dark_topbar_controls_and_account_sidebar_expansion(): void
+    {
+        $topbarCss = file_get_contents(resource_path('css/Main-styles/topbar.css'));
+        $sidebar = file_get_contents(resource_path('views/components/layout/sidebar.blade.php'));
+        $sidebarJs = file_get_contents(resource_path('js/Main-js/sidebar.js'));
+
+        $this->assertStringContainsString(
+            'html[data-gct-theme="dark"] body .topbar .top-actions > .topbar-action-item > .icon-btn > i',
+            $topbarCss
+        );
+        $this->assertStringContainsString('color: #e7f1ff;', $topbarCss);
+        $this->assertStringContainsString("request()->is('account/*')", $sidebar);
+        $this->assertStringContainsString('data-account-page=', $sidebar);
+        $this->assertStringContainsString("profileMenu.dataset.accountPage === '1'", $sidebarJs);
+    }
+
 }

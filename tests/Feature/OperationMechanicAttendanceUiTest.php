@@ -13,7 +13,7 @@ class OperationMechanicAttendanceUiTest extends TestCase
     public function test_mechanic_attendance_uses_daily_attendance_as_the_primary_ui(): void
     {
         $user = User::factory()->create([
-            'department' => 'Operation',
+            'department' => 'Maintenance',
             'role' => 'head',
             'status' => 'Active',
             'must_change_password' => false,
@@ -23,7 +23,7 @@ class OperationMechanicAttendanceUiTest extends TestCase
         $this->actingAs($user)
             ->get(route('mechanic-attendance'))
             ->assertOk()
-            ->assertSeeText('Record Daily Attendance')
+            ->assertSeeText('Mechanic Attendance List')
             ->assertDontSeeText('Import Data')
             ->assertSee('data-server-filter="true"', false);
     }
@@ -57,7 +57,7 @@ class OperationMechanicAttendanceUiTest extends TestCase
             $mechanicJs
         );
         $this->assertStringContainsString(
-            'Active mechanics from the Mechanic Master List load automatically',
+            'Active mechanics load automatically',
             $batchJs
         );
         $this->assertStringNotContainsString(

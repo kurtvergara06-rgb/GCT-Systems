@@ -17,12 +17,13 @@
 .predictive-page,
 .descriptive-analytics-page,
 .diagnostic-analytics-page {
-    --ds-bg: #f5f7fb;
-    --ds-surface: #ffffff;
-    --ds-navy: #0b1f44;
-    --ds-text: #1e293b;
-    --ds-muted: #64748b;
-    --ds-border: #e4eaf2;
+    color-scheme: light;
+    --ds-bg: light-dark(#f5f7fb, var(--gct-theme-canvas, #0b1320));
+    --ds-surface: light-dark(#ffffff, var(--gct-theme-surface, #162235));
+    --ds-navy: light-dark(#0b1f44, var(--gct-theme-fg, #edf3fc));
+    --ds-text: light-dark(#1e293b, var(--gct-theme-fg, #edf3fc));
+    --ds-muted: light-dark(#64748b, var(--gct-theme-muted, #b1bfd2));
+    --ds-border: light-dark(#e4eaf2, var(--gct-theme-border, #35465e));
 
     --ds-blue: #2563eb;
     --ds-blue-dark: #1d4ed8;
@@ -52,6 +53,42 @@
     color: var(--ds-text);
 }
 
+/* Declare the scheme in CSS as well as the preference script so compiled
+   light-dark() tokens resolve correctly in the production asset graph. */
+html[data-gct-theme="dark"] :is(.analytics-overview-page, .analytics-stage-page, .predictive-page, .descriptive-analytics-page, .diagnostic-analytics-page) {
+    color-scheme: dark;
+}
+
+
+/* Unified Analytics Light Mode surfaces.
+   White structural cards across all Analytics stages; status badges, alert
+   banners, colored KPI icons and graphs retain their semantic colors. */
+html:not([data-gct-theme="dark"]) :is(.analytics-stage-page, .analytics-overview-page) :is(
+    .analytics-kpi-card,
+    .analytics-kpi,
+    .stat-card,
+    .stat-card-link,
+    .predictive-kpi-card,
+    .ft-kpi-card,
+    .analytics-card,
+    .overview-panel,
+    .diag-card,
+    .ft-card,
+    .predictive-card,
+    .descriptive-dashboard-card,
+    .diagnostic-dashboard-card,
+    .prescriptive-dashboard-card,
+    .operations-snapshot-primary,
+    .operations-snapshot-panel,
+    .operations-snapshot-kpi,
+    .operations-snapshot-chart,
+    .recent-descriptive-item
+) {
+    background-color: #ffffff;
+    border-color: #dce5f2;
+    box-shadow: 0 4px 16px rgba(15, 35, 65, 0.07);
+}
+
 /* =========================================================
    2. KPI CARDS — UNIFIED COMPONENT
    ========================================================= */
@@ -69,7 +106,7 @@
 
 .analytics-kpi-card {
     min-width: 0;
-    min-height: 104px;
+    min-height: 116px;
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr);
     gap: 12px;
@@ -116,7 +153,7 @@
 .analytics-kpi-card__label {
     display: block;
     color: var(--ds-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.25;
 }
@@ -136,7 +173,7 @@
     display: block;
     margin-top: 4px;
     color: var(--ds-muted);
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 500;
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -148,7 +185,7 @@
     padding-top: 6px;
     border-top: 1px dashed var(--ds-border);
     min-height: 12px;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
     color: var(--change-color, var(--ds-muted));
 }
@@ -278,7 +315,7 @@
 .diagnostic-analytics-page .analytics-kpi .analytics-kpi-label {
     display: block;
     color: var(--ds-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.25;
 }
@@ -311,7 +348,7 @@
     display: block;
     margin-top: 4px;
     color: var(--ds-muted);
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 500;
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -326,7 +363,7 @@
     padding-top: 6px;
     border-top: 1px dashed var(--ds-border);
     min-height: 12px;
-    font-size: 9px;
+    font-size: 10px;
 }
 
 .analytics-overview-page .analytics-kpi .analytics-kpi-status.positive,
@@ -445,7 +482,7 @@
 .analytics-stage-page .ft-kpi-label {
     display: block;
     color: var(--ds-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     margin: 0;
 }
@@ -468,7 +505,7 @@
     display: block;
     margin-top: 4px;
     color: var(--ds-muted);
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 500;
     line-height: 1.3;
 }
@@ -506,7 +543,7 @@
 .analytics-card__title {
     margin: 0;
     color: var(--ds-navy);
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 800;
     line-height: 1.3;
 }
@@ -514,7 +551,7 @@
 .analytics-card__description {
     margin: 4px 0 0;
     color: var(--ds-muted);
-    font-size: 10.5px;
+    font-size: 12px;
     line-height: 1.45;
 }
 
@@ -565,7 +602,7 @@
 .ft-card-head h4 {
     margin: 0;
     color: var(--ds-navy);
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 800;
     line-height: 1.3;
 }
@@ -576,7 +613,7 @@
 .ft-card-head p {
     margin: 4px 0 0;
     color: var(--ds-muted);
-    font-size: 10.5px;
+    font-size: 12px;
     line-height: 1.45;
 }
 
@@ -722,7 +759,7 @@
 .snapshot-secondary,
 .predictive-toolbar-refresh {
     border: 1px solid var(--ds-border);
-    background: #fff;
+    background: light-dark(#fff, var(--gct-theme-surface));
     color: var(--ds-text);
 }
 
@@ -730,7 +767,7 @@
 .snapshot-secondary:hover,
 .predictive-toolbar-refresh:hover {
     border-color: #c3d4ee;
-    background: #f8fbff;
+    background: light-dark(#f8fbff, var(--gct-theme-surface));
 }
 
 .predictive-toolbar-refresh {
@@ -812,7 +849,7 @@
 .ft-table tbody td {
     padding: 9px 12px;
     border-bottom: 1px solid #edf1f5;
-    color: #334155;
+    color: light-dark(#334155, var(--gct-theme-fg));
     vertical-align: middle;
     white-space: nowrap;
 }
@@ -821,7 +858,7 @@
 .diag-table tbody tr:hover td,
 .predictive-table tbody tr:hover td,
 .ft-table tbody tr:hover td {
-    background: #f8fbff;
+    background: light-dark(#f8fbff, var(--gct-theme-surface));
 }
 
 .analytics-table tbody tr:last-child td,
@@ -872,7 +909,7 @@
 
 .analytics-domain-tabs a:hover {
     border-color: #c3d4ee;
-    background: #f8fbff;
+    background: light-dark(#f8fbff, var(--gct-theme-surface));
 }
 
 .analytics-domain-tabs a.active {
@@ -1413,6 +1450,368 @@
     gap: 14px;
 }
 
+/* Analytics reporting shell shared by the seven sidebar destinations. */
+.analytics-overview-page,
+.analytics-stage-page {
+    min-width: 0;
+    background: light-dark(#f5f7fb, var(--gct-theme-surface));
+}
+
+.analytics-overview-page > .topbar,
+.analytics-stage-page > .topbar {
+    margin-bottom: 20px;
+}
+
+.analytics-overview-page > .topbar h1,
+.analytics-stage-page > .topbar h1 {
+    color: var(--ds-navy);
+    letter-spacing: -.025em;
+}
+
+.analytics-stage-page .analytics-kpi-strip,
+.analytics-overview-page .analytics-kpi-strip {
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.analytics-stage-page .analytics-kpi-card,
+.analytics-overview-page .analytics-kpi-card {
+    min-height: 116px;
+    border-color: #e2e9f3;
+    box-shadow: 0 4px 18px rgba(11, 31, 68, .045);
+}
+
+.analytics-stage-page .analytics-kpi-card__label,
+.analytics-overview-page .analytics-kpi-card__label {
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.analytics-stage-page .analytics-kpi-card__value,
+.analytics-overview-page .analytics-kpi-card__value {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.025em;
+}
+
+.analytics-stage-page .analytics-card,
+.analytics-stage-page .diag-card,
+.analytics-stage-page .ft-card,
+.analytics-overview-page .overview-panel {
+    min-width: 0;
+    border-color: #e2e9f3;
+    box-shadow: 0 4px 18px rgba(11, 31, 68, .045);
+}
+
+.analytics-stage-page :is(.diag-table-wrap, .ft-table-wrap, .inventory-table-wrap),
+.analytics-overview-page :is(.table-wrap, .overview-table-wrap) {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.analytics-availability-intro {
+    display: grid;
+    grid-template-columns: 54px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    margin-bottom: 18px;
+    padding: 22px 24px;
+    border: 1px solid #cdddf4;
+    border-radius: 16px;
+    background: light-dark(#f7faff, var(--gct-theme-surface));
+    box-shadow: 0 5px 20px rgba(11, 31, 68, .045);
+}
+
+.analytics-availability-intro__icon,
+.analytics-availability-panel__heading > span {
+    display: grid;
+    place-items: center;
+    color: #1d4ed8;
+    background: #eaf2ff;
+    border-radius: 13px;
+}
+
+.analytics-availability-intro__icon { width: 54px; height: 54px; font-size: 20px; }
+.analytics-availability-intro__eyebrow { color: #1d4ed8; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.analytics-availability-intro h2 { margin: 4px 0 5px; color: #0b1f44; font-size: clamp(17px, 2vw, 22px); line-height: 1.3; }
+.analytics-availability-intro p { max-width: 75ch; margin: 0; color: #52657d; font-size: 13px; line-height: 1.6; }
+
+.analytics-availability-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.analytics-availability-panel { min-height: 156px; display: flex; flex-direction: column; }
+.analytics-availability-panel__heading { display: flex; align-items: center; gap: 11px; }
+.analytics-availability-panel__heading > span { width: 36px; height: 36px; flex: 0 0 36px; font-size: 14px; }
+.analytics-availability-panel__heading h3 { margin: 0; color: #0b1f44; font-size: 15px; line-height: 1.4; }
+.analytics-availability-panel__description { max-width: 60ch; margin: 12px 0 0 47px; color: #52657d; font-size: 12.5px; line-height: 1.6; }
+.analytics-availability-panel__state { display: inline-flex; align-items: center; gap: 7px; align-self: flex-start; margin: auto 0 0 47px; padding-top: 14px; color: light-dark(#64748b, var(--gct-theme-muted)); font-size: 11px; font-weight: 700; }
+.analytics-availability-panel__state i { color: light-dark(#64748b, var(--gct-theme-muted)); }
+
+.analytics-signal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.analytics-signal-grid > div { display: grid; align-content: center; min-height: 88px; padding: 14px; border: 1px solid #e5ecf5; border-radius: 12px; background: light-dark(#f8fbff, var(--gct-theme-surface)); }
+.analytics-signal-grid span { color: light-dark(#64748b, var(--gct-theme-muted)); font-size: 11px; }
+.analytics-signal-grid strong { margin-top: 5px; color: #0b1f44; font-size: 22px; font-variant-numeric: tabular-nums; }
+.analytics-trip-bars { display: grid; gap: 12px; padding: 8px 0; }
+.analytics-trip-bars__item { display: grid; grid-template-columns: minmax(70px, 105px) minmax(0, 1fr) 42px; gap: 10px; align-items: center; color: #52657d; font-size: 11px; }
+.analytics-trip-bars__item > div { height: 10px; overflow: hidden; border-radius: 99px; background: #e9f0fa; }
+.analytics-trip-bars__item i { display: block; height: 100%; border-radius: inherit; background: #2563eb; }
+.analytics-trip-bars__item strong { color: #0b1f44; text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 768px) {
+    .analytics-availability-grid { grid-template-columns: 1fr; }
+    .analytics-availability-panel { min-height: 170px; }
+}
+
+@media (max-width: 430px) {
+    .analytics-availability-intro { grid-template-columns: 1fr; padding: 18px; }
+    .analytics-availability-intro__icon { width: 44px; height: 44px; font-size: 17px; }
+    .analytics-stage-page .analytics-card,
+    .analytics-stage-page .diag-card,
+    .analytics-stage-page .ft-card { padding: 14px; }
+    .analytics-signal-grid { grid-template-columns: 1fr; }
+}
+
+/* Objective 6 stage shell: the four stages share one toolbar and card rhythm. */
+.analytics-stage-page {
+    min-width: 0;
+    overflow-x: clip;
+    background: var(--ds-bg);
+}
+
+.analytics-stage-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    min-width: 0;
+    margin: 16px 0 18px;
+    padding: 12px 16px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius);
+    background: var(--ds-surface);
+    box-shadow: var(--ds-shadow-card);
+}
+
+.analytics-stage-controls__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+    padding: 4px;
+    border-radius: 10px;
+    background: light-dark(#f1f5f9, var(--gct-theme-surface));
+}
+
+.analytics-stage-controls__tabs a {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    color: light-dark(#475569, var(--gct-theme-muted));
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.3;
+    text-decoration: none;
+}
+
+.analytics-stage-controls__tabs a:hover,
+.analytics-stage-controls__tabs a:focus-visible {
+    color: var(--ds-navy);
+    background: light-dark(#fff, var(--gct-theme-surface));
+}
+
+.analytics-stage-controls__tabs a.is-current {
+    color: #fff;
+    background: var(--ds-blue);
+    box-shadow: 0 2px 6px rgba(37, 99, 235, .24);
+}
+
+.analytics-stage-controls__tabs a:focus-visible,
+.analytics-stage-controls__field select:focus-visible {
+    outline: 2px solid var(--ds-blue-dark);
+    outline-offset: 2px;
+}
+
+.analytics-stage-controls__filters {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    min-width: 0;
+}
+
+.analytics-stage-controls__field {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    color: var(--ds-muted);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.analytics-stage-controls__field > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select {
+    min-width: 148px;
+    max-width: 100%;
+    height: 38px;
+    padding: 7px 30px 7px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    background-color: #ffffff;
+    color: #0f172a;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(15, 35, 65, .04);
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select:hover {
+    border-color: #94a8c3;
+}
+.analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select:focus-visible {
+    border-color: #2563eb;
+    outline: 2px solid rgba(37, 99, 235, .28);
+    outline-offset: 1px;
+}
+html[data-gct-theme="dark"] .analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select {
+    border-color: #52647c;
+    background-color: #1b2b40;
+    color: #edf3fc;
+    box-shadow: none;
+    color-scheme: dark;
+}
+html[data-gct-theme="dark"] .analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select:hover {
+    border-color: #7893b1;
+}
+html[data-gct-theme="dark"] .analytics-stage-page .analytics-stage-controls__filters .analytics-stage-controls__field select:focus-visible {
+    border-color: #93baff;
+    outline-color: rgba(147, 186, 255, .35);
+}
+
+.analytics-stage-controls__date {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 7px 11px;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    background: var(--ds-blue-soft);
+    color: var(--ds-blue-dark);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: normal;
+}
+
+.analytics-stage-page :is(.descriptive-stats-grid, .diagnostic-stats-grid, .prescriptive-stats-grid, .analytics-kpi-strip) {
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.analytics-stage-page :is(.descriptive-stats-grid, .diagnostic-stats-grid, .prescriptive-stats-grid) > .stat-card {
+    min-width: 0;
+    min-height: 116px;
+    padding: 14px 16px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius);
+    box-shadow: var(--ds-shadow-card);
+}
+
+.analytics-stage-page :is(.descriptive-stats-grid, .diagnostic-stats-grid, .prescriptive-stats-grid) .stat-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    flex: 0 0 44px;
+}
+
+.analytics-stage-page .stat-card--text .stat-card-content h2 {
+    font-size: 16px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.analytics-stage-page :is(.descriptive-dashboard-card, .diagnostic-dashboard-card, .prescriptive-dashboard-card, .predictive-card) {
+    min-width: 0;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius);
+    box-shadow: var(--ds-shadow-card);
+}
+
+.analytics-stage-page :is(.dashboard-card-header, .analytics-card__header) h2,
+.analytics-stage-page :is(.dashboard-card-header, .analytics-card__header) h3 {
+    color: var(--ds-navy);
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.35;
+}
+
+.analytics-stage-page :is(.dashboard-card-header, .analytics-card__header) p {
+    color: var(--ds-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.analytics-stage-page :is(.descriptive-grid, .diagnostic-grid, .diagnostic-dashboard-grid, .prescriptive-dashboard-grid, .prescriptive-three-grid, .prescriptive-split-grid, .predictive-main-grid-two, .predictive-bottom-grid) > * {
+    min-width: 0;
+}
+
+.analytics-stage-page :is(.descriptive-table-wrapper, .diagnostic-table-wrapper, .prescriptive-table-container, .table-responsive, .predictive-table-wrap) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.analytics-model-disclosure {
+    margin: 0 0 18px;
+    padding: 12px 16px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius);
+    background: var(--ds-surface);
+    box-shadow: var(--ds-shadow-card);
+}
+
+.analytics-model-disclosure summary { cursor: pointer; color: var(--ds-navy); font-size: 12px; font-weight: 750; }
+.analytics-model-disclosure summary span { margin-left: 7px; color: var(--ds-muted); font-size: 11px; font-weight: 500; }
+.analytics-model-disclosure > p { margin: 12px 0 0; color: var(--ds-muted); font-size: 11px; line-height: 1.5; }
+
+.analytics-stage-empty {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 116px;
+    margin-bottom: 18px;
+    color: var(--ds-muted);
+}
+.analytics-stage-empty > i { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 42px; border-radius: 12px; background: var(--ds-green-soft); color: var(--ds-green); }
+.analytics-stage-empty h3 { margin: 0 0 3px; color: var(--ds-navy); font-size: 14px; }
+.analytics-stage-empty p, .analytics-stage-empty__text { margin: 0; color: var(--ds-muted); font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 900px) {
+    .analytics-stage-controls__filters { width: 100%; }
+    .analytics-stage-page :is(.descriptive-grid, .diagnostic-grid, .prescriptive-dashboard-grid, .prescriptive-three-grid, .prescriptive-split-grid, .predictive-main-grid-two, .predictive-bottom-grid) { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 600px) {
+    .analytics-stage-controls { padding: 12px; }
+    .analytics-stage-controls__tabs { width: 100%; }
+    .analytics-stage-controls__tabs a { flex: 1 1 160px; justify-content: center; text-align: center; }
+    .analytics-stage-controls__field { flex: 1 1 130px; }
+    .analytics-stage-controls__field select { width: 100%; }
+    .analytics-stage-controls__date { width: 100%; }
+}
+
 .ft-top-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(340px, .85fr);
@@ -1506,8 +1905,8 @@
     flex-direction: column;
     gap: 8px;
     padding: 12px 14px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: light-dark(#ffffff, var(--gct-theme-surface));
+    border: 1px solid light-dark(#e2e8f0, var(--gct-theme-border));
     border-radius: 12px;
     box-shadow: 0 12px 28px rgba(11, 35, 71, 0.12), 0 2px 6px rgba(11, 35, 71, 0.04);
     animation: insightToastSlideInRight 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -1563,7 +1962,7 @@
     font-weight: 800;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: #475569;
+    color: light-dark(#475569, var(--gct-theme-muted));
 }
 
 .analytics-insight-toast .toast-priority-pill {
@@ -1603,7 +2002,7 @@
     border: none;
     background: transparent;
     border-radius: 6px;
-    color: #94a3b8;
+    color: light-dark(#94a3b8, var(--gct-theme-placeholder));
     font-size: 12px;
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease;
@@ -1611,7 +2010,7 @@
 }
 
 .analytics-insight-toast .toast-dismiss-btn:hover {
-    background: #f1f5f9;
+    background: light-dark(#f1f5f9, var(--gct-theme-surface));
     color: #0b2347;
 }
 
@@ -1631,7 +2030,7 @@
 
 .analytics-insight-toast .toast-copy {
     margin: 0;
-    color: #64748b;
+    color: light-dark(#64748b, var(--gct-theme-muted));
     font-size: 11.5px;
     line-height: 1.45;
 }
@@ -1652,7 +2051,7 @@
     align-items: center;
     gap: 5px;
     padding: 2px 7px;
-    background: #f8fafc;
+    background: light-dark(#f8fafc, var(--gct-theme-surface-raised));
     border: 1px solid #e2e8f0;
     border-radius: 6px;
     color: #334155;
@@ -1759,55 +2158,108 @@ tr.gct-highlight-pulse td,
     animation: gctHighlightRowPulseAnim 2.6s cubic-bezier(0.2, 0.8, 0.2, 1) forwards !important;
 }
 
-/* Ensure clean page header/topbar across analytics with no horizontal divider */
-.analytics-stage-page > .topbar,
-.analytics-overview-page > .topbar,
-.topbar,
-.topbar-heading {
-    border-bottom: none !important;
-    box-shadow: none !important;
-}
-
-.analytics-stage-page > .topbar::after,
-.analytics-stage-page > .topbar::before,
-.analytics-overview-page > .topbar::after,
-.analytics-overview-page > .topbar::before,
-.topbar::after,
-.topbar::before,
-.topbar-heading::after,
-.topbar-heading::before {
-    display: none !important;
-    content: none !important;
-    border: none !important;
-    border-bottom: none !important;
-    height: 0 !important;
-}
-
-/* Ensure Bell Shake Animation rule exists in design-system as well */
-@keyframes bellRingingShake {
-    0% { transform: rotate(0); }
-    12% { transform: rotate(14deg); }
-    24% { transform: rotate(-12deg); }
-    36% { transform: rotate(10deg); }
-    48% { transform: rotate(-8deg); }
-    60% { transform: rotate(6deg); }
-    72% { transform: rotate(-4deg); }
-    84% { transform: rotate(2deg); }
-    92% { transform: rotate(-1deg); }
-    100% { transform: rotate(0); }
-}
-
-.icon-btn.notification.is-ringing i,
-.topbar .icon-btn.notification.is-ringing i {
-    display: inline-block;
-    animation: bellRingingShake 2.2s cubic-bezier(0.36, 0.07, 0.19, 0.97) 1 both !important;
-    transform-origin: top center;
-}
-
 @media (max-width: 540px) {
     .analytics-insight-toast-container {
         top: 70px;
         right: 14px;
         width: calc(100vw - 28px);
+    }
+}
+
+/* Four predictive fleet KPIs on desktop, without a stranded second row. */
+.analytics-stage-page .predictive-fleet-page .ft-kpi-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1100px) {
+    .analytics-stage-page .predictive-fleet-page .ft-kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 430px) {
+    .analytics-stage-page .predictive-fleet-page .ft-kpi-strip {
+        grid-template-columns: 1fr;
+    }
+}
+
+
+/* =========================================================
+   ANALYTICS SHARED PAGE GUTTERS — Objective 6 stages
+   Keep page titles, filters, cards and charts inset from
+   the sidebar and viewport across every analytics stage.
+   ========================================================= */
+.app > main.main.analytics-stage-page {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 0;
+    flex: 1 1 0%;
+    padding: 28px 32px 42px !important;
+    overflow-x: clip;
+}
+
+.app > main.main.analytics-stage-page > .topbar {
+    min-width: 0;
+    margin: 0 0 22px !important;
+    gap: 20px;
+}
+
+.app > main.main.analytics-stage-page > .topbar .topbar-heading {
+    min-width: 0;
+}
+
+.app > main.main.analytics-stage-page > .topbar .topbar-heading p {
+    overflow-wrap: anywhere;
+}
+
+.app > main.main.analytics-stage-page :is(
+    .descriptive-controls,
+    .diagnostic-controls,
+    .predictive-ref-controls,
+    .prescriptive-controls,
+    .analytics-stage-controls,
+    .analytics-domain-toolbar,
+    .dr-toolbar,
+    .pr-controls
+) {
+    min-width: 0;
+}
+
+/* Prevent chart cards and tables from forcing the page outside its gutter. */
+.app > main.main.analytics-stage-page :is(
+    .descriptive-rebuild,
+    .diagnostic-rebuild,
+    .prescriptive-rebuild,
+    .analytics-card,
+    .diag-card,
+    .pr-card,
+    .dr-card,
+    .predictive-card,
+    canvas
+) {
+    max-width: 100%;
+}
+
+@media (max-width: 1100px) {
+    .app > main.main.analytics-stage-page {
+        padding: 24px 22px 36px !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .app > main.main.analytics-stage-page {
+        width: 100%;
+        flex: 1 1 auto;
+        padding: 20px 16px 30px !important;
+    }
+    .app > main.main.analytics-stage-page > .topbar {
+        gap: 12px;
+        margin-bottom: 18px !important;
+    }
+}
+
+@media (max-width: 480px) {
+    .app > main.main.analytics-stage-page {
+        padding: 16px 12px 24px !important;
     }
 }

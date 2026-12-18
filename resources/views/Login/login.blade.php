@@ -7,6 +7,11 @@
 
   <title>GCT Transport Services | Sign In</title>
 
+  <meta name="theme-color" content="#062d61">
+  <link rel="icon" type="image/png" href="{{ asset('img/gct_logo.png') }}?v=20261121">
+  <link rel="shortcut icon" type="image/png" href="{{ asset('img/gct_logo.png') }}?v=20261121">
+  <link rel="apple-touch-icon" href="{{ asset('img/gct_logo.png') }}">
+
   <link
     rel="stylesheet"
     href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
@@ -15,13 +20,65 @@
   @vite([
     'resources/css/Main-styles/theme.css',
     'resources/css/Login/login.css',
+    'resources/js/Login/legal-modal.js',
     'resources/js/Login/login.js',
   ])
+
+  {{-- Keep the sign-in entrance in the login document itself.
+       A stale Vite build must not silently remove the entrance animation. --}}
+  <style id="gct-login-entrance-v4">
+    @keyframes gct-login-entrance-brand-v4 {
+      from { opacity: 0; transform: translateX(-65px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    @keyframes gct-login-entrance-card-v4 {
+      from { opacity: 0; transform: translateY(90px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .gct-login-page--signin .brand-header {
+        animation: gct-login-entrance-brand-v4 2.5s ease-out 0.15s both;
+      }
+      .gct-login-page--signin .brand-copy {
+        animation: gct-login-entrance-brand-v4 2.7s ease-out 0.35s both;
+      }
+      .gct-login-page--signin .login-card {
+        animation: gct-login-entrance-card-v4 3s ease-out 0.45s both;
+      }
+      .gct-login-page--signin .login-footer {
+        animation: gct-login-entrance-card-v4 2.5s ease-out 0.8s both;
+      }
+    }
+
+    /* Reduced-motion users receive a brief opacity-only entrance.
+       The stronger slide animations remain opt-in via OS motion preferences. */
+    @keyframes gct-login-entrance-fade-v4 {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .gct-login-page--signin .brand-header,
+      .gct-login-page--signin .brand-copy,
+      .gct-login-page--signin .login-card,
+      .gct-login-page--signin .login-footer {
+        animation-name: gct-login-entrance-fade-v4 !important;
+        animation-duration: 350ms !important;
+        animation-delay: 0ms !important;
+        animation-timing-function: ease-out !important;
+        animation-iteration-count: 1 !important;
+        animation-fill-mode: both !important;
+        transform: none;
+      }
+    }
+  </style>
 
 </head>
 
 <body>
-  <main class="gct-login-page">
+  <main class="gct-login-page gct-login-page--signin">
     <section
       class="gct-brand-panel"
       aria-label="GCT Transport Services information"
@@ -59,28 +116,8 @@
             <p>Sign in to continue to the GCT fleet operations platform.</p>
           </div>
 
-          @if ($errors->any())
-            <div class="login-alert" role="alert">
-              <i class="fa-solid fa-circle-exclamation"></i>
-              <div>
-                <strong>Unable to sign in</strong>
-                <span>{{ $errors->first() }}</span>
-              </div>
-            </div>
-          @endif
-
           @if (session('status'))
-            <div class="login-alert login-alert-success" role="status">
-              <i class="fa-solid fa-circle-check"></i>
-              <span>{{ session('status') }}</span>
-            </div>
-          @endif
-
-          @if (session('error'))
-            <div class="login-alert" role="alert">
-              <i class="fa-solid fa-circle-exclamation"></i>
-              <span>{{ session('error') }}</span>
-            </div>
+            <p class="login-alert login-alert-success" role="status"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>{{ session('status') }}</span></p>
           @endif
 
           @if(session('login_lockout_seconds'))
@@ -108,9 +145,9 @@
                   aria-invalid="{{ $errors->has('email') ? 'true' : 'false' }}"
                 >
               </div>
-              @error('email')
-                <span class="field-error">{{ $message }}</span>
-              @enderror
+              @if ($errors->has('email') || session('error') || ($errors->any() && !$errors->has('password')))
+                <span class="field-error" id="loginEmailError" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>{{ $errors->has('email') ? $errors->first('email') : (session('error') ?: $errors->first()) }}</span></span>
+              @endif
             </div>
 
             <div class="form-group">
@@ -136,9 +173,9 @@
                   <i class="fa-regular fa-eye" id="passwordIcon" aria-hidden="true"></i>
                 </button>
               </div>
-              @error('password')
-                <span class="field-error">{{ $message }}</span>
-              @enderror
+              @if ($errors->has('password'))
+                <span class="field-error" id="loginPasswordError" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>{{ $errors->first('password') }}</span></span>
+              @endif
             </div>
 
             <div class="login-options">
@@ -178,7 +215,21 @@
             </svg>
             Continue with Google
           </a>
-          <p class="auth-switch">New employee? <a href="{{ route('register') }}">Sign Up</a></p>
+          @php
+            $desktopInstallerUrl = trim((string) config('services.desktop.installer_url', ''));
+            $desktopDownloadReady = filter_var($desktopInstallerUrl, FILTER_VALIDATE_URL)
+                && parse_url($desktopInstallerUrl, PHP_URL_SCHEME) === 'https'
+                && preg_match('/\\.(exe|msi)(?:$|[?#])/i', $desktopInstallerUrl);
+          @endphp
+          <div class="auth-switch auth-switch--install">
+            <span>New employee? <a href="{{ route('register') }}">Sign Up</a></span>
+            @if($desktopDownloadReady)
+              <button class="pwa-install-link" type="button" id="fromsDesktopDownloadButton" aria-haspopup="dialog" aria-controls="fromsDesktopDownloadHelp"><i class="fa-solid fa-download" aria-hidden="true"></i> Download for Windows</button>
+              <button class="pwa-install-link" type="button" id="fromsDesktopDownloadAgain" hidden><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Download again</button>
+            @endif
+          </div>
+
+          <nav class="auth-legal-links" aria-label="Legal information"><a data-legal-modal="Privacy Notice" href="{{ route('legal.privacy') }}">Privacy Notice</a><span aria-hidden="true">·</span><a data-legal-modal="Terms of Use" href="{{ route('legal.terms') }}">Terms of Use</a></nav>
 
           <div class="trust-divider" aria-hidden="true">
             <span></span>
@@ -239,6 +290,34 @@
         </button>
       </div>
     </div>
+  @endif
+
+  @if($desktopDownloadReady)
+    <dialog id="fromsDesktopDownloadHelp" class="pwa-install-dialog" aria-labelledby="fromsDownloadTitle" aria-describedby="fromsDownloadInstructions">
+      <div class="pwa-install-dialog-heading">
+        <span class="pwa-install-dialog-eyebrow"><i class="fa-solid fa-desktop" aria-hidden="true"></i> Windows Desktop</span>
+        <button type="button" class="pwa-install-dialog-close" data-desktop-dialog-close aria-label="Close download information"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+      <div class="pwa-install-app-identity">
+        <span class="pwa-install-app-icon"><img src="{{ asset('img/gct_logo.png') }}" alt="" width="56" height="56"></span>
+        <div>
+          <h2 id="fromsDownloadTitle">Get FROMS Desktop</h2>
+          <p>GCT Transport Services · Windows application</p>
+        </div>
+      </div>
+      <p class="pwa-install-lead" id="fromsDownloadInstructions">Download the FROMS Desktop installer for Windows. It connects securely to the same live GCT Systems website and accounts.</p>
+      <div class="pwa-install-benefits" aria-label="Desktop application details">
+        <div><i class="fa-solid fa-laptop" aria-hidden="true"></i><span>Windows desktop application powered by Tauri</span></div>
+        <div><i class="fa-solid fa-cloud" aria-hidden="true"></i><span>Requires internet access to the existing GCT system</span></div>
+        <div><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Use your existing GCT account and permissions</span></div>
+      </div>
+      <p class="pwa-install-status" id="fromsDownloadStatus" role="status" aria-live="polite"></p>
+      <div class="pwa-install-actions">
+        <button type="button" class="pwa-install-dialog-secondary" data-desktop-dialog-close>Not now</button>
+        <a id="fromsDesktopInstallerLink" class="pwa-install-dialog-primary" href="{{ $desktopInstallerUrl }}" rel="noopener noreferrer"><i class="fa-solid fa-download" aria-hidden="true"></i> Download installer</a>
+      </div>
+      <p class="pwa-install-note">After downloading, open the installer on Windows. Your browser cannot verify when installation finishes.</p>
+    </dialog>
   @endif
 
   <script>

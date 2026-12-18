@@ -53,6 +53,18 @@ const showLoader = () => {
     }
 
     const loader = ensureLoader();
+    // Snapshot the visible theme before partial navigation can replace the
+    // page scope. Keep the cover dark for the entire transition.
+    const darkEnabledOnPage = document.body.dataset.gctOperationPage === '1'
+        || document.body.dataset.gctMaintenancePage === '1'
+        || document.body.dataset.gctWarehousePage === '1'
+        || document.body.dataset.gctPurchasePage === '1'
+        || document.body.dataset.gctAdminPage === '1'
+        || document.querySelector('.account-page') !== null;
+    loader.dataset.gctLoaderTheme = document.documentElement.dataset.gctTheme === 'dark'
+        && darkEnabledOnPage
+        ? 'dark'
+        : 'light';
     syncLoaderOffset();
     loaderShownAt = performance.now();
     loader.classList.remove('is-hiding');
@@ -158,6 +170,34 @@ const normalizeSidebarActiveState = () => {
         link.classList.toggle('active', sameDestination);
     });
 };
+
+// Compatible sidebar destinations use partial navigation and keep the shell
+// mounted; legacy or explicitly excluded destinations still perform full loads.
+// In either case the loader is positioned over main content, not the sidebar.
+const isFullPageNavigationLink = (event) => {
+    if (event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+    const link = event.target.closest?.('a[href]');
+    if (!link || link.hasAttribute('download') || link.hasAttribute('data-no-page-loader')
+        || link.hasAttribute('data-confirm-action') || link.closest('form')
+        || link.getAttribute('role') === 'button') return false;
+    const target = (link.getAttribute('target') || '').toLowerCase();
+    if (target && target !== '_self') return false;
+    const href = link.getAttribute('href')?.trim();
+    if (!href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) return false;
+    let url;
+    try { url = new URL(href, window.location.href); } catch { return false; }
+    if (url.origin !== window.location.origin) return false;
+    if (url.href === window.location.href) return false;
+    return Boolean(link.hasAttribute('data-no-partial-navigation')
+        || url.pathname === '/operation/trip-schedule'
+        || (link.closest('#appSidebar')
+            && document.querySelector('meta[name="gct-partial-navigation"]')?.content !== 'enabled'));
+};
+
+document.addEventListener('click', (event) => {
+    if (isFullPageNavigationLink(event)) showLoader();
+}, { capture: true });
 
 window.addEventListener('gct:navigation-before', () => {
     navigationSequence += 1;

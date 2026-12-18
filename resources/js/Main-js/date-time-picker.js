@@ -185,8 +185,32 @@ class GctDateTimePicker {
         this.activeInput = input;
         this.activeTrigger = trigger;
 
+        // Filter / Sort calendars stay inside their top-layer toolbar.
+        // PMS calendars mount directly on body, outside the blurred modal:
+        // the backdrop-filter creates a containing block that offsets a
+        // position:fixed calendar when it is mounted inside the overlay.
+        const toolbarPopover = input.closest('.gct-table-tool-popover');
+        const pmsDialog = input.dataset.pickerPlacement === 'below'
+            ? input.closest('.pms-monitor-dialog')
+            : null;
+        this.popover.classList.toggle('gct-picker-pms-compact', Boolean(pmsDialog));
+        const portalTarget = toolbarPopover || document.body;
+        if (this.popover.parentElement !== portalTarget) {
+            portalTarget.appendChild(this.popover);
+        }
+
         if (input.type === 'date') {
             this.prepareDateState(input.value);
+            // PMS completion dates cannot be in the future. When a new month
+            // has just started, show the previous month so past selectable
+            // dates are visible instead of a grid of disabled future days.
+            if (input.dataset.pickerPlacement === 'below'
+                && !input.value && input.max
+                && this.viewDate.getFullYear() === new Date().getFullYear()
+                && this.viewDate.getMonth() === new Date().getMonth()
+                && new Date().getDate() <= 7) {
+                this.viewDate.setMonth(this.viewDate.getMonth() - 1);
+            }
             this.renderCalendar(false);
         } else if (input.type === 'time') {
             this.prepareTimeState(input.value);
@@ -198,7 +222,24 @@ class GctDateTimePicker {
             this.renderDateTimePicker();
         }
 
+        // This picker instance is reused across pages. Remove the native
+        // popover attribute outside a top-layer Filter; otherwise the user
+        // agent hides it on later ordinary modal/date-field opens.
+        const inTopLayerFilter = toolbarPopover?.matches(':popover-open')
+            && typeof this.popover.showPopover === 'function';
+        if (!inTopLayerFilter) {
+            this.popover.removeAttribute('popover');
+        }
         this.popover.hidden = false;
+        if (inTopLayerFilter) {
+            this.popover.setAttribute('popover', 'manual');
+            try {
+                this.popover.showPopover();
+            } catch {
+                this.popover.removeAttribute('popover');
+                // Keep the normal positioned calendar available.
+            }
+        }
         this.positionPopover();
         trigger.setAttribute('aria-expanded', 'true');
     }
@@ -208,6 +249,10 @@ class GctDateTimePicker {
             this.activeTrigger.setAttribute('aria-expanded', 'false');
         }
 
+        if (this.popover.matches?.(':popover-open')) {
+            this.popover.hidePopover();
+        }
+        this.popover.removeAttribute('popover');
         this.popover.hidden = true;
         this.popover.innerHTML = '';
         this.activeInput = null;
@@ -535,12 +580,42 @@ class GctDateTimePicker {
         let left = Math.min(Math.max(rect.left, margin), maxLeft);
         let top = rect.bottom + 8;
 
-        if (top + this.popover.offsetHeight > window.innerHeight - margin) {
-            top = Math.max(margin, rect.top - this.popover.offsetHeight - 8);
+        if (this.activeInput?.dataset.pickerPlacement === 'below'
+            && this.popover.classList.contains('gct-picker-pms-compact')) {
+            // Compact PMS calendar uses viewport coordinates (body portal).
+            // Flip above the field if it cannot fit below, keeping the full
+            // month visible whenever either side has sufficient room.
+            this.popover.style.position = 'fixed';
+            this.popover.style.maxHeight = '';
+            this.popover.style.overflowY = '';
+            this.popover.style.zIndex = '';
+            const calendarHeight = this.popover.scrollHeight;
+            const spaceBelow = window.innerHeight - rect.bottom - margin - 8;
+            const spaceAbove = rect.top - margin - 8;
+            const showAbove = calendarHeight > spaceBelow && spaceAbove > spaceBelow;
+            const available = Math.max(120, showAbove ? spaceAbove : spaceBelow);
+            top = showAbove
+                ? rect.top - Math.min(calendarHeight, available) - 8
+                : rect.bottom + 8;
+            top = Math.max(margin, Math.min(top, window.innerHeight - margin - Math.min(calendarHeight, available)));
+            if (calendarHeight > available) {
+                this.popover.style.maxHeight = `${available}px`;
+                this.popover.style.overflowY = 'auto';
+            }
+            this.popover.style.left = `${left}px`;
+            this.popover.style.top = `${top}px`;
+        } else {
+            this.popover.style.position = 'fixed';
+            this.popover.style.left = `${left}px`;
+            this.popover.style.top = `${top}px`;
+            this.popover.style.maxHeight = '';
+            this.popover.style.overflowY = '';
+            this.popover.style.zIndex = '';
+            if (top + this.popover.offsetHeight > window.innerHeight - margin) {
+                top = Math.max(margin, rect.top - this.popover.offsetHeight - 8);
+                this.popover.style.top = `${top}px`;
+            }
         }
-
-        this.popover.style.left = `${left}px`;
-        this.popover.style.top = `${top}px`;
     }
 
     bindGlobalEvents() {

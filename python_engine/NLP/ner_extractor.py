@@ -7,6 +7,7 @@ are added only when ``en_core_web_sm`` is actually installed.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Iterable
 
@@ -22,6 +23,10 @@ _SPACY_LOCK = Lock()
 
 def _get_spacy_model():
     global _NLP, _SPACY_READY, _SPACY_ATTEMPTED
+    # Rule-based extraction is the low-memory default; spaCy enrichment is
+    # explicitly opt-in because its language model can exceed free-tier RAM.
+    if os.getenv("GCT_ENABLE_SPACY_NLP", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+        return None
     if _SPACY_ATTEMPTED:
         return _NLP
     with _SPACY_LOCK:
@@ -139,7 +144,7 @@ def _event_entities(text: str) -> list[dict[str, str]]:
     return events
 
 
-def extract_entities(text: str | None) -> dict[str, object]:
+def extract_entities(text: str | None, *, use_spacy: bool = True) -> dict[str, object]:
     """Extract operational entities from free text.
 
     Returned keys are stable so downstream severity/analytics code can depend
@@ -169,7 +174,7 @@ def extract_entities(text: str | None) -> dict[str, object]:
     organizations: list[str] = []
     source = "domain_rules"
 
-    nlp = _get_spacy_model()
+    nlp = _get_spacy_model() if use_spacy else None
     if nlp is not None:
         try:
             doc = nlp(text)

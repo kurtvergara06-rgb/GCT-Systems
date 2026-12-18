@@ -54,15 +54,15 @@
 
                 </div>
 
-                <div class="table-wrap availability-table-wrap">
+                <div class="table-wrap availability-table-wrap gct-responsive-records gct-sticky-actions" role="region" tabindex="0" aria-label="Bus availability records">
                     <table class="bus-table availability-table">
                         <thead>
                             <tr>
-                                <th>Bus ID (Plate Number)</th>
-                                <th>Model</th>
-                                <th>Current Status</th>
-                                <th>Next / Active Assignment</th>
-                                <th class="availability-actions-header">Actions</th>
+                                <th scope="col">Bus ID (Plate Number)</th>
+                                <th scope="col">Model</th>
+                                <th scope="col">Current Status</th>
+                                <th scope="col">Next / Active Assignment</th>
+                                <th scope="col" class="availability-actions-header">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -72,7 +72,7 @@
                                     <td>
                                         <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                                             <x-ui.id-badge :value="$bus->bus_no" />
-                                            <span style="font-size: 12px; font-weight: 600; color: #475569;">({{ $bus->plate_no ?: 'Plate not recorded' }})</span>
+                                            <span style="font-size: 12px; font-weight: 600; color: var(--gct-screen-muted, #475569);">({{ $bus->plate_no ?: 'Plate not recorded' }})</span>
                                         </div>
                                     </td>
                                     <td><strong>{{ $bus->bus_model ?: '—' }}</strong></td>
@@ -116,8 +116,7 @@
                 </div>
 
                 <div class="table-footer availability-footer">
-                    <span>Showing {{ $buses->firstItem() ?? 0 }} to {{ $buses->lastItem() ?? 0 }} of {{ $buses->total() }} buses</span>
-                    {{ $buses->links() }}
+                    <span>Showing all {{ $buses->count() }} matching buses</span>
                 </div>
             </section>
             <p class="availability-note">A future assignment does not make a bus unavailable now. Availability reflects recorded bus status, unresolved Maintenance Job Orders and trip status, not live GPS position.</p>

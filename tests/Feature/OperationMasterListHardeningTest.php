@@ -24,6 +24,31 @@ class OperationMasterListHardeningTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_assignment_breakdown_oic_response_lookup_is_batched(): void
+    {
+        $controller = file_get_contents(app_path('Http/Controllers/Operation/TripAssignmentController.php'));
+        $view = file_get_contents(resource_path('views/Operation/Scheduling_And_Dispatch/driver-bus-assignment.blade.php'));
+
+        $this->assertStringContainsString("'responses as has_oic_response'", $controller);
+        $this->assertStringContainsString("->where('notes', '!=', 'Incident reported by driver.')", $controller);
+        $this->assertStringContainsString('(bool) $slotBreakdown->has_oic_response', $view);
+        $this->assertStringNotContainsString('$slotBreakdown->responses()->where(', $view);
+        $this->assertStringContainsString('slotBreakdown->status', $view);
+    }
+
+    public function test_driver_master_identity_locks_are_batched_before_rendering(): void
+    {
+        $controller = file_get_contents(app_path('Http/Controllers/Operation/PersonnelController.php'));
+        $view = file_get_contents(resource_path('views/Operation/Personnel Management/driver_master_list.blade.php'));
+
+        $this->assertStringContainsString('->withExists(\'attendances\')', $controller);
+        $this->assertStringContainsString('$identityLockedDriverIds =', $controller);
+        $this->assertStringContainsString('->distinct()', $controller);
+        $this->assertStringContainsString('$driver->identity_locked =', $controller);
+        $this->assertStringContainsString("'identity_locked' => \$driver->identity_locked", $view);
+        $this->assertStringNotContainsString("TripAssignment::query()->where('driver_id', \$driver->driver_id)->exists()", $view);
+    }
+
     public function test_operation_edit_permission_protects_all_master_list_mutations_and_ui(): void
     {
         $staff = $this->operationUser('staff');
@@ -90,7 +115,7 @@ class OperationMasterListHardeningTest extends TestCase
             ->put(route('operation.routes.update', $route), [])
             ->assertForbidden();
         $this->actingAs($staff)
-            ->delete(route('operation.routes.destroy', $route))
+            ->patch(route('operation.routes.status', $route), ['status' => 'Inactive'])
             ->assertForbidden();
 
         $this->assertDatabaseHas('shuttle_routes', ['id' => $route->id]);
@@ -113,7 +138,11 @@ class OperationMasterListHardeningTest extends TestCase
                 route('operation.personnel.drivers.update', $driver),
                 $this->driverPayload('D-CHANGED', $driver->driver_name)
             )
-            ->assertSessionHasErrors('driver_id');
+            ->assertRedirect();
+
+        // Driver identifiers are now preserved on edit by the server, even if
+        // a client submits a replacement ID. No historical links may change.
+        $this->assertSame('D-001', $driver->fresh()->driver_id);
 
         $mechanic = $this->mechanic();
         MechanicAttendance::create([
@@ -123,16 +152,64 @@ class OperationMasterListHardeningTest extends TestCase
             'status' => 'Present',
         ]);
 
-        $this->actingAs($user)
-            ->from(route('operation.personnel.mechanics'))
+        $maintenance = User::factory()->create([
+            'department' => 'Maintenance',
+            'role' => 'head',
+            'status' => 'Active',
+            'must_change_password' => false,
+            'onboarding_completed' => true,
+        ]);
+        $this->actingAs($maintenance)
+            ->from(route('maintenance.personnel.mechanics'))
             ->put(
-                route('operation.personnel.mechanics.update', $mechanic),
+                route('maintenance.personnel.mechanics.update', $mechanic),
                 $this->mechanicPayload('M-CHANGED', $mechanic->mechanic_name)
             )
             ->assertSessionHasErrors('mechanic_id');
 
         $this->assertSame('D-001', $driver->fresh()->driver_id);
         $this->assertSame('M-001', $mechanic->fresh()->mechanic_id);
+    }
+
+    public function test_driver_name_can_be_corrected_after_history_without_rewriting_snapshots(): void
+    {
+        $user = $this->operationUser();
+        $driver = $this->driver();
+        $oldName = $driver->driver_name;
+        $attendance = DriverAttendance::create([
+            'driver_id' => $driver->driver_id,
+            'driver_name' => $oldName,
+            'shift' => $driver->shift,
+            'attendance_date' => now()->toDateString(),
+            'status' => 'Present',
+        ]);
+        $bus = $this->bus();
+        $trip = $this->trip(['status' => 'Completed']);
+        $assignment = TripAssignment::create([
+            'trip_schedule_id' => $trip->id,
+            'driver_attendance_id' => $attendance->id,
+            'driver_id' => $driver->driver_id,
+            'driver_name' => $oldName,
+            'bus_id' => $bus->id,
+            'assigned_by' => $user->id,
+        ]);
+
+        $this->actingAs($user)
+            ->put(route('operation.personnel.drivers.update', $driver),
+                $this->driverPayload('D-TAMPERED', 'Corrected Driver Name'))
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('D-001', $driver->fresh()->driver_id);
+        $this->assertSame('Corrected Driver Name', $driver->fresh()->driver_name);
+        $this->assertSame('D-001', $attendance->fresh()->driver_id);
+        $this->assertSame($oldName, $attendance->fresh()->driver_name);
+        $this->assertSame('D-001', $assignment->fresh()->driver_id);
+        $this->assertSame($oldName, $assignment->fresh()->driver_name);
+
+        $script = file_get_contents(resource_path('js/Operation/Attendance/personnel-master-modal.js'));
+        $this->assertStringContainsString('nameInput.readOnly = false', $script);
+        $this->assertStringContainsString('idInput.readOnly = true', $script);
     }
 
     public function test_duplicate_personnel_names_are_rejected_by_validation_and_the_database(): void
@@ -148,9 +225,16 @@ class OperationMasterListHardeningTest extends TestCase
             )
             ->assertSessionHasErrors('driver_name');
 
-        $this->actingAs($user)
+        $maintenance = User::factory()->create([
+            'department' => 'Maintenance',
+            'role' => 'head',
+            'status' => 'Active',
+            'must_change_password' => false,
+            'onboarding_completed' => true,
+        ]);
+        $this->actingAs($maintenance)
             ->post(
-                route('operation.personnel.mechanics.store'),
+                route('maintenance.personnel.mechanics.store'),
                 $this->mechanicPayload('M-002', 'Mechanic One')
             )
             ->assertSessionHasErrors('mechanic_name');
@@ -236,12 +320,58 @@ class OperationMasterListHardeningTest extends TestCase
         $bus = $this->bus();
         $this->jobOrder($bus, $mechanic->mechanic_name);
 
-        $this->actingAs($user)
-            ->from(route('operation.personnel.mechanics'))
-            ->patch(route('operation.personnel.mechanics.deactivate', $mechanic))
+        $maintenance = User::factory()->create([
+            'department' => 'Maintenance',
+            'role' => 'head',
+            'status' => 'Active',
+            'must_change_password' => false,
+            'onboarding_completed' => true,
+        ]);
+        $this->actingAs($maintenance)
+            ->from(route('maintenance.personnel.mechanics'))
+            ->patch(route('maintenance.personnel.mechanics.deactivate', $mechanic))
             ->assertSessionHasErrors('employment_status');
 
         $this->assertSame('Active', $mechanic->fresh()->employment_status);
+    }
+
+    public function test_bus_id_is_immutable_without_history_but_other_details_remain_editable(): void
+    {
+        $user = $this->operationUser();
+        $bus = $this->bus();
+
+        $this->actingAs($user)
+            ->from(route('bus-master-list'))
+            ->put(route('bus-master-list.update', $bus), array_merge(
+                $this->busPayload('BUS-TAMPERED'),
+                ['plate_no' => 'NEW-1234']
+            ))
+            ->assertSessionHasErrors('bus_no');
+
+        $this->assertSame('BUS-001', $bus->fresh()->bus_no);
+        $this->assertSame('ABC-1001', $bus->fresh()->plate_no);
+
+        $this->actingAs($user)
+            ->from(route('bus-master-list'))
+            ->put(route('bus-master-list.update', $bus), array_merge(
+                $this->busPayload('BUS-001'),
+                ['plate_no' => 'NEW-1234', 'bus_model' => 'Corrected Bus Model', 'capacity' => 45]
+            ))
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('BUS-001', $bus->fresh()->bus_no);
+        $this->assertSame('NEW-1234', $bus->fresh()->plate_no);
+        $this->assertSame('Corrected Bus Model', $bus->fresh()->bus_model);
+        $this->assertSame(45, $bus->fresh()->capacity);
+
+        $view = file_get_contents(resource_path('views/Operation/Shuttle_Bus_Management/bus-master-list.blade.php'));
+        $script = file_get_contents(resource_path('js/Operation/Shuttle_Bus_Management/bus-master-list.js'));
+
+        $this->assertMatchesRegularExpression('/id="edit_bus_no"[^>]*readonly[^>]*aria-readonly="true"/s', $view);
+        $this->assertStringContainsString('Bus ID (Body Number) is permanent', $view);
+        $this->assertStringContainsString('editBusNo.readOnly = true;', $script);
+        $this->assertStringNotContainsString("editBusNo.readOnly = button.dataset.busNoLocked === '1'", $script);
     }
 
     public function test_bus_history_blocks_rename_and_delete_and_maintenance_blocks_activation(): void
@@ -566,8 +696,15 @@ class OperationMasterListHardeningTest extends TestCase
             $this->driverPayload('D-REALTIME', 'Realtime Driver')
         )->assertSessionHasNoErrors();
 
-        $this->actingAs($user)->post(
-            route('operation.personnel.mechanics.store'),
+        $maintenance = User::factory()->create([
+            'department' => 'Maintenance',
+            'role' => 'head',
+            'status' => 'Active',
+            'must_change_password' => false,
+            'onboarding_completed' => true,
+        ]);
+        $this->actingAs($maintenance)->post(
+            route('maintenance.personnel.mechanics.store'),
             $this->mechanicPayload('M-REALTIME', 'Realtime Mechanic')
         )->assertSessionHasNoErrors();
 
@@ -662,9 +799,16 @@ class OperationMasterListHardeningTest extends TestCase
         $manual = file_get_contents(app_path('Http/Controllers/Operation/TripAssignmentController.php'));
         $automatic = file_get_contents(app_path('Http/Controllers/Operation/AutoSchedulingController.php'));
 
-        $this->assertStringContainsString("->where('status', '!=', 'Completed')", $manual);
+        $jobOrderModel = file_get_contents(app_path('Models/Maintenance/JobOrder.php'));
+
+        // The single authoritative dispatch-blocking scope excludes completed work
+        // and allows planned PMS until actual work starts.
+        $this->assertStringContainsString("->where('status', '!=', 'Completed')", $jobOrderModel);
+        $this->assertStringContainsString('scopeBlocksDispatch', $jobOrderModel);
+        $this->assertStringContainsString("->whereNotNull('actual_started_at')", $jobOrderModel);
+        $this->assertStringContainsString('->blocksDispatch()', $manual);
         $this->assertStringContainsString('unresolved Maintenance Job Order', $manual);
-        $this->assertStringContainsString("->where('status', '!=', 'Completed')", $automatic);
+        $this->assertStringContainsString('->blocksDispatch()', $automatic);
         $this->assertStringContainsString('unresolved Maintenance Job Order', $automatic);
     }
 
@@ -681,7 +825,7 @@ class OperationMasterListHardeningTest extends TestCase
         $template = file_get_contents(resource_path('views/Operation/Scheduling_And_Dispatch/driver-bus-assignment.blade.php'));
         $this->assertStringNotContainsString('assignment-journey', $template);
         $this->assertStringContainsString("['Cancelled', 'Dispatched', 'Completed']", $template);
-        $this->assertStringContainsString('!$isLocked', $template);
+        $this->assertStringContainsString('! $isLocked', $template);
         $this->assertStringNotContainsString('resource-assign-bus', $template);
         $this->assertStringNotContainsString('resource-assign-driver', $template);
         $this->assertStringNotContainsString("'Night'", $template);
@@ -904,6 +1048,19 @@ class OperationMasterListHardeningTest extends TestCase
             'employment_status' => 'Active',
         ];
     }
+
+
+    public function test_operation_bus_reference_uses_shared_badge_and_modal_centering_covers_trip_and_workflow(): void
+    {
+        $busList = file_get_contents(resource_path('views/Operation/Shuttle_Bus_Management/bus-master-list.blade.php'));
+        $sharedCss = file_get_contents(resource_path('css/Operation/operation-action-buttons.css'));
+
+        $this->assertStringContainsString('<x-ui.id-badge', $busList);
+        $this->assertStringContainsString('class="bus-id-text"', $busList);
+        $this->assertStringContainsString('.trip-modal-overlay > .trip-modal', $sharedCss);
+        $this->assertStringContainsString('.inc-workflow-overlay > .inc-workflow-dialog', $sharedCss);
+    }
+
 
     private function busPayload(string $busNo, string $status = 'Active'): array
     {

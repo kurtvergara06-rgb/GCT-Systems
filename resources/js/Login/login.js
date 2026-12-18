@@ -1,3 +1,4 @@
+import '../Main-js/desktop-runtime.js';
 document.addEventListener('DOMContentLoaded', () => {
   const emailInput = document.getElementById('loginEmail');
   const passwordInput = document.getElementById('loginPassword');
@@ -52,11 +53,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const formGroup = input.closest('.form-group');
     const inputBox = input.closest('.input-box');
-    const clientError = formGroup?.querySelector('[data-client-error]');
+    const clientError = formGroup?.querySelectorAll('.field-error');
 
     inputBox?.classList.remove('input-error');
     input.removeAttribute('aria-invalid');
-    clientError?.remove();
+    clientError?.forEach((element) => element.remove());
   };
 
   const setFieldError = (input, message) => {
@@ -79,7 +80,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const error = document.createElement('span');
     error.className = 'field-error';
     error.dataset.clientError = 'true';
-    error.innerHTML = `<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>${message}</span>`;
+    error.setAttribute('role', 'alert');
+    const icon = document.createElement('i');
+    icon.className = 'fa-solid fa-circle-exclamation';
+    icon.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = message;
+    error.append(icon, text);
     formGroup.appendChild(error);
   };
 
@@ -147,5 +154,54 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => {
       loginButton.disabled = true;
     }, 20);
+  });
+});
+
+/* Desktop installer flow: no PWA shortcuts or native install prompts.
+   Browsers cannot detect completion of an external Windows installation. */
+document.addEventListener('DOMContentLoaded', () => {
+  const button = document.getElementById('fromsDesktopDownloadButton');
+  const retryButton = document.getElementById('fromsDesktopDownloadAgain');
+  const dialog = document.getElementById('fromsDesktopDownloadHelp');
+  const link = document.getElementById('fromsDesktopInstallerLink');
+  const status = document.getElementById('fromsDownloadStatus');
+  if (!button || !retryButton || !dialog || !link || !status) return;
+
+  const key = 'froms-desktop-installer-requested-v1';
+  let downloadRequested = false;
+  try {
+    downloadRequested = window.localStorage.getItem(key) === 'yes';
+  } catch {
+    // Storage may be disabled; downloading must remain available.
+  }
+
+  const updateVisibility = () => {
+    button.hidden = downloadRequested;
+    retryButton.hidden = !downloadRequested;
+  };
+  updateVisibility();
+
+  const openGuide = () => {
+    status.textContent = '';
+    dialog.showModal();
+  };
+
+  button.addEventListener('click', openGuide);
+  retryButton.addEventListener('click', openGuide);
+
+  dialog.querySelectorAll('[data-desktop-dialog-close]').forEach((closeButton) => {
+    closeButton.addEventListener('click', () => dialog.close());
+  });
+
+  link.addEventListener('click', () => {
+    // This tracks intent to download, NOT OS installation or download completion.
+    downloadRequested = true;
+    try {
+      window.localStorage.setItem(key, 'yes');
+    } catch {
+      // Do not block the download if storage is unavailable.
+    }
+    updateVisibility();
+    dialog.close();
   });
 });

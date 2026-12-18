@@ -42,13 +42,6 @@
             title="Headway & Schedule Recovery Simulation"
             description="Comparison of projected trip delay with vs without prescriptive dispatch staggering."
         >
-            <x-slot:headerActions>
-                <span class="ft-telemetry-badge">
-                    <i class="fa-solid fa-clock-rotate-left"></i>
-                    <span>-24 mins peak savings</span>
-                </span>
-            </x-slot:headerActions>
-
             <div class="prescriptive-chart-legend" aria-hidden="true">
                 <span class="chart-legend-item">
                     <span class="chart-legend-indicator delay"></span>
@@ -177,7 +170,7 @@
             <div class="gov-card">
                 <div class="gov-card__icon blue"><i class="fa-solid fa-clock"></i></div>
                 <div>
-                    <h4>Driver Shift Limits Compliance</h4>
+                    <h4>Driver Duty Time Compliance</h4>
                     <p>Schedule staggering honors the DOLE and LTFRB 8-hour maximum continuous driving regulations without triggering overtime penalties.</p>
                 </div>
             </div>

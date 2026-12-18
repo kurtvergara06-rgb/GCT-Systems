@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Operation\AutoSchedulingController;
 use App\Http\Controllers\Operation\BusAvailabilityController;
+use App\Http\Controllers\Operation\PersonnelController;
+use App\Http\Controllers\Operation\BatchAttendanceController;
 use App\Http\Controllers\Operation\BusController;
 use App\Http\Controllers\Operation\ClientMasterListController;
 use App\Http\Controllers\Operation\ClientTripTimeController;
@@ -67,17 +69,43 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
 
     Route::redirect('/attendance', '/driver-attendance')->name('attendance');
 
+    // Restore the existing Driver and legacy Mechanic Master List URLs.
+    // Mechanic writes are additionally guarded by the controller's Maintenance
+    // ownership check; Operation can only inspect its legacy list.
+    Route::controller(PersonnelController::class)->prefix('operation/personnel')->group(function () {
+        Route::get('/drivers', 'drivers')->middleware('system.permission:operation,view')->name('operation.personnel.drivers');
+        Route::post('/drivers', 'storeDriver')->middleware('system.permission:operation,edit')->name('operation.personnel.drivers.store');
+        Route::put('/drivers/{driver}', 'updateDriver')->middleware('system.permission:operation,edit')->name('operation.personnel.drivers.update');
+        Route::patch('/drivers/{driver}/deactivate', 'deactivateDriver')->middleware('system.permission:operation,edit')->name('operation.personnel.drivers.deactivate');
+
+        Route::get('/mechanics', 'mechanics')->middleware('system.permission:operation,view')->name('operation.personnel.mechanics');
+        Route::post('/mechanics', 'storeMechanic')->middleware('system.permission:operation,edit')->name('operation.personnel.mechanics.store');
+        Route::put('/mechanics/{mechanic}', 'updateMechanic')->middleware('system.permission:operation,edit')->name('operation.personnel.mechanics.update');
+        Route::patch('/mechanics/{mechanic}/deactivate', 'deactivateMechanic')->middleware('system.permission:operation,edit')->name('operation.personnel.mechanics.deactivate');
+        Route::patch('/mechanics/{mechanic}/activate', 'activateMechanic')->middleware('system.permission:operation,edit')->name('operation.personnel.mechanics.activate');
+    });
+
+
     Route::get('/operation/routes', [RouteController::class, 'index'])->middleware('system.permission:operation,view')->name('operation.routes');
     Route::post('/operation/routes', [RouteController::class, 'store'])->middleware('system.permission:operation,edit')->name('operation.routes.store');
     Route::put('/operation/routes/{shuttleRoute}', [RouteController::class, 'update'])->middleware('system.permission:operation,edit')->name('operation.routes.update');
-    Route::delete('/operation/routes/{shuttleRoute}', [RouteController::class, 'destroy'])->middleware('system.permission:operation,edit')->name('operation.routes.destroy');
+    Route::patch('/operation/routes/{shuttleRoute}/status', [RouteController::class, 'updateStatus'])->middleware('system.permission:operation,edit')->name('operation.routes.status');
     Route::get('/operation/routes/location-search', [RouteController::class, 'searchLocations'])->middleware(['system.permission:operation,view', 'throttle:60,1'])->name('operation.routes.location-search');
     Route::get('/operation/routes/reverse-location', [RouteController::class, 'reverseLocation'])->middleware(['system.permission:operation,view', 'throttle:60,1'])->name('operation.routes.reverse-location');
     Route::post('/operation/routes/calculate', [RouteController::class, 'calculateRoute'])->middleware(['system.permission:operation,view', 'throttle:60,1'])->name('operation.routes.calculate');
 
+    Route::get('/operation/clients', [ClientMasterListController::class, 'index'])
+        ->middleware('system.permission:operation,view')
+        ->name('operation.clients.index');
     Route::post('/operation/clients', [ClientMasterListController::class, 'store'])
         ->middleware('system.permission:operation,edit')
         ->name('operation.clients.store');
+    Route::put('/operation/clients/{operationClient}', [ClientMasterListController::class, 'update'])
+        ->middleware('system.permission:operation,edit')
+        ->name('operation.clients.update');
+    Route::post('/operation/clients/{operationClient}/logo', [ClientMasterListController::class, 'updateLogo'])
+        ->middleware('system.permission:operation,edit')
+        ->name('operation.clients.logo');
     Route::patch('/operation/clients/{operationClient}/status', [ClientMasterListController::class, 'updateStatus'])
         ->middleware('system.permission:operation,edit')
         ->name('operation.clients.status');
@@ -87,12 +115,16 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
         ->middleware('system.permission:operation,view')
         ->group(function () {
             Route::get('/', 'index')->name('trip-schedule');
+            Route::get('/available-dates', 'availableDates')->middleware('throttle:60,1')->name('trip-schedule.available-dates');
             Route::post('/', 'store')
                 ->middleware('system.permission:operation,edit')
                 ->name('trip-schedule.store');
             Route::put('/{tripSchedule}', 'update')
                 ->middleware('system.permission:operation,edit')
                 ->name('trip-schedule.update');
+            Route::patch('/{tripSchedule}/cancel', 'cancel')
+                ->middleware(['system.permission:operation,edit', 'system.permission:operation,approve'])
+                ->name('trip-schedule.cancel');
             Route::delete('/{tripSchedule}', 'destroy')
                 ->middleware('system.permission:operation,edit')
                 ->name('trip-schedule.destroy');
@@ -127,6 +159,7 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
         ->middleware('system.permission:operation,view')
         ->group(function () {
             Route::get('/', 'index')->name('driver-bus-assignment');
+            Route::get('/calendar', 'calendar')->middleware('throttle:60,1')->name('driver-bus-assignment.calendar');
             Route::get('/print', 'printSheet')->name('driver-bus-assignment.print');
             Route::get('/availability/{tripSchedule}', 'availability')
                 ->name('driver-bus-assignment.availability');
@@ -146,6 +179,7 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
         ->middleware('system.permission:operation,view')
         ->group(function () {
             Route::get('/', 'index')->name('auto-scheduling');
+            Route::get('/calendar', 'calendar')->name('auto-scheduling.calendar');
             Route::get('/ai/training/status', 'trainingStatus')->name('auto-scheduling.ai.training-status');
             Route::get('/drafts', 'listDrafts')->name('auto-scheduling.drafts.index');
             Route::get('/draft', 'loadDraft')->name('auto-scheduling.draft.load');
@@ -175,6 +209,7 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
         Route::post('/', 'store')->middleware('system.permission:operation,edit')->name('daily-driver-reports.store');
         Route::get('/schedule-lookup', 'scheduleLookup')->middleware('throttle:60,1')->name('daily-driver-reports.schedule-lookup');
         Route::get('/assigned-drivers', 'assignedDrivers')->middleware('throttle:60,1')->name('daily-driver-reports.assigned-drivers');
+        // Keep legacy URLs registered for permission auditing, but controller rejects mutation.
         Route::put('/{dailyDriverReport}', 'update')->middleware('system.permission:operation,edit')->name('daily-driver-reports.update');
         Route::delete('/{dailyDriverReport}', 'destroy')->middleware('system.permission:operation,edit')->name('daily-driver-reports.destroy');
     });
@@ -196,7 +231,46 @@ Route::middleware('role:operation:head,operation:staff,admin:head')->group(funct
     });
 });
 
-Route::middleware(['role:operation:head,operation:staff,maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin'])
+
+/*
+ * Batch attendance: one UI endpoint for driver and mechanic rosters. The
+ * controller validates the requested type and enforces that department's
+ * view/edit permission before fetching or changing any records.
+ */
+Route::middleware('role:operation:head,operation:staff,maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin')
+    ->controller(BatchAttendanceController::class)
+    ->prefix('operation/attendance/batch')
+    ->group(function () {
+        Route::get('/{type}', 'roster')->whereIn('type', ['driver', 'mechanic'])->name('operation.attendance.batch.roster');
+        Route::post('/{type}', 'store')->whereIn('type', ['driver', 'mechanic'])->name('operation.attendance.batch.store');
+    });
+
+/*
+ * Mechanic master records and qualifications are Maintenance-owned. Keep
+ * their original named routes for the Maintenance navigation and modals.
+ */
+Route::middleware('role:maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin')
+    ->controller(BatchAttendanceController::class)
+    ->prefix('maintenance/attendance/batch')
+    ->group(function () {
+        Route::get('/mechanic', 'roster')->defaults('type', 'mechanic')->name('maintenance.attendance.batch.roster');
+        Route::post('/mechanic', 'store')->defaults('type', 'mechanic')->name('maintenance.attendance.batch.store');
+    });
+
+Route::middleware('role:maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin')
+    ->controller(PersonnelController::class)
+    ->prefix('maintenance/personnel/mechanics')
+    ->group(function () {
+        Route::get('/', 'mechanics')->middleware('system.permission:maintenance,view')->name('maintenance.personnel.mechanics');
+        Route::post('/', 'storeMechanic')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.store');
+        Route::put('/{mechanic}', 'updateMechanic')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.update');
+        Route::patch('/{mechanic}/deactivate', 'deactivateMechanic')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.deactivate');
+        Route::patch('/{mechanic}/activate', 'activateMechanic')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.activate');
+        Route::post('/specializations', 'storeMechanicSpecialization')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.specializations.store');
+        Route::delete('/specializations/{specialization}', 'deleteMechanicSpecialization')->middleware('system.permission:maintenance,edit')->name('maintenance.personnel.mechanics.specializations.destroy');
+    });
+
+Route::middleware(['role:maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin'])
     ->controller(MechanicAttendanceController::class)
     ->prefix('mechanic-attendance')
     ->group(function () {
@@ -208,5 +282,5 @@ Route::middleware(['role:operation:head,operation:staff,maintenance:head,mainten
     });
 
 Route::redirect('/available-mechanics', '/mechanic-attendance')
-    ->middleware(['role:operation:head,operation:staff,admin:head', 'system.permission:operation,view'])
+    ->middleware(['role:maintenance:head,maintenance:staff,maintenance:admin,maintenance:maintenance head,maintenance:maintenance staff,maintenance:maintenance admin,admin:head,admin:admin,admin:system admin', 'system.permission:maintenance,view'])
     ->name('available-mechanics');

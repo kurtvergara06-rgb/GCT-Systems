@@ -1183,31 +1183,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-pms-scheduling', '.
        BACKDROP CLOSE
     ========================================================= */
 
-    document.addEventListener(
-        'click',
-        event => {
-
-            const modal =
-                event.target.closest(
-                    '.ui-form-overlay, ' +
-                    '.pms-modal-overlay'
-                );
-
-
-            if (
-                modal &&
-                event.target === modal
-            ) {
-
-                closeModal(
-                    modal
-                );
-
-            }
-
-        }
-    );
-
 
     /* =========================================================
        ESC CLOSE
@@ -1251,3 +1226,125 @@ window.GCTPartialNavigation.registerInitializer('maintenance-pms-scheduling', '.
     updateAddMaintenanceType();
 
 });
+
+/* Searchable bus picker for the bus-level PMS configuration modal. */
+(() => {
+  const root = document.getElementById('pmsConfigModal');
+  if (!root) return;
+  const input = root.querySelector('#monitor-bus-search');
+  const hidden = root.querySelector('#monitor-bus');
+  const list = root.querySelector('#pms-bus-options');
+  const options = [...root.querySelectorAll('.pms-bus-option')];
+  const empty = root.querySelector('.pms-bus-no-results');
+  if (!input || !hidden || !list) return;
+
+  const picker = input.closest('.pms-bus-picker');
+  const positionList = () => {
+    if (list.hidden || !input.isConnected) return;
+    const rect = input.getBoundingClientRect();
+    const viewWidth = window.visualViewport?.width || window.innerWidth;
+    const viewHeight = window.visualViewport?.height || window.innerHeight;
+    const margin = 10;
+    const width = Math.min(Math.max(rect.width, 180), Math.max(100, viewWidth - margin * 2));
+    const below = viewHeight - rect.bottom - margin - 5;
+    const aboveRoom = rect.top - margin - 5;
+    const above = below < 164 && aboveRoom > below;
+    Object.assign(list.style, {
+      position: 'fixed',
+      left: Math.max(margin, Math.min(rect.left, viewWidth - width - margin)) + 'px',
+      right: 'auto', width: width + 'px',
+      top: above ? 'auto' : rect.bottom + 5 + 'px',
+      bottom: above ? viewHeight - rect.top + 5 + 'px' : 'auto',
+      maxHeight: Math.min(240, Math.max(64, above ? aboveRoom : below)) + 'px',
+      zIndex: '120500',
+    });
+  };
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    window.removeEventListener('resize', positionList);
+    window.removeEventListener('scroll', positionList, true);
+    window.visualViewport?.removeEventListener('resize', positionList);
+    window.visualViewport?.removeEventListener('scroll', positionList);
+    if (picker && list.parentElement === document.body) picker.appendChild(list);
+    list.removeAttribute('style');
+  };
+  const show = () => {
+    if (list.parentElement !== document.body) document.body.appendChild(list);
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    positionList();
+    window.addEventListener('resize', positionList);
+    window.addEventListener('scroll', positionList, true);
+    window.visualViewport?.addEventListener('resize', positionList);
+    window.visualViewport?.addEventListener('scroll', positionList);
+  };
+  const filter = () => {
+    const search = input.value.trim().toLowerCase();
+    let visible = 0;
+    options.forEach(option => {
+      const matches = option.dataset.busLabel.toLowerCase().includes(search);
+      option.hidden = !matches;
+      if (matches) visible++;
+    });
+    if (empty) empty.hidden = visible !== 0;
+    if (list.hidden) show();
+    else positionList();
+  };
+  let suppressFocusOpen = false;
+  const focusInputWithoutOpening = () => {
+    suppressFocusOpen = true;
+    input.focus({ preventScroll: true });
+    suppressFocusOpen = false;
+    close();
+  };
+  const setSelected = (option) => {
+    hidden.value = option.dataset.busId;
+    input.value = option.dataset.busLabel;
+    input.setCustomValidity('');
+    close();
+    focusInputWithoutOpening();
+  };
+  input.addEventListener('focus', () => {
+    if (!suppressFocusOpen) filter();
+  });
+  input.addEventListener('input', () => { hidden.value = ''; filter(); });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Escape') close();
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.hidden) filter();
+      options.find(option => !option.hidden)?.focus();
+    }
+  });
+  options.forEach((option, index) => {
+    option.addEventListener('click', () => setSelected(option));
+    option.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { close(); focusInputWithoutOpening(); }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const visible = options.filter(item => !item.hidden);
+        const pos = visible.indexOf(option);
+        visible[(pos + (event.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length]?.focus();
+      }
+    });
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!list.hidden && !event.target.closest('.pms-bus-picker') && !list.contains(event.target)) close();
+  });
+  window.addEventListener('gct:navigation-before', close);
+  const form = input.closest('form');
+  form?.addEventListener('submit', event => {
+    if (!hidden.value) {
+      event.preventDefault();
+      input.setCustomValidity('Select a bus from the search results.');
+      input.reportValidity();
+      input.focus();
+      filter();
+    }
+  });
+  if (hidden.value) {
+    const previous = options.find(option => option.dataset.busId === hidden.value);
+    if (previous) input.value = previous.dataset.busLabel;
+  }
+})();

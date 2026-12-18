@@ -1,8 +1,6 @@
 <x-layout.app
     title="FROMS - Roles & Permissions"
     :assets="[
-        'resources/css/Main-styles/main.css',
-        'resources/css/Main-styles/sidebar.css',
         'resources/css/Admin/User_Management/permissions.css',
         'resources/js/Admin/User_Management/permissions.js'
     ]"
@@ -13,7 +11,7 @@
         <main class="main permissions-page">
             <x-layout.topbar
                 title="Roles & Permissions"
-                subtitle="Manage department roles and system access levels"
+                subtitle="Manage department roles, feature access, and employee permissions"
             />
 
             @if(! $permissionsReady)
@@ -30,12 +28,14 @@
                 <section class="access-workspace">
                     <x-admin.role-directory
                         :role-permissions="$rolePermissions"
+                        :role-accounts="$roleAccounts ?? collect()"
                         :selected-role-permission="$selectedRolePermission"
                     />
 
                     @if($selectedRolePermission)
                         <x-admin.role-permission-panel
                             :selected-role-permission="$selectedRolePermission"
+                            :assigned-accounts="($roleAccounts ?? collect())->get($selectedRolePermission->role_key, collect())"
                             :permission-modules="$permissionModules"
                         />
                     @endif

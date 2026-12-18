@@ -3,6 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Events\SystemDataUpdated;
+use App\Services\ActivityLogService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use App\Http\Controllers\Controller;
 use App\Models\Admin\RolePermission;
 use App\Models\Admin\User;
@@ -43,7 +48,18 @@ class AdminUserController extends Controller
 
     public function index(Request $request)
     {
+        $applicationsPage = $request->routeIs('admin.applications');
         $query = User::query();
+
+        // Separate pending registrations from active account administration.
+        if ($applicationsPage) {
+            $query->where('status', $request->query('status') === 'Rejected' ? 'Rejected' : 'Pending');
+        } else {
+            // Account directory is divided into Active and Deactivated views.
+            // Unknown/legacy values default safely to Active.
+            $accountStatus = $request->query('status') === 'Inactive' ? 'Inactive' : 'Active';
+            $query->where('status', $accountStatus);
+        }
 
         if ($request->filled('search')) {
             $search = trim($request->search);
@@ -70,39 +86,44 @@ class AdminUserController extends Controller
             $query->where('role', $request->role);
         }
 
-        if ($request->filled('status') && $request->status !== 'All Status') {
-            $query->where('status', $request->status);
-        }
-
         TableSort::apply($query, $request, ['created_at' => 'created_at', 'name' => 'name', 'email' => 'email', 'department' => 'department', 'role' => 'role', 'status' => 'status'], 'created_at', 'desc');
         $users = $query->paginate(10)->withQueryString();
+        $pendingEmailChanges = DB::table('account_email_changes')
+            ->whereIn('user_id', $users->getCollection()->pluck('id'))
+            ->get()->keyBy('user_id');
 
         $totalUsers = User::count();
         $activeUsers = User::where('status', 'Active')->count();
         $inactiveUsers = User::where('status', 'Inactive')->count();
         $pendingUsers = User::where('status', 'Pending')->count();
+        $rejectedUsers = User::where('status', 'Rejected')->count();
+        $verifiedPendingUsers = User::where('status', 'Pending')->whereNotNull('email_verified_at')->count();
+        $unverifiedPendingUsers = $pendingUsers - $verifiedPendingUsers;
 
         $departments = $this->departments;
         $departmentOptions = $this->departments;
         $roles = $this->roles;
         $statuses = $this->statuses;
 
-        return view('Admin.User_Management.users', compact(
+        return view($applicationsPage
+            ? 'Admin.User_Management.applications'
+            : 'Admin.User_Management.users', compact(
             'users', 'totalUsers', 'activeUsers', 'inactiveUsers', 'pendingUsers',
-            'departments', 'departmentOptions', 'roles', 'statuses'
+            'departments', 'departmentOptions', 'roles', 'statuses',
+            'rejectedUsers', 'verifiedPendingUsers', 'unverifiedPendingUsers', 'pendingEmailChanges'
         ));
     }
 
     public function store(Request $request)
     {
-        if ($request->boolean('_permission_update')) {
-            return $this->updateRolePermissions($request);
-        }
+        // The Add Account UI is permission-gated, but direct POST requests
+        // must enforce the same rule before either action can mutate data.
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => \App\Services\SecurityPolicy::passwordRules(false),
             'department' => ['required', 'string', Rule::in($this->departments)],
             'role' => ['required', 'string', Rule::in(array_keys($this->roles))],
             'status' => ['required', 'string', Rule::in($this->statuses)],
@@ -113,8 +134,9 @@ class AdminUserController extends Controller
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
             'must_change_password' => true,
-            'onboarding_completed' => false,
-            'onboarding_completed_at' => null,
+            'password_changed_at' => now(),
+            'onboarding_completed' => true,
+            'onboarding_completed_at' => now(),
             'department' => $validated['department'],
             'role' => $validated['role'],
             'status' => $validated['status'],
@@ -122,50 +144,67 @@ class AdminUserController extends Controller
 
         return redirect()
             ->route('admin.users')
-            ->with('success', 'User account created successfully. The user must change the temporary password and complete the welcome setup at first login.');
+            ->with('success', 'User account created successfully. The user must change the temporary password at first login.');
     }
 
-    private function updateRolePermissions(Request $request)
+    public function updateRolePermissions(Request $request, RolePermission $rolePermission)
     {
-        $permissionService = app(RolePermissionService::class);
+        // A department-page role check alone is insufficient for writes.
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
 
         $validated = $request->validate([
-            'role_key' => ['required', 'string', 'exists:role_permissions,role_key'],
             'permissions' => ['required', 'array'],
+            'permissions.*' => ['array'],
+            'permissions.*.*' => ['boolean'],
         ]);
 
-        $rolePermission = RolePermission::where('role_key', $validated['role_key'])->firstOrFail();
+        abort_if($rolePermission->role_key === 'admin_head', 403, 'The protected System Admin role cannot be changed.');
+        abort_if(app(RolePermissionService::class)->roleModuleKey($rolePermission) === null, 403);
 
-        if ($rolePermission->role_key === 'admin_head') {
-            return redirect()
-                ->route('admin.roles-permissions')
-                ->with('error', 'System Admin permissions are protected and always have full system access.');
-        }
-
-        if ($permissionService->roleModuleKey($rolePermission) === null) {
-            return redirect()
-                ->route('admin.roles-permissions', ['role' => $rolePermission->role_key])
-                ->with('error', 'This role is not mapped to a valid department module.');
-        }
-
+        $permissionService = app(RolePermissionService::class);
         $normalized = $permissionService->isolatedPermissions(
             $rolePermission,
             $validated['permissions']
         );
 
+        if ($rolePermission->permissions === $normalized) {
+            return redirect()
+                ->route('admin.roles-permissions', ['role' => $rolePermission->role_key])
+                ->with('success', 'No permission changes were needed.');
+        }
+
+        $previous = (array) $rolePermission->permissions;
+        $changes = [];
+        foreach ($normalized as $module => $capabilities) {
+            foreach ($capabilities as $capability => $allowed) {
+                $before = (bool) data_get($previous, $module.'.'.$capability, false);
+                if ($before !== $allowed) {
+                    $changes[] = $module.'.'.$capability.': '.($before ? 'allowed' : 'denied').' → '.($allowed ? 'allowed' : 'denied');
+                }
+            }
+        }
+
         $rolePermission->update([
             'permissions' => $normalized,
-            'updated_by' => Auth::id(),
+            'updated_by' => $request->user()->id,
         ]);
 
-        $roleModuleKey = $permissionService->roleModuleKey($rolePermission);
+        app(ActivityLogService::class)->record(
+            $request->user(),
+            $request,
+            'Updated role permissions',
+            'Updated',
+            'Admin',
+            $rolePermission->role_key,
+            'Changes: '.implode('; ', $changes)
+        );
 
         event(new SystemDataUpdated(
-            ucfirst((string) $roleModuleKey),
+            ucfirst((string) $permissionService->roleModuleKey($rolePermission)),
             'RolePermission',
             'permissions_updated',
             $rolePermission->role_key,
-            $rolePermission->label.' permissions were updated.'
+            $rolePermission->label.' permissions changed by user ID '.$request->user()->id.': '.implode('; ', $changes)
         ));
 
         return redirect()
@@ -175,6 +214,7 @@ class AdminUserController extends Controller
 
     public function update(Request $request, User $user)
     {
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
         if ($this->isProtectedSystemAdmin($user)) {
             return redirect()->route('admin.users')->with('error', 'The protected System Admin account cannot be edited from Account Management.');
         }
@@ -206,19 +246,142 @@ class AdminUserController extends Controller
             return redirect()->route('admin.users')->with('error', 'Verify the employee email before approving this registration.');
         }
 
-        $user->update([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'department' => $validated['department'],
-            'role' => $validated['role'],
-            'status' => $validated['status'],
-        ]);
+        $newEmail = strtolower(trim((string) ($request->input('new_email') ?: $validated['email'])));
+        if (! filter_var($newEmail, FILTER_VALIDATE_EMAIL) || strlen($newEmail) > 255) {
+            return back()->withErrors(['new_email' => 'Enter a valid new email address.']);
+        }
+        if (User::query()->where('email', $newEmail)->whereKeyNot($user->id)->exists()) {
+            return back()->withErrors(['new_email' => 'The new email address is already in use.']);
+        }
+        $emailChanged = strcasecmp($user->email, $newEmail) !== 0;
+        $accessChanged = $user->department !== $validated['department']
+            || $user->role !== $validated['role'];
 
-        return redirect()->route('admin.users')->with('success', 'User account updated successfully.');
+        if ($emailChanged || $accessChanged) {
+            abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
+        }
+
+        // Leave the existing verified email intact until its replacement proves ownership.
+        DB::transaction(function () use ($user, $request, $validated, $newEmail, $emailChanged, $accessChanged) {
+            if ($emailChanged) {
+                $token = Str::random(64);
+                $verifyUrl = URL::temporarySignedRoute(
+                    'account.email-change.verify',
+                    now()->addMinutes(30),
+                    ['id' => $user->id, 'token' => $token]
+                );
+
+                DB::table('account_email_changes')->updateOrInsert(
+                    ['user_id' => $user->id],
+                    [
+                        'new_email' => $newEmail,
+                        'token_hash' => hash('sha256', $token),
+                        'expires_at' => now()->addMinutes(30),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]
+                );
+
+                Mail::send(
+                    'emails.account-email-change',
+                    ['verifyUrl' => $verifyUrl],
+                    static fn ($mail) => $mail->to($newEmail)->subject('Verify your new GCT-Systems email address')
+                );
+            }
+
+            $oldDepartment = $user->department;
+            $oldRole = $user->role;
+            $user->update([
+                'name' => $validated['name'],
+                'department' => $validated['department'],
+                'role' => $validated['role'],
+                'status' => $validated['status'],
+            ]);
+
+            if ($accessChanged) {
+                app(ActivityLogService::class)->record(
+                    $request->user(), $request, 'Changed employee department or role', 'Security',
+                    'Admin', (string) $user->id,
+                    sprintf('Account ID %s: department %s to %s; role %s to %s.',
+                        $user->id, $oldDepartment, $user->department, $oldRole, $user->role)
+                );
+            } elseif ($emailChanged) {
+                app(ActivityLogService::class)->record(
+                    $request->user(), $request, 'Requested employee email change', 'Security',
+                    'Admin', (string) $user->id, 'A new email verification message was requested.'
+                );
+            }
+        });
+
+        return redirect()->route('admin.users')->with('success', $emailChanged
+            ? 'Account changes saved. The new email is pending verification; the existing email remains active until verified.'
+            : 'User account updated successfully.');
+    }
+
+    public function resendEmailChange(Request $request, User $user)
+    {
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
+        abort_if($this->isProtectedSystemAdmin($user), 403);
+
+        DB::transaction(function () use ($user) {
+            $pending = DB::table('account_email_changes')->where('user_id', $user->id)->lockForUpdate()->first();
+            if (! $pending) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'email' => 'There is no pending email change for this account.',
+                ]);
+            }
+            if ($pending->updated_at && now()->diffInSeconds($pending->updated_at, false) > -60) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'email' => 'Wait at least 60 seconds before resending the verification link.',
+                ]);
+            }
+            $this->sendAccountEmailLink($user, $pending->new_email);
+        });
+
+        return redirect()->route('admin.users')->with('success', 'Verification link resent to the pending email address.');
+    }
+
+    public function cancelEmailChange(Request $request, User $user)
+    {
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
+        abort_if($this->isProtectedSystemAdmin($user), 403);
+        DB::table('account_email_changes')->where('user_id', $user->id)->delete();
+        app(ActivityLogService::class)->record(
+            $request->user(), $request, 'Cancelled employee email change',
+            'Security', 'Admin', (string) $user->id,
+            'Pending email change cancelled; verified account email unchanged.'
+        );
+        return redirect()->route('admin.users')->with('success', 'Pending email change cancelled.');
+    }
+
+    private function sendAccountEmailLink(User $user, string $newEmail): void
+    {
+        $token = Str::random(64);
+        $verifyUrl = URL::temporarySignedRoute(
+            'account.email-change.verify',
+            now()->addMinutes(30),
+            ['id' => $user->id, 'token' => $token]
+        );
+        Mail::send(
+                    'emails.account-email-change',
+                    ['verifyUrl' => $verifyUrl],
+                    static fn ($mail) => $mail->to($newEmail)->subject('Verify your new GCT-Systems email address')
+                );
+        DB::table('account_email_changes')->updateOrInsert(
+            ['user_id' => $user->id],
+            [
+                'new_email' => $newEmail,
+                'token_hash' => hash('sha256', $token),
+                'expires_at' => now()->addMinutes(30),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
     }
 
     public function updateStatus(Request $request, User $user)
     {
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
         if ($this->isProtectedSystemAdmin($user)) {
             return redirect()->route('admin.users')->with('error', 'The protected System Admin account must remain Active.');
         }
@@ -266,6 +429,26 @@ class AdminUserController extends Controller
     }
 
 
+    public function reconsiderApplication(Request $request, User $user)
+    {
+        abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
+        abort_unless($user->status === 'Rejected' && ! $this->isProtectedSystemAdmin($user), 404);
+
+        DB::transaction(function () use ($request, $user) {
+            $locked = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->status === 'Rejected' && ! $this->isProtectedSystemAdmin($locked), 409);
+            $locked->update(['status' => 'Pending']);
+            app(ActivityLogService::class)->record(
+                $request->user(), $request, 'Reconsidered rejected employee application',
+                'Updated', 'Admin', (string) $locked->id,
+                'Rejected registration moved back to Pending for administrator review; account not activated.'
+            );
+        });
+
+        return redirect()->route('admin.applications', ['status' => 'Pending'])
+            ->with('success', 'Application returned to Pending review. Approval still requires verified email, department, and role.');
+    }
+
     public function reviewApplication(Request $request, User $user)
     {
         abort_unless($request->user()?->hasSystemPermission('administration', 'full_control'), 403);
@@ -287,13 +470,13 @@ class AdminUserController extends Controller
                 'status' => 'Active',
             ]);
 
-            return redirect()->route('admin.users', ['status' => 'Pending'])
+            return redirect()->route('admin.applications', ['status' => 'Pending'])
                 ->with('success', 'Employee application approved. Department and role have been assigned.');
         }
 
         $user->update(['status' => 'Rejected']);
 
-        return redirect()->route('admin.users', ['status' => 'Pending'])
+        return redirect()->route('admin.applications', ['status' => 'Pending'])
             ->with('success', 'Employee application rejected. Account access remains blocked.');
     }
 
@@ -308,14 +491,18 @@ class AdminUserController extends Controller
         }
 
         $validated = $request->validate([
-            'password' => ['required', 'confirmed', Password::min(8)],
+            'password' => \App\Services\SecurityPolicy::passwordRules(),
         ]);
 
         $user->update([
             'password' => Hash::make($validated['password']),
             'must_change_password' => true,
+            'password_changed_at' => now(),
         ]);
 
+        if (\App\Services\SecurityPolicy::current()['logout_on_password_change']) {
+            \App\Services\SecurityPolicy::revokeOtherSessions((int) $user->id);
+        }
         return redirect()
             ->route('admin.users')
             ->with('success', 'Password reset successfully. The user must change the temporary password at next login.');
@@ -323,6 +510,7 @@ class AdminUserController extends Controller
 
     public function destroy(User $user)
     {
+        abort_unless(auth()->user()?->hasSystemPermission('administration', 'full_control'), 403);
         if ($this->isProtectedSystemAdmin($user)) {
             return redirect()->route('admin.users')->with('error', 'The protected System Admin account cannot be deleted.');
         }

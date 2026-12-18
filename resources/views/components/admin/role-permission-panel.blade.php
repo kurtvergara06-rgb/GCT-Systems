@@ -1,5 +1,6 @@
 @props([
     'selectedRolePermission',
+    'assignedAccounts' => collect(),
     'permissionModules',
 ])
 
@@ -10,9 +11,15 @@
         ? null
         : strtolower(trim((string) $selectedRolePermission->department));
 
+    // Count only the capabilities actually displayed in this selected role's matrix.
+    // Protected System Admin retains the complete system-wide count.
     $visibleModules = collect($permissionModules);
+    $countedModules = $isProtectedRole
+        ? $visibleModules
+        : $visibleModules->only([$roleModuleKey, 'analytics']);
 
-    $enabledCapabilities = $visibleModules
+    // The protected System Admin is granted all capabilities by User::hasSystemPermission().
+    $enabledCapabilities = $countedModules
         ->flatMap(function ($module, $moduleKey) use ($selectedPermissions) {
             return collect($module['capabilities'])->mapWithKeys(
                 fn ($capability, $capabilityKey) => [
@@ -27,8 +34,12 @@
         ->filter()
         ->count();
 
-    $totalCapabilities = $visibleModules
+    $totalCapabilities = $countedModules
         ->sum(fn ($module) => count($module['capabilities']));
+
+    if ($isProtectedRole) {
+        $enabledCapabilities = $totalCapabilities;
+    }
 
     $roleTypeLabel = $isProtectedRole
         ? 'Protected'
@@ -82,17 +93,16 @@
 
     <form
         method="POST"
-        action="{{ route('admin.users.store') }}"
+        action="{{ route('admin.roles-permissions.update', ['rolePermission' => $selectedRolePermission->role_key]) }}"
         id="rolePermissionForm"
         data-confirm-form
         data-confirm-title="Save Role Permissions?"
-        data-confirm-message="Apply these access changes to {{ $selectedRolePermission->label }}?"
+        data-confirm-message="Apply these access changes to {{ $selectedRolePermission->label }}? This will affect {{ $assignedAccounts->count() }} assigned account(s)."
         data-confirm-button="Yes, Save Permissions"
         data-confirm-type="status"
     >
         @csrf
-        <input type="hidden" name="_permission_update" value="1">
-        <input type="hidden" name="role_key" value="{{ $selectedRolePermission->role_key }}">
+        @method('PUT')
 
         <div class="role-capability-strip">
             <div class="capability-item">
@@ -134,7 +144,7 @@
 
                 <div class="permission-edit-banner-copy">
                     <strong>EDIT MODE ACTIVE</strong>
-                    <span>Only {{ $selectedRolePermission->department }} permissions can be saved currently. Other modules are shown for review until cross-module authorization is enabled.</span>
+                    <span>Edit supported permissions for this role. Administration remains protected. Cross-department page access requires matching route authorization.</span>
                 </div>
 
                 <span class="permission-edit-unsaved">
@@ -161,7 +171,7 @@
 
                 <div class="system-admin-module-list">
                     @foreach($visibleModules as $moduleKey => $module)
-                        <article class="system-admin-module-row">
+                        <article class="system-admin-module-row {{ $moduleKey === 'analytics' ? 'analytics-capability-row' : '' }}">
                             <div class="module-access-info">
                                 <div class="module-access-icon {{ $moduleKey }}">
                                     <i class="fa-solid {{ $module['icon'] }}"></i>
@@ -200,25 +210,18 @@
                 <div class="module-access-heading">
                     <div>
                         <span class="section-kicker">Module Permissions</span>
-                        <h2>System-Wide Module Access</h2>
-                        <p>Review all GCT modules. Only the home department is editable in this first UI phase; cross-module access is not enabled yet.</p>
+                        <h2>Department Permissions</h2>
+                        <p>Manage {{ $departmentLabel }} permissions and supported Analytics access. Other departments remain isolated.</p>
                     </div>
                     <span class="access-count-badge">{{ $enabledCapabilities }} of {{ $totalCapabilities }} Allowed</span>
                 </div>
                 <div class="system-admin-module-list">
-                    @foreach($visibleModules->except(['administration']) as $moduleKey => $module)
+                    @foreach($visibleModules->only([$roleModuleKey, 'analytics']) as $moduleKey => $module)
                         @php
                             $isHomeModule = $moduleKey === $roleModuleKey;
                             $capabilities = $module['capabilities'];
-                            // Warehouse approval is shown for design consistency, but it has no
-                            // backend capability yet and must not be submitted as a permission.
-                            if ($moduleKey === 'warehouse') {
-                                $capabilities = array_merge($capabilities, [
-                                    'approve' => ['label' => 'Approve', 'icon' => 'fa-check-double'],
-                                ]);
-                            }
                         @endphp
-                        <article class="system-admin-module-row">
+                        <article class="system-admin-module-row {{ $moduleKey === 'analytics' ? 'analytics-capability-row' : '' }}">
                             <div class="module-access-info">
                                 <div class="module-access-icon {{ $moduleKey }}"><i class="fa-solid {{ $module['icon'] }}"></i></div>
                                 <div>
@@ -230,20 +233,20 @@
                                 @foreach($capabilities as $capabilityKey => $capability)
                                     @php
                                         $supported = array_key_exists($capabilityKey, $module['capabilities']);
-                                        $editable = $isHomeModule && $supported;
-                                        $isAllowed = $editable && (bool) data_get($selectedPermissions, $moduleKey.'.'.$capabilityKey, false);
+                                        $editable = $supported && ($isHomeModule || $moduleKey === 'analytics');
+                                        $isAllowed = $supported && (bool) data_get($selectedPermissions, $moduleKey.'.'.$capabilityKey, false);
                                         $fieldName = "permissions[{$moduleKey}][{$capabilityKey}]";
                                     @endphp
                                     @if($editable)
                                         <label class="protected-capability permission-option matrix-native-toggle {{ $isAllowed ? 'allowed' : 'restricted' }}" data-permission-option>
                                             <input type="hidden" name="{{ $fieldName }}" value="0">
                                             <input type="checkbox" name="{{ $fieldName }}" value="1" @checked($isAllowed) disabled data-permission-input>
-                                            <i class="fa-solid {{ $isAllowed ? 'fa-circle-check' : 'fa-circle-xmark' }} option-state"></i>
+                                            <i class="fa-solid {{ $isAllowed ? 'fa-circle-check' : 'fa-lock' }} option-state"></i>
                                             <span>{{ $capability['label'] }}</span>
-                                            <span class="permission-status-text" hidden>{{ $isAllowed ? 'Allowed' : 'Restricted' }}</span>
+                                            <span class="permission-status-text" hidden>{{ $isAllowed ? 'Allowed' : 'Not granted' }}</span>
                                         </label>
                                     @else
-                                        <span class="protected-capability matrix-native-locked" title="{{ $supported ? 'Cross-module permissions will be enabled after backend authorization is implemented.' : 'Warehouse approval permission has not been implemented yet.' }}">
+                                        <span class="protected-capability matrix-native-locked" title="{{ ! $isHomeModule ? 'Restricted: outside this role’s department.' : 'This capability is not supported.' }}">
                                             <i class="fa-solid fa-lock"></i> {{ $capability['label'] }}
                                         </span>
                                     @endif
@@ -255,14 +258,65 @@
                 <div class="module-restriction-note">
                     <div class="restriction-note-icon"><i class="fa-solid fa-circle-info"></i></div>
                     <div>
-                        <strong>UI preview — no cross-module access granted</strong>
-                        <p>System Admin can review every module here. Only {{ $selectedRolePermission->department }} permissions are currently saved; cross-module access and Warehouse approval require separate backend implementation.</p>
+                        <strong>Department access is isolated</strong>
+                        <p>The selected department and Analytics permissions can be edited. Other department modules remain restricted, including Administration. Effective actions also require matching route and workflow authorization.</p>
                     </div>
                 </div>
             </section>
         @endif
 
+        <section class="module-access-section assigned-role-accounts">
+            <details id="assignedAccountsDisclosure" class="assigned-accounts-disclosure">
+                <summary class="assigned-accounts-summary">
+                    <span class="assigned-accounts-heading">
+                        <span class="assigned-accounts-heading-icon"><i class="fa-solid fa-users" aria-hidden="true"></i></span>
+                        <span class="assigned-accounts-title"><strong>Assigned Accounts</strong><small>Employees inheriting this role's permissions</small></span>
+                    </span>
+                    <span class="assigned-accounts-summary-actions"><span class="access-count-badge">{{ $assignedAccounts->count() }} Accounts</span><span class="assigned-accounts-toggle-label">View Accounts</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></span>
+                </summary>
+                <div class="assigned-accounts-body">
+                    <div class="assigned-accounts-toolbar">
+                        <label class="assigned-accounts-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span class="sr-only">Search assigned accounts</span><input id="assignedAccountSearch" type="search" placeholder="Search assigned accounts..." autocomplete="off"></label>
+                    </div>
+                    <div class="assigned-accounts-table-wrap">
+                        <table class="assigned-accounts-table">
+                            <thead><tr><th scope="col">Account</th><th scope="col">Status</th></tr></thead>
+                            <tbody id="assignedAccountsRows">
+                                @foreach($assignedAccounts as $account)
+                                    <tr data-assigned-account data-search="{{ strtolower($account->name . ' ' . $account->email) }}" data-status="{{ strtolower((string) $account->status) }}">
+                                        <td><strong>{{ $account->name }}</strong><small>{{ $account->email }}</small></td>
+                                        <td>@if($account->status)<x-ui.status-badge :status="$account->status" type="user" />@else<span>Unknown</span>@endif</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                        <p class="assigned-role-account-empty" id="assignedAccountEmpty" hidden>No matching assigned accounts.</p>
+                    </div>
+                    <div class="assigned-accounts-footer">
+                        <span id="assignedAccountsRange" aria-live="polite">Showing 0 of {{ $assignedAccounts->count() }} accounts</span>
+                        <div class="assigned-accounts-pages" aria-label="Assigned accounts pagination">
+                            <button type="button" id="assignedAccountsPrevious" aria-label="Previous page" disabled><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                            <span id="assignedAccountsPage" aria-live="polite">Page 1 of 1</span>
+                            <button type="button" id="assignedAccountsNext" aria-label="Next page" disabled><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                        </div>
+                        <a class="assigned-role-account-link" href="{{ route('admin.users') }}">Manage Accounts <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+                    </div>
+                </div>
+            </details>
+        </section>
+
         @unless($isProtectedRole)
+            <section class="permission-change-review" id="permissionChangeReview" hidden aria-live="polite">
+                <div class="permission-change-heading">
+                    <span class="permission-change-heading-icon"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i></span>
+                    <div class="permission-change-heading-copy">
+                        <strong>Review Permission Changes</strong>
+                        <p id="permissionChangeImpact">Changes affect {{ $assignedAccounts->count() }} assigned accounts.</p>
+                    </div>
+                    <span class="permission-change-count" id="permissionChangeCount" aria-label="Pending changes">0 Changes</span>
+                </div>
+                <ul id="permissionChangeList" class="permission-change-list"></ul>
+            </section>
             <div class="permission-edit-actions">
                 <div class="selected-role-state" id="permissionEditStatus">
                     <span><i class="fa-solid fa-eye"></i> Review Mode</span>

@@ -14,12 +14,18 @@ Route::middleware('role:admin:head,admin:staff')->group(function () {
 
     Route::get('/admin/users', [AdminUserController::class, 'index'])
         ->name('admin.users');
+    Route::get('/admin/applications', [AdminUserController::class, 'index'])
+        ->name('admin.applications');
+    Route::post('/admin/users/{user}/reconsider-application', [AdminUserController::class, 'reconsiderApplication'])
+        ->name('admin.users.reconsider-application');
     Route::post('/admin/users/{user}/review-application', [AdminUserController::class, 'reviewApplication'])
         ->name('admin.users.review-application');
     Route::post('/admin/users', [AdminUserController::class, 'store'])
         ->name('admin.users.store');
     Route::put('/admin/users/{user}', [AdminUserController::class, 'update'])
         ->name('admin.users.update');
+    Route::post('/admin/users/{user}/email-change/resend', [AdminUserController::class, 'resendEmailChange'])->name('admin.users.email-change.resend');
+    Route::delete('/admin/users/{user}/email-change', [AdminUserController::class, 'cancelEmailChange'])->name('admin.users.email-change.cancel');
     Route::delete('/admin/users/{user}', [AdminUserController::class, 'destroy'])
         ->name('admin.users.destroy');
     Route::post('/admin/users/{user}/reset-password', [AdminUserController::class, 'resetPassword'])
@@ -31,6 +37,8 @@ Route::middleware('role:admin:head,admin:staff')->group(function () {
         '/admin/roles-permissions',
         'Admin.User_Management.permissions'
     )->name('admin.roles-permissions');
+    Route::put('/admin/roles-permissions/{rolePermission:role_key}', [AdminUserController::class, 'updateRolePermissions'])
+        ->name('admin.roles-permissions.update');
 
     Route::view(
         '/admin/activity-logs',
@@ -46,6 +54,7 @@ Route::middleware('role:admin:head,admin:staff')->group(function () {
         ->prefix('batch-file-processing')
         ->group(function () {
             Route::get('/', 'index')->name('batch-file-processing');
+            Route::get('/nlp-status', 'nlpStatus')->name('batch-file-processing.nlp-status');
             Route::post('/upload', 'upload')->name('batch-file-processing.upload');
             Route::get('/export', 'export')->name('batch-file-processing.export');
             Route::delete('/{batchUpload}', 'destroy')->name('batch-file-processing.destroy');
@@ -61,10 +70,9 @@ Route::middleware('role:admin:head,admin:staff')->group(function () {
         [BatchFileProcessingController::class, 'index']
     )->name('admin.batch-file-processing');
 
-    Route::view(
-        '/admin/import-export',
-        'Admin.Data_Management.uploading-data'
-    )->name('admin.import-export');
+    // Legacy page URL remains valid; transfer history is preserved.
+    Route::redirect('/admin/import-export', '/admin/data-history')
+        ->name('admin.import-export');
 
     Route::get(
         '/admin/data-history',
@@ -76,22 +84,14 @@ Route::middleware('role:admin:head,admin:staff')->group(function () {
         [DataHistoryController::class, 'show']
     )->name('admin.data-history.show');
 
-    Route::redirect('/analytics', '/analytics/overview')->name('analytics');
+    Route::redirect('/analytics', '/analytics/descriptive')->name('analytics');
     Route::get('/analytics/overview', [AnalyticsOverviewController::class, 'index'])
         ->name('analytics.overview');
 
-    Route::view(
-        '/admin/settings/general',
-        'Admin.Settings.general-settings'
-    )->name('admin.settings.general');
+    Route::get('/admin/settings/general', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'index'])->name('admin.settings.general');
+    Route::put('/admin/settings/general', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->middleware('role:admin:head')->name('admin.settings.general.update');
+    Route::get('/admin/settings/general/services', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'services'])->name('admin.settings.general.services');
 
-    Route::view(
-        '/admin/settings/notifications',
-        'Admin.Settings.notification-settings'
-    )->name('admin.settings.notifications');
-
-    Route::view(
-        '/admin/settings/security',
-        'Admin.Settings.security-settings'
-    )->name('admin.settings.security');
+    Route::get('/admin/settings/security', [\App\Http\Controllers\Admin\SecuritySettingsController::class, 'index'])->name('admin.settings.security');
+    Route::put('/admin/settings/security', [\App\Http\Controllers\Admin\SecuritySettingsController::class, 'update'])->middleware('role:admin:head')->name('admin.settings.security.update');
 });

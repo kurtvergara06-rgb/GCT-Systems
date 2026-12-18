@@ -21,6 +21,132 @@ class OperationAutoSchedulingTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_month_calendar_counts_pending_and_assigned_trips_and_filters_routes(): void
+    {
+        $user = User::factory()->create();
+        [$pendingTrip, , , $route] = $this->makeScheduleResources();
+        $date = $pendingTrip->trip_date->toDateString();
+        $month = $pendingTrip->trip_date->format('Y-m');
+
+        $pendingTrip->update(['status' => 'Scheduled', 'assignment_status' => 'Unassigned']);
+
+        $assignedTrip = $pendingTrip->replicate();
+        $assignedTrip->trip_code = 'T-CALENDAR-ASSIGNED';
+        $assignedTrip->assignment_status = 'Assigned';
+        $assignedTrip->save();
+
+        $anotherRoute = ShuttleRoute::create([
+            'route_code' => 'R-CALENDAR-OTHER',
+            'route_name' => 'Another Calendar Route',
+            'origin' => 'Batangas',
+            'destination' => 'Lipa',
+            'status' => 'Active',
+        ]);
+        $otherTrip = $pendingTrip->replicate();
+        $otherTrip->trip_code = 'T-CALENDAR-OTHER';
+        $otherTrip->shuttle_route_id = $anotherRoute->id;
+        $otherTrip->save();
+
+        $all = $this->actingAs($user)->getJson(route('auto-scheduling.calendar', ['month' => $month]))
+            ->assertOk()
+            ->assertJsonPath('month', $month);
+
+        $day = collect($all->json('days'))->firstWhere('date', $date);
+        $this->assertSame(3, $day['total']);
+        $this->assertSame(2, $day['pending']);
+        $this->assertSame(1, $day['assigned']);
+
+        $filtered = $this->actingAs($user)->getJson(route('auto-scheduling.calendar', [
+            'month' => $month,
+            'shuttle_route_id' => $route->id,
+        ]))->assertOk();
+
+        $day = collect($filtered->json('days'))->firstWhere('date', $date);
+        $this->assertSame(2, $day['total']);
+        $this->assertSame(1, $day['pending']);
+        $this->assertSame(1, $day['assigned']);
+    }
+
+    public function test_month_calendar_validates_month_and_renders_only_to_authorized_users(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)
+            ->getJson(route('auto-scheduling.calendar', ['month' => 'invalid']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('month');
+
+        $this->actingAs($user)->get(route('auto-scheduling'))
+            ->assertOk()
+            ->assertSee('id="autoSchedulingCalendar"', false)
+            ->assertSee('data-calendar-url="'.route('auto-scheduling.calendar').'"', false);
+    }
+
+    public function test_assignment_calendar_reports_real_status_counts_without_changing_trips(): void
+    {
+        $user = User::factory()->create();
+        [$trip] = $this->makeScheduleResources();
+        $date = $trip->trip_date->toDateString();
+        $month = $trip->trip_date->format('Y-m');
+        $trip->update(['status' => 'Scheduled', 'assignment_status' => 'Unassigned']);
+
+        $partial = $trip->replicate();
+        $partial->trip_code = 'T-ASSIGN-CALENDAR-PARTIAL';
+        $partial->assignment_status = 'Partially Assigned';
+        $partial->save();
+
+        $assigned = $trip->replicate();
+        $assigned->trip_code = 'T-ASSIGN-CALENDAR-ASSIGNED';
+        $assigned->assignment_status = 'Assigned';
+        $assigned->save();
+
+        $missed = $trip->replicate();
+        $missed->trip_code = 'T-ASSIGN-CALENDAR-MISSED';
+        $missed->status = 'Missed';
+        $missed->save();
+
+        $response = $this->actingAs($user)
+            ->getJson(route('driver-bus-assignment.calendar', ['month' => $month]))
+            ->assertOk()
+            ->assertJsonPath('month', $month);
+
+        $day = $response->json('dates.'.$date);
+        $this->assertSame(4, $day['total']);
+        $this->assertSame(1, $day['statuses']['unassigned']);
+        $this->assertSame(1, $day['statuses']['partial']);
+        $this->assertSame(1, $day['statuses']['assigned']);
+        $this->assertSame(1, $day['statuses']['missed']);
+        $this->assertDatabaseCount('trip_schedules', 4);
+
+        $this->actingAs($user)
+            ->getJson(route('driver-bus-assignment.calendar', ['month' => 'not-a-month']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('month');
+    }
+
+    public function test_general_service_trip_is_available_for_auto_scheduling(): void
+    {
+        $user = User::factory()->create();
+        [$trip, $attendance, $bus, $route] = $this->makeScheduleResources();
+
+        $trip->update(['client_name' => null, 'direction' => 'Incoming']);
+        $route->update(['operation_client_id' => null]);
+        $bus->operationClients()->detach();
+
+        $this->actingAs($user)
+            ->get(route('auto-scheduling', ['schedule_date' => $trip->trip_date->toDateString()]))
+            ->assertOk()
+            ->assertSee($route->route_code);
+
+        $this->actingAs($user)
+            ->postJson(route('auto-scheduling.generate'), [
+                'schedule_date' => $trip->trip_date->toDateString(),
+                'shift' => 'all',
+                'shuttle_route_id' => $route->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('summary.incoming.trips', 1);
+    }
+
     public function test_training_status_proxies_bus_ml_and_driver_data_fallback_provenance(): void
     {
         Http::fake([
@@ -81,9 +207,9 @@ class OperationAutoSchedulingTest extends TestCase
             ->get(route('auto-scheduling'))
             ->assertOk()
             ->assertSee('data-status-url="'.route('auto-scheduling.ai.training-status').'"', false)
-            ->assertSee('Bus: Checking...')
-            ->assertSee('Driver: Checking...')
-            ->assertSee('Alternative Score Sources')
+            ->assertSee('Bus Model: Checking...')
+            ->assertSee('Driver Model: Checking...')
+            ->assertSee('AI / ML Engine')
             ->assertSee('Generate rule-eligible driver and bus recommendations for Operations review');
     }
 
@@ -220,6 +346,7 @@ class OperationAutoSchedulingTest extends TestCase
         $user = User::factory()->create();
         [$trip, $attendance, $allocatedBus] = $this->makeScheduleResources();
         $client = OperationClient::create(['name' => 'EPSON', 'status' => 'Active']);
+        $trip->shuttleRoute->update(['operation_client_id' => $client->id]);
         $trip->update(['client_name' => $client->name]);
         $allocatedBus->update(['client_allocation_type' => 'Exclusive']);
         $allocatedBus->operationClients()->sync([$client->id]);
@@ -417,7 +544,7 @@ class OperationAutoSchedulingTest extends TestCase
         $response
             ->assertUnprocessable()
             ->assertJsonValidationErrors(
-                'recommendations.0'
+                'recommendations'
             );
 
         $this->assertDatabaseMissing(
@@ -803,7 +930,10 @@ class OperationAutoSchedulingTest extends TestCase
     {
         $scheduleDate = now()->addDay()->toDateString();
 
+        $client = OperationClient::firstOrCreate(['name' => 'Test Client'], ['status' => 'Active']);
+
         $route = ShuttleRoute::create([
+            'operation_client_id' => $client->id,
             'route_code' => 'R-001',
             'route_name' => 'Test Route',
             'origin' => 'Batangas',
@@ -821,6 +951,8 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Active',
         ]);
 
+        $bus->operationClients()->syncWithoutDetaching([$client->id]);
+
         $driverMaster = $this->createDriverMaster();
         $driverMaster->authorizedBuses()->syncWithoutDetaching([$bus->id]);
 
@@ -835,6 +967,7 @@ class OperationAutoSchedulingTest extends TestCase
             'trip_code' => 'T-001',
             'trip_date' => $scheduleDate,
             'shuttle_route_id' => $route->id,
+            'client_name' => $client->name,
             'departure_time' => '09:00:00',
             'estimated_arrival_time' => '10:00:00',
             'estimated_arrival_date' => $scheduleDate,
@@ -878,7 +1011,9 @@ class OperationAutoSchedulingTest extends TestCase
         $user = User::factory()->create();
         $scheduleDate = now(config('app.business_timezone', 'Asia/Manila'))->addDay()->toDateString();
 
+        $client = OperationClient::create(['name' => 'Directional Test Client', 'status' => 'Active']);
         $route = ShuttleRoute::create([
+            'operation_client_id' => $client->id,
             'route_code' => 'R-TEST',
             'route_name' => 'Test Route',
             'origin' => 'Origin',
@@ -888,6 +1023,7 @@ class OperationAutoSchedulingTest extends TestCase
 
         $incomingTrip = TripSchedule::create([
             'trip_code' => 'T-INC-01',
+            'client_name' => $client->name,
             'trip_date' => $scheduleDate,
             'shuttle_route_id' => $route->id,
             'direction' => 'Incoming',
@@ -902,6 +1038,7 @@ class OperationAutoSchedulingTest extends TestCase
 
         $outgoingTrip = TripSchedule::create([
             'trip_code' => 'T-OUT-01',
+            'client_name' => $client->name,
             'trip_date' => $scheduleDate,
             'shuttle_route_id' => $route->id,
             'direction' => 'Outgoing',
@@ -951,9 +1088,13 @@ class OperationAutoSchedulingTest extends TestCase
     public function test_confirm_submits_recommendations_from_both_incoming_and_outgoing(): void
     {
         $user = User::factory()->create();
-        $scheduleDate = '2026-10-21';
+        $scheduleDate = now(config('app.business_timezone', 'Asia/Manila'))
+            ->addDay()
+            ->toDateString();
 
+        $client = OperationClient::create(['name' => 'Both Direction Client', 'status' => 'Active']);
         $route = ShuttleRoute::create([
+            'operation_client_id' => $client->id,
             'route_code' => 'R-BOTH',
             'route_name' => 'Both Route',
             'origin' => 'Origin',
@@ -999,11 +1140,14 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Present',
         ]);
 
+        $bus1->operationClients()->syncWithoutDetaching([$client->id]);
+        $bus2->operationClients()->syncWithoutDetaching([$client->id]);
         $driver1Master->authorizedBuses()->syncWithoutDetaching([$bus1->id]);
         $driver2Master->authorizedBuses()->syncWithoutDetaching([$bus2->id]);
 
         $incomingTrip = TripSchedule::create([
             'trip_code' => 'T-INC-CONFIRM',
+            'client_name' => $client->name,
             'trip_date' => $scheduleDate,
             'shuttle_route_id' => $route->id,
             'direction' => 'Incoming',
@@ -1018,6 +1162,7 @@ class OperationAutoSchedulingTest extends TestCase
 
         $outgoingTrip = TripSchedule::create([
             'trip_code' => 'T-OUT-CONFIRM',
+            'client_name' => $client->name,
             'trip_date' => $scheduleDate,
             'shuttle_route_id' => $route->id,
             'direction' => 'Outgoing',
@@ -1332,6 +1477,7 @@ class OperationAutoSchedulingTest extends TestCase
             'capacity' => 40,
             'status' => 'Active',
         ]);
+        $secondBus->operationClients()->syncWithoutDetaching([$trip->shuttleRoute->operation_client_id]);
         $secondDriver->authorizedBuses()->syncWithoutDetaching([$secondBus->id]);
 
         $this->actingAs($user)->post(route('driver-bus-assignment.store'), [
@@ -1417,6 +1563,7 @@ class OperationAutoSchedulingTest extends TestCase
             'capacity' => 40,
             'status' => 'Active',
         ]);
+        $secondBus->operationClients()->syncWithoutDetaching([$trip->shuttleRoute->operation_client_id]);
         $secondDriver->authorizedBuses()->syncWithoutDetaching([$secondBus->id]);
 
         $this->actingAs($user)->post(route('driver-bus-assignment.store'), [
@@ -1437,15 +1584,25 @@ class OperationAutoSchedulingTest extends TestCase
             'fulfilled_by_assignment_id' => $slotOneAssignment->id,
         ]);
 
+        // Filling the last open slot makes the trip Ready. A Ready-trip
+        // assignment cannot be removed directly: a Head-approved replacement
+        // or whole-trip cancellation is required instead.
+        $this->assertSame('Ready', $trip->fresh()->status);
         $this->actingAs($user)
             ->delete(route('driver-bus-assignment.destroy', $slotOneAssignment))
-            ->assertSessionHasNoErrors();
+            ->assertSessionHasErrors('trip_schedule_id');
 
+        // The deferred slot stays fulfilled; rejection must not erase the
+        // original decision or either confirmed bus assignment.
         $this->assertDatabaseHas('auto_schedule_slot_decisions', [
             'trip_schedule_id' => $trip->id,
             'slot_number' => 1,
-            'status' => 'Pending',
-            'fulfilled_by_assignment_id' => null,
+            'status' => 'Resolved',
+            'fulfilled_by_assignment_id' => $slotOneAssignment->id,
+        ]);
+        $this->assertDatabaseHas('trip_assignments', [
+            'trip_schedule_id' => $trip->id,
+            'slot_number' => 1,
         ]);
         $this->assertDatabaseHas('trip_assignments', [
             'trip_schedule_id' => $trip->id,
@@ -1503,8 +1660,14 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Active',
         ]);
         $date = now()->addDays(2)->toDateString();
+        $epson = OperationClient::firstOrCreate(['name' => 'EPSON'], ['status' => 'Active']);
+        $sm = OperationClient::firstOrCreate(['name' => 'SM'], ['status' => 'Active']);
+        $murata = OperationClient::firstOrCreate(['name' => 'Murata'], ['status' => 'Active']);
+        $internal = OperationClient::firstOrCreate(['name' => 'Internal Shuttle Client'], ['status' => 'Active']);
+
 
         $routeFpipCalamba = ShuttleRoute::create([
+            'operation_client_id' => $epson->id,
             'route_code' => 'R-FPIP-CAL',
             'route_name' => 'FPIP – Calamba',
             'origin' => 'FPIP',
@@ -1514,6 +1677,7 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Active',
         ]);
         $routeCalambaFpip = ShuttleRoute::create([
+            'operation_client_id' => $epson->id,
             'route_code' => 'R-CAL-FPIP',
             'route_name' => 'Calamba – FPIP',
             'origin' => 'Calamba',
@@ -1523,6 +1687,7 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Active',
         ]);
         $routeFpipTanauan = ShuttleRoute::create([
+            'operation_client_id' => $murata->id,
             'route_code' => 'R-FPIP-TAN',
             'route_name' => 'FPIP – Tanauan',
             'origin' => 'FPIP',
@@ -1532,12 +1697,24 @@ class OperationAutoSchedulingTest extends TestCase
             'status' => 'Active',
         ]);
         $routeInternal = ShuttleRoute::create([
+            'operation_client_id' => $internal->id,
             'route_code' => 'R-INTERNAL',
             'route_name' => 'Internal Shuttle',
             'origin' => 'Gate 1',
             'destination' => 'Gate 2',
             'distance_km' => 5.0,
             'estimated_time_minutes' => 20,
+            'status' => 'Active',
+        ]);
+
+        $routeSm = ShuttleRoute::create([
+            'operation_client_id' => $sm->id,
+            'route_code' => 'R-FPIP-CAL-SM',
+            'route_name' => 'FPIP – Calamba (SM)',
+            'origin' => 'FPIP',
+            'destination' => 'Calamba',
+            'distance_km' => 15.0,
+            'estimated_time_minutes' => 45,
             'status' => 'Active',
         ]);
 
@@ -1561,10 +1738,10 @@ class OperationAutoSchedulingTest extends TestCase
             'required_buses' => 2,
         ])->assertSessionHasNoErrors();
 
-        // Trip 3: Incoming | Client: SM | Route: FPIP – Calamba | 06:00 AM | 1 bus (Same route & time, different client)
+        // Trip 3: Incoming | Client: SM | Route: FPIP – Calamba | 06:00 AM | 1 bus (Same physical endpoints and time, separate client-owned route)
         $this->actingAs($user)->post(route('trip-schedule.store'), [
             'trip_date' => $date,
-            'shuttle_route_id' => $routeFpipCalamba->id,
+            'shuttle_route_id' => $routeSm->id,
             'client_name' => 'SM',
             'direction' => 'Incoming',
             'departure_time' => '06:00',
@@ -1601,11 +1778,11 @@ class OperationAutoSchedulingTest extends TestCase
             'required_buses' => 1,
         ])->assertSessionHasNoErrors();
 
-        // Trip 6: Incoming | No client | Route: Internal Shuttle | 08:00 AM | 1 bus
+        // Trip 6: Incoming | Internal Shuttle Client | Route: Internal Shuttle | 08:00 AM | 1 bus
         $this->actingAs($user)->post(route('trip-schedule.store'), [
             'trip_date' => $date,
             'shuttle_route_id' => $routeInternal->id,
-            'client_name' => null,
+            'client_name' => $internal->name,
             'direction' => 'Incoming',
             'departure_time' => '08:00',
             'required_buses' => 1,
@@ -1706,6 +1883,9 @@ class OperationAutoSchedulingTest extends TestCase
             'client_name' => 'EPSON',
             'departure_time' => '08:00:00',
             'estimated_arrival_time' => '08:30:00',
+        ]);
+        $trip->shuttleRoute->update([
+            'operation_client_id' => OperationClient::firstOrCreate(['name' => 'EPSON'], ['status' => 'Active'])->id,
         ]);
         $epson = OperationClient::firstOrCreate(['name' => 'EPSON'], ['status' => 'Active']);
         $bus->operationClients()->sync([$epson->id]);

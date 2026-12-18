@@ -71,56 +71,20 @@
         <main class="main account-main">
             <x-layout.topbar
                 title="My Profile"
-                subtitle="View and manage your personal account identity and system details"
+                subtitle="Manage your profile details and review your system access"
             />
 
             <section class="account-content">
-                @if (session('success'))
-                    <div class="account-alert account-alert-success">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ session('success') }}</span>
-                        <button type="button" class="account-alert-close" onclick="this.parentElement.remove()">&times;</button>
-                    </div>
-                @endif
-
-                {{-- Hero Identity Card --}}
-                <div class="account-hero-card">
+                {{-- Compact employee identity header. Photo crop and upload are unchanged. --}}
+                <div class="account-hero-card" aria-label="Profile summary">
                     <div class="account-hero-identity">
-                        <form
-                            action="{{ route('account.profile.photo.update', [], false) }}"
-                            method="POST"
-                            enctype="multipart/form-data"
-                            class="account-avatar-form"
-                            data-avatar-upload-form
-                        >
-                            @csrf
-                            @method('PUT')
-                            <button
-                                type="button"
-                                class="account-avatar-wrapper account-avatar-trigger"
-                                data-avatar-trigger
-                                aria-label="Choose a new profile photo"
-                            >
-                                <span class="account-avatar-large" data-avatar-preview>
-                                    @if ($profilePhotoUrl)
-                                        <img src="{{ $profilePhotoUrl }}" alt="{{ $user->name }} profile photo">
-                                    @else
-                                        <span data-avatar-initials>{{ $initials }}</span>
-                                    @endif
-                                </span>
-                                <span class="account-avatar-edit" aria-hidden="true">
-                                    <i class="fa-solid fa-camera"></i>
-                                </span>
-                                <span class="account-avatar-status-dot" title="Active Account"></span>
-                            </button>
-                            <input
-                                type="file"
-                                name="avatar"
-                                accept="image/jpeg,image/png,image/webp"
-                                class="account-avatar-input"
-                                data-avatar-input
-                            >
-                        </form>
+                        <span class="account-hero-avatar" aria-hidden="true">
+                            @if ($profilePhotoUrl)
+                                <img src="{{ $profilePhotoUrl }}" alt="" width="96" height="96">
+                            @else
+                                <span>{{ $initials }}</span>
+                            @endif
+                        </span>
                         <div class="account-hero-copy">
                             <h2>{{ $user->name }}</h2>
                             <div class="account-hero-badges">
@@ -137,29 +101,12 @@
                                     class="account-badge account-badge-status"
                                 />
                             </div>
-                            <div class="account-avatar-help">
-                                <span>Click the photo to choose and crop a JPG, PNG, or WebP image up to 2 MB.</span>
-                                @if ($profilePhotoUrl)
-                                    <form
-                                        action="{{ route('account.profile.photo.destroy', [], false) }}"
-                                        method="POST"
-                                        data-confirm-form
-                                        data-confirm-title="Remove Profile Photo"
-                                        data-confirm-message="Remove your current profile photo and return to your initials?"
-                                        data-confirm-button="Remove Photo"
-                                        data-confirm-type="danger"
-                                    >
-                                        @csrf
-                                        @method('DELETE')
-                                        <button type="submit" class="account-avatar-remove">Remove photo</button>
-                                    </form>
-                                @endif
-                            </div>
-                            @error('avatar')
-                                <span class="account-field-error account-avatar-error">{{ $message }}</span>
-                            @enderror
-                            <span class="account-field-error account-avatar-error" data-avatar-client-error hidden></span>
                         </div>
+                    </div>
+                    <div class="account-profile-metrics" aria-label="Account overview">
+                        <div><i class="fa-regular fa-id-card" aria-hidden="true"></i><span><small>System ID</small><strong>{{ $displayUserId }}</strong></span></div>
+                        <div><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><small>Member Since</small><strong>{{ $user->created_at?->format('M d, Y') ?? 'System Setup' }}</strong></span></div>
+                        <div><i class="fa-regular fa-clock" aria-hidden="true"></i><span><small>Last Login</small><strong>{{ $user->last_login_at?->format('M d, Y h:i A') ?? 'Not recorded' }}</strong></span></div>
                     </div>
                 </div>
 
@@ -218,35 +165,92 @@
                     </section>
                 </div>
 
-                {{-- Unified Module Tabs --}}
-                <nav class="account-nav-tabs">
-                    <a href="{{ route('account.profile') }}" class="account-nav-tab active">
-                        <i class="fa-solid fa-user-gear"></i>
-                        <span>My Profile</span>
-                    </a>
-                    <a href="{{ route('account.settings') }}" class="account-nav-tab">
-                        <i class="fa-solid fa-shield-halved"></i>
-                        <span>Security & Password</span>
-                    </a>
-                    <a href="{{ route('onboarding.show', ['replay' => 1]) }}" class="account-nav-tab" data-system-tutorial-link>
-                        <i class="fa-solid fa-graduation-cap"></i>
-                        <span>System Tutorial</span>
-                    </a>
+                <nav class="account-nav-tabs account-profile-tabs" aria-label="Account sections">
+                    <a href="{{ route('account.profile') }}" class="account-nav-tab active" aria-current="page"><i class="fa-solid fa-user" aria-hidden="true"></i> Profile</a>
+                    <a href="{{ route('account.personalization') }}" class="account-nav-tab"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Personalization</a>
+                    <a href="{{ route('account.preferences') }}" class="account-nav-tab"><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings</a>
+                    <a href="{{ route('account.settings') }}" class="account-nav-tab"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Security &amp; Password</a>
+                    <a href="{{ route('onboarding.show', ['replay' => 1]) }}" class="account-nav-tab" data-system-tutorial-link><i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> System Tutorial</a>
                 </nav>
 
-                <div class="account-grid">
+                <div class="account-grid account-profile-grid">
+                    <div class="account-profile-primary">
                     {{-- Personal Information Form --}}
-                    <section class="account-card">
+                    <section class="account-card" id="accountPersonalInformation" aria-labelledby="personalInformationHeading">
                         <div class="account-card-header">
                             <div class="account-card-header-copy">
-                                <h3>Personal Information</h3>
+                                <h3 id="personalInformationHeading">Personal Information</h3>
                                 <p>Update your personal identity details connected to your system profile.</p>
                             </div>
-                            <div class="account-card-icon">
-                                <i class="fa-regular fa-id-card"></i>
-                            </div>
+                            <a class="account-profile-edit-link" href="#accountName" aria-label="Edit your profile information">
+                                <i class="fa-solid fa-pen" aria-hidden="true"></i> Edit Profile
+                            </a>
                         </div>
 
+                        <div class="account-profile-photo-fields">
+                            <div class="account-profile-photo">
+                                <form
+                                action="{{ route('account.profile.photo.update', [], false) }}"
+                                method="POST"
+                                enctype="multipart/form-data"
+                                class="account-avatar-form"
+                                data-avatar-upload-form
+                            >
+                                @csrf
+                                @method('PUT')
+                                <button
+                                    type="button"
+                                    class="account-avatar-wrapper account-avatar-trigger"
+                                    data-avatar-trigger
+                                    aria-label="Choose a new profile photo"
+                                >
+                                    <span class="account-avatar-large" data-avatar-preview>
+                                        @if ($profilePhotoUrl)
+                                            <img src="{{ $profilePhotoUrl }}" alt="{{ $user->name }} profile photo">
+                                        @else
+                                            <span data-avatar-initials>{{ $initials }}</span>
+                                        @endif
+                                    </span>
+                                    <span class="account-avatar-edit" aria-hidden="true">
+                                        <i class="fa-solid fa-camera"></i>
+                                    </span>
+                                    <span class="account-avatar-status-dot" title="Active Account"></span>
+                                </button>
+                                <input
+                                    type="file"
+                                    name="avatar"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    class="account-avatar-input"
+                                    data-avatar-input
+                                >
+                            </form>
+                                <strong>Profile Photo</strong>
+                                <small>JPG, PNG or WebP (max 2 MB)</small>
+                                <button type="button" class="account-photo-change-button" data-avatar-change-button><i class="fa-solid fa-upload" aria-hidden="true"></i> Change Photo</button>
+                                <div class="account-avatar-help">
+                                <span>Choose a photo (JPG, PNG or WebP, up to 2 MB).</span>
+                                @if ($profilePhotoUrl)
+                                    <form
+                                        action="{{ route('account.profile.photo.destroy', [], false) }}"
+                                        method="POST"
+                                        data-confirm-form
+                                        data-confirm-title="Remove Profile Photo"
+                                        data-confirm-message="Remove your current profile photo and return to your initials?"
+                                        data-confirm-button="Remove Photo"
+                                        data-confirm-type="danger"
+                                    >
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="account-avatar-remove">Remove photo</button>
+                                    </form>
+                                @endif
+                            </div>
+                            @error('avatar')
+                                <span class="account-field-error account-avatar-error">{{ $message }}</span>
+                            @enderror
+                            <span class="account-field-error account-avatar-error" data-avatar-client-error hidden></span>
+                            </div>
+                            <div class="account-profile-fields">
                         <form
                             action="{{ route('account.profile.update', [], false) }}"
                             method="POST"
@@ -297,38 +301,6 @@
                                 @enderror
                             </div>
 
-                            <div class="account-form-row">
-                                <div class="account-field">
-                                    <label>
-                                        <span>Department</span>
-                                        <span class="account-field-tag">Administrative</span>
-                                    </label>
-                                    <div class="account-input-wrap">
-                                        <i class="fa-solid {{ $icon }} account-input-icon"></i>
-                                        <input type="text" value="{{ $department }}" readonly>
-                                        <span class="account-locked-pill">
-                                            <i class="fa-solid fa-lock"></i> Locked
-                                        </span>
-                                    </div>
-                                    <small><i class="fa-solid fa-circle-info"></i> Department module assignment is managed by Admin.</small>
-                                </div>
-
-                                <div class="account-field">
-                                    <label>
-                                        <span>Role & Title</span>
-                                        <span class="account-field-tag">Administrative</span>
-                                    </label>
-                                    <div class="account-input-wrap">
-                                        <i class="fa-solid fa-shield-halved account-input-icon"></i>
-                                        <input type="text" value="{{ $displayRole }}" readonly>
-                                        <span class="account-locked-pill">
-                                            <i class="fa-solid fa-lock"></i> Locked
-                                        </span>
-                                    </div>
-                                    <small><i class="fa-solid fa-circle-info"></i> Role-based permissions are managed by Admin.</small>
-                                </div>
-                            </div>
-
                             <div class="account-form-actions">
                                 <button type="submit" class="account-primary-button">
                                     <i class="fa-solid fa-floppy-disk"></i>
@@ -336,80 +308,66 @@
                                 </button>
                             </div>
                         </form>
+                            </div>
+                        </div>
                     </section>
-
-                    {{-- Account Details Sidebar --}}
-                    <aside class="account-card account-summary-card">
-                        <div class="account-card-header">
-                            <div class="account-card-header-copy">
-                                <h3>Account Overview</h3>
-                                <p>System credentials and operational parameters for your account.</p>
-                            </div>
-                            <div class="account-card-icon">
-                                <i class="fa-solid fa-user-shield"></i>
-                            </div>
+                    <section class="account-card account-quick-actions" aria-labelledby="accountQuickActionsHeading">
+                        <div class="account-quick-actions-heading">
+                            <span class="account-section-icon"><i class="fa-solid fa-bolt" aria-hidden="true"></i></span>
+                            <div><h3 id="accountQuickActionsHeading">Quick Actions</h3><p>Manage your existing account settings.</p></div>
                         </div>
-
-                        <div class="account-tile-list">
-                            <div class="account-meta-tile">
-                                <div class="account-meta-tile-icon">
-                                    <i class="fa-solid fa-id-badge"></i>
-                                </div>
-                                <div class="account-meta-tile-copy">
-                                    <span>System ID</span>
-                                    <strong>{{ $displayUserId }}</strong>
-                                </div>
-                            </div>
-
-                            <div class="account-meta-tile">
-                                <div class="account-meta-tile-icon">
-                                    <i class="fa-solid fa-circle-check" style="color: #10b981;"></i>
-                                </div>
-                                <div class="account-meta-tile-copy">
-                                    <span>Account Status</span>
-                                    <strong>{{ $user->status ?: 'Active' }}</strong>
-                                </div>
-                            </div>
-
-                            <div class="account-meta-tile">
-                                <div class="account-meta-tile-icon">
-                                    <i class="fa-solid {{ $icon }}"></i>
-                                </div>
-                                <div class="account-meta-tile-copy">
-                                    <span>Department & Role</span>
-                                    <strong>{{ $displayRole }}</strong>
-                                </div>
-                            </div>
-
-                            <div class="account-meta-tile">
-                                <div class="account-meta-tile-icon">
-                                    <i class="fa-regular fa-calendar-check"></i>
-                                </div>
-                                <div class="account-meta-tile-copy">
-                                    <span>Member Since</span>
-                                    <strong>{{ $user->created_at?->format('M d, Y') ?? 'System Setup' }}</strong>
-                                </div>
-                            </div>
-
-                            <div class="account-meta-tile">
-                                <div class="account-meta-tile-icon">
-                                    <i class="fa-solid fa-clock-rotate-left"></i>
-                                </div>
-                                <div class="account-meta-tile-copy">
-                                    <span>Last Login Recorded</span>
-                                    <strong>{{ $user->last_login_at?->format('M d, Y h:i A') ?? 'Not recorded' }}</strong>
-                                </div>
-                            </div>
+                        <div class="account-quick-action-links">
+                            <a href="{{ route('account.settings') }}"><i class="fa-solid fa-lock" aria-hidden="true"></i><span>Security &amp; Password</span></a>
+                            <a href="#accountHistory"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>Account History</span></a>
+                            <a href="{{ route('account.personalization') }}"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Personalization</span></a>
                         </div>
+                    </section>
+                    </div>
 
-                        <a
-                            href="{{ route('account.settings', [], false) }}"
-                            class="account-secondary-link"
-                        >
-                            <i class="fa-solid fa-key"></i>
-                            <span>Manage Password & Security</span>
-                            <i class="fa-solid fa-arrow-right" style="margin-left: auto; font-size: 11px;"></i>
-                        </a>
+                    <aside class="account-profile-aside" aria-label="Account access and history">
+                        <section class="account-access-section" aria-labelledby="accountAccessHeading">
+                            <div class="account-access-header">
+                                <div>
+                                    <h3 id="accountAccessHeading">System Access</h3>
+                                    <p>Assigned by the system administrator. These details cannot be changed from your profile.</p>
+                                </div>
+
+                            </div>
+                            <dl class="account-access-grid">
+                                <div><dt><i class="fa-solid fa-building" aria-hidden="true"></i> Department</dt><dd>{{ $department }}</dd></div>
+                                <div><dt><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Role &amp; Title</dt><dd>{{ $displayRole }}</dd></div>
+                                <div><dt><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Account Status</dt><dd>{{ $user->status ?: 'Active' }}</dd></div>
+                            </dl>
+                        </section>
+                        {{-- Only persisted membership and last-login timestamps are displayed.
+                             Never infer password changes or fabricate activity records. --}}
+                        <section id="accountHistory" class="account-card account-activity-card" aria-labelledby="accountHistoryHeading">
+                            <div class="account-activity-heading">
+                                <span class="account-section-icon"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></span>
+                                <div>
+                                    <h3 id="accountHistoryHeading">Account Activity</h3>
+                                    <p>Recorded membership and sign-in information.</p>
+                                </div>
+                            </div>
+                            <ol class="account-activity-timeline">
+                                @if ($user->last_login_at)
+                                    <li class="account-activity-entry is-recent">
+                                        <span class="account-activity-marker" aria-hidden="true"></span>
+                                        <div><strong>Last recorded sign-in</strong><small>{{ $user->last_login_at->format('M d, Y \a\t h:i A') }}</small></div>
+                                    </li>
+                                @endif
+                                @if ($user->created_at)
+                                    <li class="account-activity-entry">
+                                        <span class="account-activity-marker" aria-hidden="true"></span>
+                                        <div><strong>Account created</strong><small>{{ $user->created_at->format('M d, Y') }}</small></div>
+                                    </li>
+                                @endif
+                                @if (! $user->last_login_at && ! $user->created_at)
+                                    <li class="account-activity-empty">No account activity timestamps are recorded.</li>
+                                @endif
+                            </ol>
+                            <p class="account-activity-note">Only available account timestamps are shown. This is not a complete audit log.</p>
+                        </section>
                     </aside>
                 </div>
             </section>

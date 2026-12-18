@@ -125,26 +125,26 @@ class SystemUiSignalVisibilityTest extends TestCase
             'operation' => resource_path('views/Operation/Incidents/index.blade.php'),
             'maintenance' => resource_path('views/Maintenance/fuel-reports.blade.php'),
             'warehouse' => resource_path('views/Warehouse/part-requests.blade.php'),
-            'purchase' => resource_path('views/Purchase/scheduled-purchase.blade.php'),
+            'purchase' => resource_path('views/Purchase/purchase-history.blade.php'),
         ];
 
         foreach ($representativeViews as $department => $view) {
             $source = file_get_contents($view);
 
+            $expectedIcon = $department === 'operation'
+                ? 'fa-solid fa-diagram-project'
+                : 'fa-solid fa-eye';
+
             $this->assertStringContainsString(
-                'fa-solid fa-eye',
+                $expectedIcon,
                 $source,
-                "Expected the {$department} module to use the canonical solid View icon."
+                "Expected the {$department} module to use its approved View or Workflow icon."
             );
         }
 
         $this->assertStringContainsString(
             'fa-solid fa-pen-to-square',
             file_get_contents(resource_path('views/Maintenance/fuel-reports.blade.php'))
-        );
-        $this->assertStringContainsString(
-            'fa-solid fa-trash',
-            file_get_contents(resource_path('views/Purchase/scheduled-purchase.blade.php'))
         );
     }
 

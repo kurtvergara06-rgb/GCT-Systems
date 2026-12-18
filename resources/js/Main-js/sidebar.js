@@ -1,3 +1,5 @@
+import gsap from 'gsap';
+
 document.addEventListener('DOMContentLoaded', function () {
 
     const body = document.body;
@@ -12,6 +14,95 @@ document.addEventListener('DOMContentLoaded', function () {
     const shellId = sidebar?.dataset.gctShell || 'default';
     const dropdownStorageKey = `gct-sidebar-dropdowns:${shellId}`;
     let sidebarMotionTimer = null;
+    let sidebarObserver = null;
+
+    const prefersReducedMotion = () => {
+        if (
+            window.__GCT_FORCE_MOTION__ === true
+            || window.__GCT_ENABLE_MOTION__ === true
+            || document.documentElement.dataset.gctMotion === 'enabled'
+        ) {
+            return false;
+        }
+
+        return (
+            window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+        );
+    };
+
+    const animateSidebarActiveItem = () => {
+        const activeItems = document.querySelectorAll(
+            '#appSidebar .menu-item.active, '
+            + '#appSidebar .submenu-item.active'
+        );
+
+        if (!activeItems.length) return;
+
+        const reduced = prefersReducedMotion();
+        const xOffset = reduced ? -7 : -14;
+
+        gsap.fromTo(
+            activeItems,
+            {
+                opacity: 0.55,
+                x: xOffset,
+            },
+            {
+                opacity: 1,
+                x: 0,
+                duration: reduced ? 0.28 : 0.38,
+                ease: 'power3.out',
+                clearProps: 'opacity,transform',
+            }
+        );
+    };
+
+    const animateSidebarShellState = () => {
+        if (!sidebar) return;
+
+        const reduced = prefersReducedMotion();
+        const icons = sidebar.querySelectorAll(
+            '.brand-icon, '
+            + '.menu-item > i, '
+            + '.submenu-item > i'
+        );
+
+        if (!icons.length) return;
+
+        gsap.fromTo(
+            icons,
+            {
+                opacity: reduced ? 0.78 : 0.6,
+                scale: reduced ? 0.97 : 0.92,
+            },
+            {
+                opacity: 1,
+                scale: 1,
+                duration: reduced ? 0.18 : 0.26,
+                stagger: reduced ? 0.01 : 0.02,
+                ease: 'power2.out',
+                clearProps: 'opacity,transform',
+            }
+        );
+    };
+
+    const ensureSidebarObserver = () => {
+        sidebarObserver?.disconnect();
+        sidebarObserver = null;
+
+        if (!sidebar) return;
+
+        sidebarObserver = new MutationObserver((mutations) => {
+            if (mutations.some((mutation) => mutation.target === sidebar)) {
+                animateSidebarShellState();
+            }
+        });
+
+        sidebarObserver.observe(sidebar, {
+            attributes: true,
+            attributeFilter: ['class'],
+        });
+    };
 
     const ensureSidebarMotionStyles = () => {
         if (document.getElementById('gctSidebarMotionStyles')) return;
@@ -81,6 +172,8 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
     ensureSidebarMotionStyles();
+    ensureSidebarObserver();
+    animateSidebarActiveItem();
 
 
     /* =========================================================
@@ -209,6 +302,63 @@ document.addEventListener('DOMContentLoaded', function () {
         );
     }
 
+    document.addEventListener('pointerover', function (event) {
+        const item = event.target.closest?.(
+            '#appSidebar .menu-item, '
+            + '#appSidebar .submenu-item'
+        );
+
+        if (
+            !item
+            || (
+                event.relatedTarget instanceof Node
+                && item.contains(event.relatedTarget)
+            )
+        ) {
+            return;
+        }
+
+        const hoverTargets = item.querySelectorAll(
+            ':scope > i:not(.dropdown-arrow), :scope > span'
+        );
+
+        gsap.to(hoverTargets.length ? hoverTargets : item, {
+            x: 10,
+            duration: 0.24,
+            ease: 'power2.out',
+            overwrite: true,
+        });
+    });
+
+    document.addEventListener('pointerout', function (event) {
+        const item = event.target.closest?.(
+            '#appSidebar .menu-item, '
+            + '#appSidebar .submenu-item'
+        );
+
+        if (
+            !item
+            || (
+                event.relatedTarget instanceof Node
+                && item.contains(event.relatedTarget)
+            )
+        ) {
+            return;
+        }
+
+        const hoverTargets = item.querySelectorAll(
+            ':scope > i:not(.dropdown-arrow), :scope > span'
+        );
+
+        gsap.to(hoverTargets.length ? hoverTargets : item, {
+            x: 0,
+            duration: 0.24,
+            ease: 'power2.out',
+            overwrite: true,
+            clearProps: 'transform',
+        });
+    });
+
 
     /* =========================================================
        SIDEBAR DROPDOWNS
@@ -271,6 +421,49 @@ document.addEventListener('DOMContentLoaded', function () {
     // Blade may initially open the parent for the current route. Preserve that
     // default only until the user explicitly opens/closes the group.
     applyDropdownState();
+
+    /* =========================================================
+       PERSIST MENU SCROLL POSITION BETWEEN DOCUMENT NAVIGATIONS
+       Sidebar links intentionally perform full reloads. Store only
+       the navigation menu's offset (not the document scroll position).
+       Scope by department shell to avoid carrying one department's
+       offset into a different navigation tree.
+    ========================================================= */
+
+    const menuScrollStorageKey = `gct-sidebar-menu-scroll:${shellId}`;
+    const sidebarMenu = sidebar?.querySelector('.menu');
+
+    const saveMenuScroll = () => {
+        if (!sidebarMenu) return;
+        try {
+            sessionStorage.setItem(menuScrollStorageKey, String(Math.max(0, sidebarMenu.scrollTop)));
+        } catch {
+            // No persistent storage: the sidebar remains fully usable.
+        }
+    };
+
+    const restoreMenuScroll = () => {
+        if (!sidebarMenu) return;
+        let savedScroll;
+        try {
+            savedScroll = sessionStorage.getItem(menuScrollStorageKey);
+        } catch {
+            return;
+        }
+        if (savedScroll === null) return;
+        const offset = Number(savedScroll);
+        if (!Number.isFinite(offset) || offset < 0) return;
+        sidebarMenu.scrollTop = Math.min(offset, Math.max(0, sidebarMenu.scrollHeight - sidebarMenu.clientHeight));
+    };
+
+    // Restore after expanded menu groups are hydrated so the scroll height is
+    // correct. Avoid scrollIntoView(), which can also move the main document.
+    restoreMenuScroll();
+    window.requestAnimationFrame(restoreMenuScroll);
+    sidebarMenu?.addEventListener('scroll', saveMenuScroll, { passive: true });
+    window.addEventListener('pagehide', saveMenuScroll);
+
+
 
     document.addEventListener(
         'click',
@@ -360,6 +553,9 @@ document.addEventListener('DOMContentLoaded', function () {
     // user's manual dropdown choices immediately after the destination is ready.
     window.addEventListener('gct:navigation-ready', function () {
         applyDropdownState();
+        restoreMenuScroll();
+        ensureSidebarObserver();
+        animateSidebarActiveItem();
     });
 
     // Expose the restore helper so the partial-navigation layer can reapply it
@@ -384,44 +580,6 @@ document.addEventListener('DOMContentLoaded', function () {
         );
 
 
-    /* =========================================================
-       ACCOUNT PAGE LINKS
-    ========================================================= */
-
-    if (profileMenu) {
-        profileMenu
-            .querySelectorAll('.profile-menu-item')
-            .forEach(function (item) {
-                const label = item
-                    .querySelector('span')
-                    ?.textContent
-                    ?.trim()
-                    ?.toLowerCase();
-
-                const accountUrl = label === 'profile'
-                    ? '/account/profile'
-                    : label === 'settings'
-                        ? '/account/settings'
-                        : null;
-
-                if (!accountUrl) {
-                    return;
-                }
-
-                if (item.tagName === 'A') {
-                    item.setAttribute('href', accountUrl);
-                    return;
-                }
-
-                item.disabled = false;
-
-                item.addEventListener('click', function () {
-                    window.location.assign(accountUrl);
-                });
-            });
-    }
-
-
     function closeProfileMenu() {
 
         if (
@@ -435,6 +593,7 @@ document.addEventListener('DOMContentLoaded', function () {
         profileMenu.classList.remove(
             'show'
         );
+        profileMenu.setAttribute('aria-hidden', 'true');
 
         profileToggle.classList.remove(
             'active'
@@ -472,6 +631,7 @@ document.addEventListener('DOMContentLoaded', function () {
             profileMenu.classList.add(
                 'show'
             );
+            profileMenu.setAttribute('aria-hidden', 'false');
 
             profileToggle.classList.add(
                 'active'
@@ -514,7 +674,9 @@ document.addEventListener('DOMContentLoaded', function () {
         document.addEventListener(
             'click',
             function () {
-
+                // Keep account navigation visible on account pages. The user
+                // can still close it explicitly using its toggle or Escape.
+                if (profileMenu.dataset.accountPage === '1') return;
                 closeProfileMenu();
             }
         );

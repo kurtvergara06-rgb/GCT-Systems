@@ -6,6 +6,7 @@ use App\Events\SystemDataUpdated;
 use App\Models\Admin\User;
 use App\Models\Maintenance\Bus;
 use App\Models\Maintenance\JobOrder;
+use App\Models\Maintenance\ItemRequest;
 use App\Models\Maintenance\MaintenanceReferral;
 use App\Models\Maintenance\PmsSchedule;
 use App\Models\Maintenance\PurchaseRequest;
@@ -15,6 +16,7 @@ use App\Models\Operation\Incident;
 use App\Models\Operation\IncidentReplacement;
 use App\Models\Operation\Mechanic;
 use App\Models\Operation\MechanicAttendance;
+use App\Models\Operation\OperationClient;
 use App\Models\Operation\ShuttleRoute;
 use App\Models\Operation\TripAssignment;
 use App\Models\Operation\TripSchedule;
@@ -25,6 +27,7 @@ use App\Models\Warehouse\InventoryItem;
 use App\Models\Warehouse\StockMovement;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
@@ -77,7 +80,7 @@ class SystemBackendFullAuditTest extends TestCase
 
         $this->actingAs($newUser);
         $this->get(route('maintenance-dashboard'))
-            ->assertRedirect(route('onboarding.show'));
+            ->assertRedirect(route('account.settings'));
 
         // 1.3 Temporary password change updates flag and advances onboarding
         $pwdChangeResponse = $this->put(route('account.password.update'), [
@@ -85,7 +88,7 @@ class SystemBackendFullAuditTest extends TestCase
             'password' => 'SecurePass456!',
             'password_confirmation' => 'SecurePass456!',
         ]);
-        $pwdChangeResponse->assertRedirect(route('onboarding.show', ['step' => 2]));
+        $pwdChangeResponse->assertRedirect(route('account.settings'));
         $newUser->refresh();
         $this->assertFalse((bool) $newUser->must_change_password);
         $this->assertTrue(Hash::check('SecurePass456!', $newUser->password));
@@ -202,8 +205,8 @@ class SystemBackendFullAuditTest extends TestCase
         // 2.5 Batch File Processing / Data Management
         $this->get(route('batch-file-processing'))->assertOk();
 
-        // 2.6 Import / Export
-        $this->get(route('admin.import-export'))->assertOk();
+        // 2.6 Retired Import / Export page redirects to Data History
+        $this->get(route('admin.import-export'))->assertRedirect(route('admin.data-history'));
 
         // 2.7 Data History
         $this->get(route('admin.data-history'))->assertOk();
@@ -211,7 +214,6 @@ class SystemBackendFullAuditTest extends TestCase
         // 2.8 Settings
         $this->get(route('admin.settings.general'))->assertOk();
         $this->get(route('admin.settings.security'))->assertOk();
-        $this->get(route('admin.settings.notifications'))->assertOk();
     }
 
     // =========================================================================
@@ -231,6 +233,7 @@ class SystemBackendFullAuditTest extends TestCase
         $this->actingAs($operationHead);
 
         // 3.1 Routes CRUD
+        $client = OperationClient::firstOrCreate(['name' => 'Audit Client'], ['status' => 'Active']);
         $this->get(route('operation.routes'))->assertOk();
 
         Http::fake([
@@ -251,6 +254,7 @@ class SystemBackendFullAuditTest extends TestCase
         ]);
 
         $routeResponse = $this->post(route('operation.routes.store'), [
+            'operation_client_id' => $client->id,
             'route_name' => 'Calamba to Alabang Express',
             'origin' => 'Calamba Central Terminal',
             'origin_latitude' => 14.2145,
@@ -271,6 +275,7 @@ class SystemBackendFullAuditTest extends TestCase
         $tripResponse = $this->post(route('trip-schedule.store'), [
             'trip_date' => now(config('app.business_timezone', 'Asia/Manila'))->addDay()->toDateString(),
             'shuttle_route_id' => $shuttleRoute->id,
+            'client_name' => $client->name,
             'direction' => 'Incoming',
             'departure_time' => '07:30',
             'estimated_arrival_time' => '08:30',
@@ -293,10 +298,18 @@ class SystemBackendFullAuditTest extends TestCase
             'employment_status' => 'Active',
         ]);
         $driverResponse->assertRedirect();
-        $driver = Driver::where('driver_id', 'DRV-AUDIT-01')->firstOrFail();
+        $driver = Driver::where('driver_name', 'Audit Driver Pedro')->firstOrFail();
+        $this->assertMatchesRegularExpression('/^DRV-\\d+$/', $driver->driver_id);
 
         $this->get(route('operation.personnel.mechanics'))->assertOk();
-        $mechResponse = $this->post(route('operation.personnel.mechanics.store'), [
+        $maintenanceHead = User::factory()->create([
+            'department' => 'Maintenance',
+            'role' => 'head',
+            'status' => 'Active',
+            'must_change_password' => false,
+            'onboarding_completed' => true,
+        ]);
+        $mechResponse = $this->actingAs($maintenanceHead)->post(route('maintenance.personnel.mechanics.store'), [
             'mechanic_id' => 'MEC-AUDIT-01',
             'mechanic_name' => 'Audit Mechanic Mario',
             'contact_number' => '09187654321',
@@ -315,8 +328,9 @@ class SystemBackendFullAuditTest extends TestCase
             'attendance_date' => $tripSchedule->trip_date->toDateString(),
             'status' => 'Present',
         ]);
-        $this->get(route('driver-attendance'))->assertOk();
-        $this->get(route('mechanic-attendance'))->assertOk();
+        $this->actingAs($operationHead)->get(route('driver-attendance'))->assertOk();
+        $this->actingAs($maintenanceHead)->get(route('mechanic-attendance'))->assertOk();
+        $this->actingAs($operationHead);
 
         // 3.5 Bus Master List
         $busResponse = $this->post(route('bus-master-list.store'), [
@@ -328,6 +342,7 @@ class SystemBackendFullAuditTest extends TestCase
         ]);
         $busResponse->assertRedirect();
         $bus = Bus::where('bus_no', 'BUS-AUDIT-101')->firstOrFail();
+        $bus->operationClients()->syncWithoutDetaching([$client->id]);
         $driver->authorizedBuses()->sync([$bus->id]);
         $this->get(route('bus-master-list'))->assertOk();
 
@@ -411,9 +426,33 @@ class SystemBackendFullAuditTest extends TestCase
         $this->actingAs($maintHead)->post(route('maintenance-referrals.approve', $referral))->assertRedirect();
         $this->assertSame('Approved', $referral->fresh()->status);
 
-        // 4.2 Job Orders
+        // 4.2 Job Orders: referral handoff opens the standard form.
         $this->actingAs($maintStaff)->get(route('job-orders'))->assertOk();
-        $this->actingAs($maintStaff)->post(route('maintenance-referrals.job-order.store', $referral))->assertRedirect();
+        $this->actingAs($maintStaff)
+            ->post(route('maintenance-referrals.job-order.store', $referral))
+            ->assertRedirect(route('job-orders', ['maintenance_referral_id' => $referral->id]));
+        $this->assertDatabaseMissing('job_orders', ['maintenance_referral_id' => $referral->id]);
+
+        $mechanic = Mechanic::create([
+            'mechanic_id' => 'MEC-AUDIT-001',
+            'mechanic_name' => 'Audit Electrical Mechanic',
+            'specialization' => 'Electrical',
+            'employment_status' => 'Active',
+        ]);
+        MechanicAttendance::create([
+            'mechanic_id' => $mechanic->mechanic_id,
+            'mechanic_name' => $mechanic->mechanic_name,
+            'attendance_date' => now(config('app.business_timezone', 'Asia/Manila'))->toDateString(),
+            'status' => 'Present',
+        ]);
+        $this->actingAs($maintStaff)->post(route('job-orders.store'), [
+            'maintenance_referral_id' => $referral->id,
+            'bus_no' => $bus->bus_no,
+            'problem_issue' => 'Alternator failure.',
+            'maintenance_type' => 'Repair',
+            'maintenance_jobs' => ['Wiring and Electrical Troubleshooting'],
+            'mechanic_ids' => [$mechanic->id],
+        ])->assertRedirect()->assertSessionHasNoErrors();
         $jobOrder = JobOrder::where('maintenance_referral_id', $referral->id)->firstOrFail();
         $this->assertSame('On Hold', $jobOrder->status);
         $this->assertSame('Repair', $jobOrder->maintenance_type);
@@ -455,7 +494,6 @@ class SystemBackendFullAuditTest extends TestCase
             'category' => 'Filters',
             'on_hand' => 15,
             'unit_of_measurement' => 'pcs',
-            'reorder_level' => 5,
             'supplier' => 'Shell Lubricants Philippines',
             'storage_location' => 'Bay 4 Shelf B',
         ]);
@@ -507,7 +545,7 @@ class SystemBackendFullAuditTest extends TestCase
         $poResponse = $this->post(route('purchase-orders.store'), [
             'purchase_request_id' => $pr->id,
             'supplier_name' => 'Bendix Brakes Official',
-            'status' => 'Ordered',
+            'status' => 'For Review',
             'items' => [[
                 'pr_no' => $pr->pr_no,
                 'bus_no' => $pr->bus_no,
@@ -519,28 +557,18 @@ class SystemBackendFullAuditTest extends TestCase
         ]);
         $poResponse->assertRedirect('/purchase-orders');
         $po = PurchaseOrder::where('supplier_name', 'Bendix Brakes Official')->firstOrFail();
+        $this->assertSame('For Review', $po->status);
+
+        $this->patch(route('purchase-orders.approve', $po), [
+            'signature' => UploadedFile::fake()->create('purchase-head.png', 20, 'image/png'),
+        ])
+            ->assertRedirect('/purchase-orders');
+        $po->refresh();
         $this->assertSame('Ordered', $po->status);
 
         // 6.2 Maintenance Requests
         $this->get(route('maintenance-requests'))->assertOk();
 
-        // 6.3 Scheduled Purchase
-        $this->get(route('scheduled-purchase'))->assertOk();
-        $spResponse = $this->post(route('scheduled-purchase.store'), [
-            'schedule_name' => 'Monthly Engine Coolant Supply',
-            'item' => 'Fleet Coolant 50/50 Premix 20L',
-            'quantity' => 10,
-            'unit' => 'pails',
-            'estimated_cost' => 1800,
-            'supplier_name' => 'Caltex Lubricants',
-            'frequency' => 'Monthly',
-            'start_date' => now()->toDateString(),
-            'next_purchase_date' => now()->addMonth()->toDateString(),
-            'status' => 'Active',
-            'notes' => 'Automatic replenishment for depot maintenance',
-        ]);
-        $spResponse->assertRedirect();
-        $this->assertTrue(ScheduledPurchase::where('schedule_name', 'Monthly Engine Coolant Supply')->exists());
     }
 
     // =========================================================================
@@ -650,20 +678,15 @@ class SystemBackendFullAuditTest extends TestCase
             ->assertRedirect();
         $this->assertSame('Approved', $referral->fresh()->status);
 
-        // 7.6 Job Order Creation
+        // 7.6 Referral handoff does not automatically create a JO.
         $this->actingAs($maintStaff)
             ->post(route('maintenance-referrals.job-order.store', $referral))
-            ->assertRedirect();
+            ->assertRedirect(route('job-orders', ['maintenance_referral_id' => $referral->id]));
 
-        $jobOrder = JobOrder::where('maintenance_referral_id', $referral->id)->firstOrFail();
-        $this->assertSame('On Hold', $jobOrder->status);
-        $this->assertSame($bus->bus_no, $jobOrder->bus_no);
-        $this->assertSame($incident->id, $jobOrder->incident_id);
-
-        // Assign mechanic
         $mechanic = Mechanic::create([
             'mechanic_id' => 'MEC-E2E-701',
             'mechanic_name' => 'Roberto Clutch Specialist',
+            'specialization' => 'Electrical, Diagnostics',
             'employment_status' => 'Active',
             'shift' => 'Day',
         ]);
@@ -674,49 +697,62 @@ class SystemBackendFullAuditTest extends TestCase
             'status' => 'Present',
         ]);
 
-        $this->actingAs($maintStaff)->put(route('job-orders.update', $jobOrder), [
-            'job_order_no' => $jobOrder->job_order_no,
-            'bus_no' => $jobOrder->bus_no,
-            'problem_issue' => $jobOrder->problem_issue,
+        $this->actingAs($maintStaff)->post(route('job-orders.store'), [
+            'maintenance_referral_id' => $referral->id,
+            'bus_no' => $bus->bus_no,
+            'problem_issue' => $incident->description,
             'maintenance_type' => 'Repair',
-            'assigned_mechanic' => $mechanic->mechanic_name,
+            'maintenance_jobs' => ['Wiring and Electrical Troubleshooting'],
+            'mechanic_ids' => [$mechanic->id],
             'parts' => [
                 ['name' => 'Clutch Master Cylinder 24V', 'quantity' => 1, 'unit' => 'pcs'],
             ],
-        ])->assertRedirect();
+            'estimated_duration_value' => 4,
+            'estimated_duration_unit' => 'Hours',
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
-        $jobOrder->refresh();
-        $this->assertSame('On Going', $jobOrder->status);
+        $jobOrder = JobOrder::where('maintenance_referral_id', $referral->id)->firstOrFail();
+        $this->assertSame('On Hold', $jobOrder->status);
+        $this->assertSame($bus->bus_no, $jobOrder->bus_no);
+        $this->assertSame($incident->id, $jobOrder->incident_id);
+        $this->assertSame('For Review', $jobOrder->review_status);
+
+        $this->actingAs($maintHead)->post(route('job-orders.approve', $jobOrder), [
+            'electronic_signature' => $maintHead->name,
+            'signature_image' => 'data:image/png;base64,'.base64_encode(file_get_contents(public_path('img/gct_logo.png'))),
+            'duration_decision' => 'adjust',
+            'verified_duration_value' => 4,
+            'verified_duration_unit' => 'Hours',
+            'duration_adjustment_reason' => 'Verified duration for the incident repair.',
+        ])->assertRedirect();
+        $this->assertSame('Approved', $jobOrder->fresh()->review_status);
+        $this->assertSame('On Hold', $jobOrder->fresh()->status);
 
         // 7.7 Job Order creates Purchase Request
         $this->actingAs($maintStaff)
-            ->post(route('job-orders.create-pr', $jobOrder))
-            ->assertRedirect();
+            ->post(route('purchase-requests.store'), [
+                'job_order_no' => $jobOrder->job_order_no,
+                'bus_no' => $jobOrder->bus_no,
+            ])
+            ->assertRedirect(route('purchase-requests', ['record_view' => 'active'], false));
 
         $originalPr = PurchaseRequest::where('job_order_no', $jobOrder->job_order_no)->firstOrFail();
         $this->assertSame('Submitted', $originalPr->status);
-
-        // Maintenance Head approves PR
-        $this->actingAs($maintHead)
-            ->post(route('purchase-requests.approve', $originalPr))
-            ->assertRedirect();
-        $this->assertSame('Approved', $originalPr->fresh()->status);
 
         // Warehouse routes PR to Purchase
         $this->actingAs($warehouseHead)
             ->post(route('part-requests.send-to-purchase', $originalPr))
             ->assertRedirect();
 
-        $purchasePr = PurchaseRequest::where('job_order_no', $jobOrder->job_order_no)
-            ->where('id', '!=', $originalPr->id)
-            ->firstOrFail();
+        $purchasePr = $originalPr->fresh();
         $this->assertSame('For Purchase', $purchasePr->status);
+        $this->assertSame(1, PurchaseRequest::where('job_order_no', $jobOrder->job_order_no)->count());
 
         // 7.8 Purchase creates Purchase Order
         $this->actingAs($purchaseHead)->post(route('purchase-orders.store'), [
             'purchase_request_id' => $purchasePr->id,
             'supplier_name' => 'Asian Transmission Corp',
-            'status' => 'Ordered',
+            'status' => 'For Review',
             'items' => [[
                 'pr_no' => $purchasePr->pr_no,
                 'bus_no' => $purchasePr->bus_no,
@@ -728,6 +764,15 @@ class SystemBackendFullAuditTest extends TestCase
         ])->assertRedirect('/purchase-orders');
 
         $po = PurchaseOrder::where('supplier_name', 'Asian Transmission Corp')->firstOrFail();
+        $this->assertSame('For Review', $po->status);
+
+        $this->actingAs($purchaseHead)
+            ->patch(route('purchase-orders.approve', $po), [
+                'signature' => UploadedFile::fake()->create('purchase-head.png', 20, 'image/png'),
+            ])
+            ->assertRedirect('/purchase-orders');
+
+        $po->refresh();
         $this->assertSame('Ordered', $po->status);
 
         // Update PO to For Delivery
@@ -737,22 +782,40 @@ class SystemBackendFullAuditTest extends TestCase
 
         // 7.9 Warehouse receives delivery and posts inventory
         $this->actingAs($warehouseHead)
-            ->post(route('incoming-deliveries.receive', $po))
+            ->post(route('incoming-deliveries.receive', $po), ['received_quantities' => [1]])
             ->assertRedirect('/warehouse/incoming-deliveries');
 
         $inventoryItem = InventoryItem::where('item_name', 'Clutch Master Cylinder 24V')->firstOrFail();
         $this->assertSame(1, (int) $inventoryItem->quantity_available);
 
-        // 7.10 Maintenance approval is already complete; Warehouse Staff issues after receipt.
+        // 7.10 Physical stock-out uses the linked IR and signed SWIS handover.
+        $itemRequest = ItemRequest::create([
+            'job_order_id' => $jobOrder->id,
+            'requested_by' => $maintStaff->id,
+            'status' => 'Submitted',
+            'requested_parts' => [[
+                'name' => 'Clutch Master Cylinder 24V',
+                'quantity' => 1,
+                'unit' => 'pcs',
+                'inventory_item_id' => $inventoryItem->id,
+            ]],
+        ]);
         $this->actingAs($warehouseStaff)
-            ->post(route('part-requests.issue', $originalPr))
-            ->assertRedirect();
+            ->post(route('warehouse.item-requests.issue', $itemRequest), [
+                'received_by' => $mechanic->mechanic_name,
+                'signed_slip' => UploadedFile::fake()->create('signed-issuance.pdf', 20, 'application/pdf'),
+                'handover_confirmed' => '1',
+                'issued_quantities' => [1],
+            ])
+            ->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertSame('Issued', $originalPr->fresh()->status);
+        $this->assertSame('Delivered', $originalPr->fresh()->status);
+        $this->assertSame('Issued', $itemRequest->fresh()->status);
         $this->assertSame('Issued', $jobOrder->fresh()->part_status);
         $this->assertSame(0, (int) $inventoryItem->fresh()->quantity_available);
 
         // 7.11 Maintenance completes Job Order
+        $jobOrder->update(['status' => 'On Going']);
         $this->actingAs($maintStaff)
             ->post(route('job-orders.finish', $jobOrder))
             ->assertRedirect();
@@ -844,7 +907,7 @@ class SystemBackendFullAuditTest extends TestCase
         $this->assertNull($standaloneIncident->tripSchedule);
 
         $this->actingAs($opHead)
-            ->get(route('incidents.show', $standaloneIncident))
+            ->get(route('incidents.show', ['incident' => $standaloneIncident->incident_no, 'embedded' => 1]))
             ->assertOk();
     }
 

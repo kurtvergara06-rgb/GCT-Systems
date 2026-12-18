@@ -107,9 +107,8 @@ class AutoSchedulingController extends Controller
                 'status',
                 'Active'
             )
-            ->whereNotIn('bus_no', JobOrder::query()
-                ->where('status', '!=', 'Completed')
-                ->select('bus_no'))
+            ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()
+                                ->select('bus_no'))
             ->count();
 
         $unavailableDrivers =
@@ -138,6 +137,10 @@ class AutoSchedulingController extends Controller
         );
 
         $activeRoutes = ShuttleRoute::query()
+            ->where(function ($query): void {
+                $query->whereNull('operation_client_id')
+                    ->orWhereHas('client', fn ($client) => $client->where('status', 'Active'));
+            })
             ->where(
                 'status',
                 'Active'
@@ -164,6 +167,67 @@ class AutoSchedulingController extends Controller
                 'activeRoutes'
             )
         );
+    }
+
+    /**
+     * Read-only monthly trip summary for the Auto Scheduling calendar.
+     * Count trips, not bus slots. Only active routes and schedulable statuses
+     * appear; the pending bucket follows the same eligibility query as index().
+     */
+    public function calendar(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'month' => ['required', 'date_format:Y-m'],
+            'shuttle_route_id' => ['nullable'],
+        ]);
+
+        $month = Carbon::createFromFormat('!Y-m', $validated['month'], config('app.business_timezone', 'Asia/Manila'));
+        $start = $month->copy()->startOfMonth()->toDateString();
+        $end = $month->copy()->endOfMonth()->toDateString();
+        $route = $validated['shuttle_route_id'] ?? 'all';
+
+        $query = TripSchedule::query()
+            ->whereBetween('trip_date', [$start, $end])
+            ->whereIn('status', ['Scheduled', 'Ready'])
+            ->whereHas('shuttleRoute', fn ($builder) => $builder->where('status', 'Active'));
+
+        if ($route !== 'all') {
+            $query->where('shuttle_route_id', $route);
+        }
+
+        $totals = (clone $query)
+            ->selectRaw('trip_date, COUNT(*) as total')
+            ->groupBy('trip_date')
+            ->pluck('total', 'trip_date');
+
+        $assigned = (clone $query)
+            ->where('assignment_status', 'Assigned')
+            ->selectRaw('trip_date, COUNT(*) as total')
+            ->groupBy('trip_date')
+            ->pluck('total', 'trip_date');
+
+        $pending = (clone $query)
+            ->notDeparted()
+            ->where('assignment_status', '!=', 'Assigned')
+            ->selectRaw('trip_date, COUNT(*) as total')
+            ->groupBy('trip_date')
+            ->pluck('total', 'trip_date');
+
+        $days = [];
+        foreach ($month->copy()->startOfMonth()->daysUntil($month->copy()->endOfMonth()->addDay()) as $day) {
+            $date = $day->toDateString();
+            $days[] = [
+                'date' => $date,
+                'total' => (int) ($totals[$date] ?? 0),
+                'pending' => (int) ($pending[$date] ?? 0),
+                'assigned' => (int) ($assigned[$date] ?? 0),
+            ];
+        }
+
+        return response()->json([
+            'month' => $month->format('Y-m'),
+            'days' => $days,
+        ]);
     }
 
     /**
@@ -228,7 +292,7 @@ class AutoSchedulingController extends Controller
             ?? 'all';
 
         $trips = TripSchedule::query()
-            ->with(['shuttleRoute', 'assignments'])
+            ->with(['shuttleRoute.client', 'assignments'])
             ->withCount('assignments')
             ->notDeparted()
             ->whereDate(
@@ -274,7 +338,9 @@ class AutoSchedulingController extends Controller
                 }
             )
             ->orderBy('departure_time')
-            ->get();
+            ->get()
+            ->filter(fn (TripSchedule $trip): bool => $this->routeMatchesTripClient($trip))
+            ->values();
 
         $drivers = $this->assumedPresentDrivers($scheduleDate);
 
@@ -284,9 +350,8 @@ class AutoSchedulingController extends Controller
                 'status',
                 'Active'
             )
-            ->whereNotIn('bus_no', JobOrder::query()
-                ->where('status', '!=', 'Completed')
-                ->select('bus_no'))
+            ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()
+                                ->select('bus_no'))
             ->orderBy('bus_no')
             ->get();
 
@@ -760,6 +825,7 @@ class AutoSchedulingController extends Controller
             // generated previews now carry a Driver master id, not attendance.
             'driver_attendance_id' => ['nullable', 'integer', 'exists:drivers,id'],
             'bus_id' => ['nullable', 'integer', 'exists:buses,id'],
+            'list_alternative_pairs' => ['sometimes', 'boolean'],
             'recommendations' => ['sometimes', 'array', 'max:200'],
             'recommendations.*.trip_schedule_id' => ['required', 'integer'],
             'recommendations.*.driver_attendance_id' => ['required', 'integer'],
@@ -774,31 +840,27 @@ class AutoSchedulingController extends Controller
         $date = $trip->trip_date->toDateString();
         $drivers = $this->assumedPresentDrivers($date);
         $buses = Bus::query()->whereIn('fleet_purpose', ['Regular', 'Reserve'])->where('status', 'Active')
-            ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
-            ->orderBy('bus_no')->get(['id', 'bus_no', 'fleet_purpose'])
-            ->filter(fn (Bus $bus) => $this->busMatchesTripClient($trip, $bus))->values();
-        // First request without both selections supplies allowed choices.
-        if (empty($validated['driver_attendance_id']) || empty($validated['bus_id'])) {
+            ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()->select('bus_no'))
+            ->get(['id', 'bus_no', 'fleet_purpose'])
+            ->filter(fn (Bus $bus) => $this->busMatchesTripClient($trip, $bus))
+            // Regular first; each fleet group is ascending by body number.
+            ->sort(function (Bus $a, Bus $b): int {
+                $fleet = ($a->fleet_purpose === 'Reserve' ? 1 : 0)
+                    <=> ($b->fleet_purpose === 'Reserve' ? 1 : 0);
+                return $fleet ?: (strnatcasecmp((string) $a->bus_no, (string) $b->bus_no)
+                    ?: ($a->id <=> $b->id));
+            })->values();
+        // Legacy edit requests still return the driver and bus choices.
+        // Alternative refresh requests continue to read-only pair validation.
+        if (empty($validated['list_alternative_pairs'])
+            && (empty($validated['driver_attendance_id']) || empty($validated['bus_id']))) {
             return response()->json([
                 'drivers' => $drivers->map(fn ($d) => ['id' => $d->id, 'name' => $d->driver_name, 'status' => $d->status])->values(),
                 'buses' => $buses->map(fn ($b) => ['id' => $b->id, 'name' => $b->bus_no.($b->fleet_purpose === 'Reserve' ? ' (Reserve — Head assignment only)' : ''), 'purpose' => $b->fleet_purpose])->values(),
             ]);
         }
-        $driver = $drivers->firstWhere('id', (int) $validated['driver_attendance_id']);
-        $bus = $buses->firstWhere('id', (int) $validated['bus_id']);
-        if (! $driver || ! $bus) {
-            throw ValidationException::withMessages(['assignment' => 'Selected driver or bus is not eligible for this trip.']);
-        }
-        if ($bus->fleet_purpose === 'Reserve') {
-            $actor = auth()->user();
-            if (! $actor?->canAssignReserveBus()) {
-                throw ValidationException::withMessages([
-                    'bus_id' => 'Only Operations Head may select a Reserve Bus.',
-                ]);
-            }
-        }
-        $this->assertAuthorizedBusPair($driver->driver_id, (int) $bus->id, 'assignment');
-        $this->assertBusMatchesTripClient($trip, $bus, 'assignment');
+        $driver = $drivers->firstWhere('id', (int) ($validated['driver_attendance_id'] ?? 0));
+        $bus = $buses->firstWhere('id', (int) ($validated['bus_id'] ?? 0));
         $others = collect($validated['recommendations'] ?? []);
         $tripIds = $others->pluck('trip_schedule_id')->push($trip->id)->unique();
         $otherTrips = TripSchedule::query()->whereIn('id', $tripIds)->get()->keyBy('id');
@@ -825,6 +887,74 @@ class AutoSchedulingController extends Controller
                 'trip_date' => $otherTrip?->trip_date?->toDateString(),
             ];
         });
+        if (! empty($validated['list_alternative_pairs'])) {
+            // Read-only suggestions after a preview Remove: do not modify any
+            // assignments or draft records. Prefer eligible Regular pairs.
+            $capacity = max(1, (int) $trip->required_buses);
+            if ($trip->assignments()->count() + 1
+                + $others->where('trip_schedule_id', $trip->id)->count() > $capacity) {
+                return response()->json(['valid_pairs' => [], 'alternative_drivers' => [],
+                    'alternative_buses' => []]);
+            }
+            $authorized = Driver::query()->whereIn('driver_id', $drivers->pluck('driver_id'))
+                ->with('authorizedBuses:id')->get()->keyBy('driver_id');
+            $pairs = collect();
+            foreach ($buses as $candidateBus) {
+                if ($this->busHasConflict($trip, (int) $candidateBus->id, $existing, $generated)) {
+                    continue;
+                }
+                foreach ($drivers as $candidateDriver) {
+                    if ($this->driverHasConflict($trip, $candidateDriver->driver_id, $existing, $generated)) {
+                        continue;
+                    }
+                    if ($candidateBus->fleet_purpose !== 'Reserve'
+                        && ! $authorized->get($candidateDriver->driver_id)?->authorizedBuses
+                            ?->contains('id', (int) $candidateBus->id)) {
+                        continue;
+                    }
+                    $pairs->push([
+                        'driver_attendance_id' => (int) $candidateDriver->id,
+                        'driver_label' => (string) $candidateDriver->driver_name,
+                        'bus_id' => (int) $candidateBus->id,
+                        'bus_label' => (string) $candidateBus->bus_no
+                            .($candidateBus->fleet_purpose === 'Reserve' ? ' (Reserve)' : ''),
+                        'eligibility_source' => 'laravel_rules',
+                        'reason' => 'Eligible at preview refresh; apply and confirm are revalidated by Laravel.',
+                    ]);
+                    if ($pairs->count() >= 20) {
+                        break 2;
+                    }
+                }
+            }
+            // Do not advertise Reserve as assignable while a Regular pair is
+            // available; confirmation always enforces Regular-first priority.
+            if ($pairs->contains(fn ($pair) => ! str_contains($pair['bus_label'], '(Reserve)'))) {
+                $pairs = $pairs->reject(fn ($pair) => str_contains($pair['bus_label'], '(Reserve)'))->values();
+            }
+            return response()->json([
+                'valid_pairs' => $pairs->all(),
+                'alternative_drivers' => $pairs->unique('driver_attendance_id')
+                    ->map(fn ($pair) => ['id' => $pair['driver_attendance_id'],
+                        'label' => $pair['driver_label']])->values()->all(),
+                'alternative_buses' => $pairs->unique('bus_id')
+                    ->map(fn ($pair) => ['id' => $pair['bus_id'],
+                        'label' => $pair['bus_label']])->values()->all(),
+            ]);
+        }
+
+        if (! $driver || ! $bus) {
+            throw ValidationException::withMessages(['assignment' => 'Selected driver or bus is not eligible for this trip.']);
+        }
+        if ($bus->fleet_purpose === 'Reserve') {
+            $actor = auth()->user();
+            if (! $actor?->canAssignReserveBus()) {
+                throw ValidationException::withMessages([
+                    'bus_id' => 'Only Operations Head may select a Reserve Bus.',
+                ]);
+            }
+        }
+        $this->assertAuthorizedBusPair($driver->driver_id, (int) $bus->id, 'assignment');
+        $this->assertBusMatchesTripClient($trip, $bus, 'assignment');
         if ($this->driverHasConflict($trip, $driver->driver_id, $existing, $generated)
             || $this->busHasConflict($trip, (int) $bus->id, $existing, $generated)) {
             throw ValidationException::withMessages(['assignment' => 'This driver or bus overlaps another existing or preview assignment.']);
@@ -1150,6 +1280,7 @@ class AutoSchedulingController extends Controller
                 ->get();
 
             foreach ($trips as $trip) {
+                $this->assertRouteMatchesTripClient($trip, 'recommendations');
                 if ($trip->hasDeparted() || ! in_array($trip->status, ['Scheduled', 'Ready'], true)) {
                     $recommendationIndex = $recommendations->search(
                         fn (array $item): bool => (int) $item['trip_schedule_id'] === (int) $trip->id
@@ -1267,10 +1398,9 @@ class AutoSchedulingController extends Controller
                     $this->assertBusMatchesTripClient($trip, $bus, $field);
                 }
 
-                if ($bus && JobOrder::query()
+                if ($bus && JobOrder::query()->blocksDispatch()
                     ->where('bus_no', $bus->bus_no)
-                    ->where('status', '!=', 'Completed')
-                    ->exists()) {
+                                        ->exists()) {
                     throw ValidationException::withMessages([
                         $field => 'A selected bus has an unresolved Maintenance Job Order. Generate the schedule again.',
                     ]);
@@ -1287,8 +1417,8 @@ class AutoSchedulingController extends Controller
                     $regularCandidates = Bus::query()
                         ->where('fleet_purpose', 'Regular')
                         ->where('status', 'Active')
-                        ->whereNotIn('bus_no', JobOrder::query()
-                            ->where('status', '!=', 'Completed')->select('bus_no'))
+                        ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()
+                            ->select('bus_no'))
                         ->lockForUpdate()
                         ->get();
 
@@ -2159,6 +2289,8 @@ class AutoSchedulingController extends Controller
                     ]);
                 }
 
+                $this->assertRouteMatchesTripClient($trip, 'trip_schedule_id');
+
                 /*
                 |--------------------------------------------------------------------------
                 | Preserve the original trip duration
@@ -2239,7 +2371,7 @@ class AutoSchedulingController extends Controller
                         'status',
                         'Active'
                     )
-                    ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
+                    ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()->select('bus_no'))
                     ->orderBy('bus_no')
                     ->lockForUpdate()
                     ->get();
@@ -2516,6 +2648,35 @@ class AutoSchedulingController extends Controller
      * A dedicated client trip uses only that client's buses. A general
      * service uses only unallocated buses; borrowing needs explicit review.
      */
+    private function routeMatchesTripClient(TripSchedule $trip): bool
+    {
+        $route = $trip->shuttleRoute;
+        if (! $route || $route->status !== 'Active') {
+            return false;
+        }
+
+        // General services must use a route with no client allocation.
+        // Dedicated services require the selected client's active route.
+        if (! $route->operation_client_id) {
+            return blank($trip->client_name);
+        }
+
+        $client = $route->client ?? $route->client()->first();
+        return $client !== null
+            && $client->status === 'Active'
+            && filled($trip->client_name)
+            && mb_strtolower(trim((string) $client->name)) === mb_strtolower(trim((string) $trip->client_name));
+    }
+
+    private function assertRouteMatchesTripClient(TripSchedule $trip, string $field): void
+    {
+        if (! $this->routeMatchesTripClient($trip)) {
+            throw ValidationException::withMessages([
+                $field => 'The selected route is not allocated to this active client. Assign the correct client route and regenerate the schedule.',
+            ]);
+        }
+    }
+
     private function busMatchesTripClient(TripSchedule $trip, Bus $bus): bool
     {
         // Reserve units are unallocated shared emergency assets. They may be

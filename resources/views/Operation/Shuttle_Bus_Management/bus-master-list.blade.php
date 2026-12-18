@@ -120,7 +120,7 @@
                     Updating bus records...
                 </div>
 
-                <div class="table-wrap">
+                <div class="table-wrap gct-responsive-records gct-sticky-actions gct-master-scroll-10" role="region" tabindex="0" aria-label="Bus Master List records, scrollable">
                     <table class="bus-table {{ request('fleet_purpose') === 'Reserve' ? 'bus-table--reserve' : '' }}">
                         <thead>
                             <tr>
@@ -133,12 +133,6 @@
                                 <th>
                                     <div class="th-content">
                                         <span>Plate Number</span>
-                                        <i class="fa-solid fa-up-down sort-icon" aria-hidden="true"></i>
-                                    </div>
-                                </th>
-                                <th>
-                                    <div class="th-content">
-                                        <span>Model</span>
                                         <i class="fa-solid fa-up-down sort-icon" aria-hidden="true"></i>
                                     </div>
                                 </th>
@@ -167,15 +161,11 @@
                                             <div class="bus-icon-badge {{ $displayStatus === 'Active' ? 'is-active' : 'is-muted' }}" aria-hidden="true">
                                                 <i class="fa-solid fa-bus"></i>
                                             </div>
-                                            <span class="bus-id-text" title="{{ $bus->bus_no }}">{{ $bus->bus_no }}</span>
+                                            <x-ui.id-badge :value="$bus->bus_no" size="small" tone="neutral" class="bus-id-text" />
                                         </div>
                                     </td>
                                     <td>
                                         <span class="bus-plate-text">{{ $bus->plate_no ?: '—' }}</span>
-                                    </td>
-
-                                    <td>
-                                        <span class="bus-model-text" title="{{ $bus->bus_model ?: 'Not specified' }}">{{ $bus->bus_model ?: '—' }}</span>
                                     </td>
 
                                     <td>
@@ -196,7 +186,7 @@
                                                     <button type="button" class="bus-more-trigger" data-bus-more aria-label="Show {{ $bus->operationClients->count() - 1 }} more companies for bus {{ $bus->bus_no }}" aria-expanded="false">+{{ $bus->operationClients->count() - 1 }} more <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
                                                     <div class="bus-more-source" hidden>
                                                         @foreach($bus->operationClients->skip(1) as $company)
-                                                            <div class="bus-more-entry bus-identity-entry"><span class="bus-identity-avatar bus-company-avatar" aria-hidden="true"><i class="fa-solid fa-building"></i></span><span class="bus-identity-details"><strong title="{{ $company->name }} — {{ $company->status }}">{{ $company->name }}</strong><small>Client / Company · {{ $company->status }}</small></span></div>
+                                                            <div class="bus-more-entry bus-identity-entry"><span class="bus-identity-avatar bus-company-avatar" aria-hidden="true"><i class="fa-solid fa-building"></i></span><span class="bus-identity-details"><strong title="{{ $company->name }} — {{ $company->status }}">{{ $company->name }}</strong><small>Client / Company · <x-ui.status-badge :status="$company->status" /></small></span></div>
                                                         @endforeach
                                                     </div>
                                                 @endif
@@ -219,7 +209,7 @@
                                     @endunless
                                     <td class="bus-actions-cell">
                                         <div class="actions">
-                                            <button type="button" class="action-btn view open-view-bus" title="View Bus" aria-label="View bus {{ $bus->bus_no }}"
+                                            <x-ui.action-button type="view" class="open-view-bus" title="View Bus" aria-label="View bus {{ $bus->bus_no }}"
                                                 data-bus-no="{{ $bus->bus_no }}"
                                                 data-bus-no-locked="{{ $bus->bus_no_locked ? '1' : '0' }}" data-plate-no="{{ $bus->plate_no }}"
                                                 data-bus-model="{{ $bus->bus_model }}" data-year-model="{{ $bus->year_model }}"
@@ -227,14 +217,14 @@
                                                 data-route-grouping="{{ $bus->route_grouping }}"
                                                 data-display-route="{{ $bus->display_route_name }}"
                                                 data-client-allocation-type="{{ $bus->client_allocation_type }}"
-                                                data-client-names="{{ $bus->operationClients->pluck('name')->join(', ') }}" data-authorized-drivers="{{ $bus->authorizedDrivers->pluck('driver_name')->join(', ') }}">
-                                                <i class="fa-solid fa-eye" aria-hidden="true"></i>
-                                            </button>
+                                                data-client-names="{{ $bus->operationClients->pluck('name')->join(', ') }}" data-authorized-drivers="{{ $bus->authorizedDrivers->pluck('driver_name')->join(', ') }}"
+                                            />
                                             @if($canEditOperation)
-                                            <button
-                                                class="action-btn edit open-edit-bus"
-                                                type="button"
-                                                @if($bus->maintenance_locked || $displayStatus === 'Under Maintenance') disabled aria-disabled="true" title="Locked: bus Under Maintenance" @else title="Edit Bus" @endif
+                                            <x-ui.action-button
+                                                type="edit"
+                                                class="open-edit-bus"
+                                                title="{{ $bus->maintenance_locked || $displayStatus === 'Under Maintenance' ? 'Locked: bus Under Maintenance' : 'Edit Bus' }}"
+                                                :disabled="$bus->maintenance_locked || $displayStatus === 'Under Maintenance'"
                                                 data-id="{{ $bus->id }}"
                                                 data-bus-no="{{ $bus->bus_no }}"
                                                 data-plate-no="{{ $bus->plate_no }}"
@@ -248,7 +238,7 @@
                                                 data-client-allocation-type="{{ $bus->client_allocation_type }}"
                                                 data-client-names="{{ $bus->operationClients->pluck('name')->join(', ') }}"
                                                 data-update-url="/bus-master-list/{{ $bus->id }}"
-                                            ><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></button>
+                                            />
 
                                             @if($displayStatus === 'Active')
                                             <form action="{{ route('bus-master-list.deactivate', $bus, false) }}" method="POST"
@@ -287,7 +277,7 @@
                                 </tr>
                             @empty
                                 <x-ui.empty-row
-                                    colspan="{{ request('fleet_purpose') === 'Reserve' ? 5 : 7 }}"
+                                    colspan="{{ request('fleet_purpose') === 'Reserve' ? 4 : 6 }}"
                                     icon="fa-bus"
                                     message="No Bus Records Found"
                                     description="There are no buses matching the selected fleet and filters."
@@ -442,11 +432,11 @@
         <input type="hidden" name="client_allocation_submitted" value="1">
         <div class="bus-multi-client-tags" data-client-tags aria-live="polite"></div>
         <div class="bus-multi-client-entry">
-            <input type="text" id="create_client_name_entry" maxlength="100" placeholder="Enter a client, e.g. SM" aria-label="Client name">
+            <select id="create_client_name_entry" aria-label="Select registered client"><option value="">Select registered client / company</option>@foreach($companyOptions as $companyName)<option value="{{ $companyName }}">{{ $companyName }}</option>@endforeach</select>
             <button type="button" data-add-client><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
         </div>
     </div>
-    <small>Type one client and press Enter or Add. You can add multiple clients.</small>
+    <small>Select an existing registered client and click Add. Multiple allocations are supported.</small>
 
 </div>
 </section>
@@ -500,6 +490,8 @@
                         name="bus_no"
                         id="edit_bus_no"
                         required
+                        readonly
+                        aria-readonly="true"
                         aria-describedby="editBusNoLockHint"
                     ></div>
                 </div>
@@ -559,7 +551,7 @@
                     </select></div>
                 </div>
                         </div>
-                        <p id="editBusNoLockHint" class="bus-no-lock-hint full-width" hidden><i class="fa-solid fa-lock" aria-hidden="true"></i> Bus ID (Body Number) is locked because this bus has related operational history.</p>
+                        <p id="editBusNoLockHint" class="bus-no-lock-hint full-width"><i class="fa-solid fa-lock" aria-hidden="true"></i> Bus ID (Body Number) is permanent and cannot be changed after creation.</p>
                     </div>
                     <div class="bus-modal-lower">
 <section class="bus-modal-panel">
@@ -583,11 +575,11 @@
         <input type="hidden" name="client_allocation_submitted" value="1">
         <div class="bus-multi-client-tags" data-client-tags aria-live="polite"></div>
         <div class="bus-multi-client-entry">
-            <input type="text" id="edit_client_name_entry" maxlength="100" placeholder="Enter a client, e.g. SM" aria-label="Client name">
+            <select id="edit_client_name_entry" aria-label="Select registered client"><option value="">Select registered client / company</option>@foreach($companyOptions as $companyName)<option value="{{ $companyName }}">{{ $companyName }}</option>@endforeach</select>
             <button type="button" data-add-client><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
         </div>
     </div>
-    <small>Add or remove client chips individually. Changes are blocked during an unfinished dispatched trip.</small>
+    <small>Select existing clients or remove allocations individually. Changes are blocked during an unfinished dispatched trip.</small>
     <p id="existingSharedClientNotice" class="bus-client-existing-note" hidden>Existing client allocations are shown above. Edit the list to change them.</p>
 </div>
 </section>

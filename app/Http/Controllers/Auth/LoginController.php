@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\Admin\User;
+use App\Models\Admin\ActivityLog;
+use Illuminate\Support\Facades\Cache;
 use App\Services\ActivityLogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,10 +16,6 @@ use Illuminate\Support\Facades\RateLimiter;
 
 class LoginController extends Controller
 {
-    private const MAX_LOGIN_ATTEMPTS = 5;
-
-    private const LOGIN_COOLDOWN_SECONDS = 300;
-
     /**
      * Show the login page, or return an already-authenticated user to the
      * correct first-login step / department dashboard.
@@ -28,10 +26,6 @@ class LoginController extends Controller
         $user = $request->user();
 
         if ($user !== null) {
-            if (! $user->onboarding_completed) {
-                return redirect()->route('onboarding.show');
-            }
-
             if ($user->must_change_password) {
                 return redirect()->route('account.settings');
             }
@@ -102,7 +96,17 @@ class LoginController extends Controller
             }
         }
 
-        if (RateLimiter::tooManyAttempts($loginKey, self::MAX_LOGIN_ATTEMPTS)) {
+        $policy = \App\Services\SecurityPolicy::current();
+        $maxAttempts = (int) $policy['failed_attempts'];
+        $cooldownSeconds = (int) $policy['lockout_duration'] * 60;
+        if (RateLimiter::tooManyAttempts($loginKey, $maxAttempts)) {
+            // At most one additional audit record per email/IP cooldown window.
+            $auditKey = 'login-lockout-audit:'.hash('sha256', $loginKey);
+            if (Cache::add($auditKey, true, $cooldownSeconds)) {
+                $this->auditLoginSecurity($request, $user, 'Login blocked during cooldown',
+                    'Login request denied during the configured cooldown.');
+            }
+
             return back()
                 ->withInput($request->only('email', 'remember'))
                 ->with('login_lockout_seconds', RateLimiter::availableIn($loginKey))
@@ -115,7 +119,17 @@ class LoginController extends Controller
         }
 
         if ($user === null || ! Hash::check($credentials['password'], $user->password)) {
-            RateLimiter::hit($loginKey, self::LOGIN_COOLDOWN_SECONDS);
+            RateLimiter::hit($loginKey, $cooldownSeconds);
+            $attempts = RateLimiter::attempts($loginKey);
+            $locked = $attempts >= $maxAttempts;
+            $this->auditLoginSecurity(
+                $request,
+                $user,
+                $locked ? 'Login temporarily locked' : 'Failed login attempt',
+                $locked
+                    ? 'Configured login attempt threshold reached; cooldown started.'
+                    : sprintf('Unsuccessful authentication attempt %d of %d.', $attempts, $maxAttempts)
+            );
 
             return back()
                 ->withInput($request->only('email', 'remember'))
@@ -129,6 +143,9 @@ class LoginController extends Controller
         Auth::login($user, $remember);
 
         $request->session()->regenerate();
+        if (! $policy['allow_multiple_sessions']) {
+            \App\Services\SecurityPolicy::revokeOtherSessions((int) $user->id, $request->session()->getId());
+        }
 
         /** @var User|null $authenticatedUser */
         $authenticatedUser = Auth::user();
@@ -163,10 +180,6 @@ class LoginController extends Controller
         }
 
         $request->session()->forget('url.intended');
-
-        if (! $authenticatedUser->onboarding_completed) {
-            return redirect()->route('onboarding.show');
-        }
 
         if ($authenticatedUser->must_change_password) {
             return redirect()->route('account.settings');
@@ -208,6 +221,37 @@ class LoginController extends Controller
         $request->session()->regenerateToken();
 
         return redirect()->route('login');
+    }
+
+    /**
+     * Record failed authentication without writing attempted credentials or
+     * unrecognized email addresses. Audit failure must not break login.
+     */
+    private function auditLoginSecurity(
+        Request $request,
+        ?User $user,
+        string $activity,
+        string $details
+    ): void {
+        try {
+            ActivityLog::query()->create([
+                'user_id' => $user?->id,
+                'user_name' => $user?->name ?? 'Unrecognized account',
+                'user_role' => $user
+                    ? ucfirst((string) $user->department).' '.ucfirst((string) $user->role)
+                    : 'Unauthenticated',
+                'department' => $user?->department ?? 'System',
+                'activity' => $activity,
+                'module' => 'Admin',
+                'reference' => null,
+                'event_type' => 'Security',
+                'details' => $details,
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
     }
 
     private function redirectByDepartmentAndRole(?string $department, ?string $role): string

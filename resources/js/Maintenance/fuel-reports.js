@@ -1,11 +1,5 @@
 import Chart from 'chart.js/auto';
 
-window.addEventListener('gct:navigation-before', () => {
-  document.querySelectorAll('.fuel-page canvas').forEach((canvas) => {
-    Chart.getChart(canvas)?.destroy();
-  });
-});
-
 window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fuel-page', () => {
 
   const page =
@@ -86,48 +80,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
     );
 
 
-  const fuelModalDescription =
-    document.getElementById(
-      'fuelModalDescription'
-    );
-
-
-  const fuelGpsLookupButton =
-    document.getElementById(
-      'fuelGpsLookupButton'
-    );
-
-
-  const fuelPreviewDistance =
-    document.getElementById(
-      'fuelPreviewDistance'
-    );
-
-
-  const fuelPreviewIdling =
-    document.getElementById(
-      'fuelPreviewIdling'
-    );
-
-
-  const fuelEfficiencyDistance =
-    document.getElementById(
-      'fuelEfficiencyDistance'
-    );
-
-
-  const fuelEfficiencyLiters =
-    document.getElementById(
-      'fuelEfficiencyLiters'
-    );
-
-
-  const fuelRemarksCount =
-    document.getElementById(
-      'fuelRemarksCount'
-    );
-
-
   const saveFuelText =
     document.getElementById(
       'saveFuelText'
@@ -149,6 +101,11 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
   const busNoInput =
     document.getElementById(
       'fuelBusNo'
+    );
+
+  const fuelGpsLookupButton =
+    document.getElementById(
+      'fuelGpsLookupButton'
     );
 
 
@@ -233,6 +190,26 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
   const efficiencyValue =
     document.getElementById(
       'efficiencyValue'
+    );
+
+  const fuelEfficiencyDistance =
+    document.getElementById(
+      'fuelEfficiencyDistance'
+    );
+
+  const fuelEfficiencyLiters =
+    document.getElementById(
+      'fuelEfficiencyLiters'
+    );
+
+  const fuelPreviewDistance =
+    document.getElementById(
+      'fuelPreviewDistance'
+    );
+
+  const fuelPreviewIdling =
+    document.getElementById(
+      'fuelPreviewIdling'
     );
 
 
@@ -366,18 +343,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
       gpsIdlingValue.textContent =
         `${Number(idling || 0)} min`;
 
-
-      if (fuelPreviewDistance) {
-        fuelPreviewDistance.textContent =
-          `${Number(distance).toFixed(2)} km`;
-      }
-
-
-      if (fuelPreviewIdling) {
-        fuelPreviewIdling.textContent =
-          `${Number(idling || 0)} min`;
-      }
-
     } else {
 
       gpsStatusDetails.hidden =
@@ -391,19 +356,21 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
       gpsIdlingValue.textContent =
         '0 min';
 
-
-      if (fuelPreviewDistance) {
-        fuelPreviewDistance.textContent =
-          '0.00 km';
-      }
-
-
-      if (fuelPreviewIdling) {
-        fuelPreviewIdling.textContent =
-          '0 min';
-      }
-
     }
+
+    if (fuelPreviewDistance) {
+      fuelPreviewDistance.textContent = state === 'success'
+        ? `${Number(distance).toFixed(2)} km`
+        : '0.00 km';
+    }
+
+    if (fuelPreviewIdling) {
+      fuelPreviewIdling.textContent = state === 'success'
+        ? `${Number(idling || 0)} min`
+        : '0 min';
+    }
+
+    updateEfficiencyPreview();
 
   };
 
@@ -561,6 +528,18 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
           ? distance / fuelLiters
           : 0;
 
+      if (fuelEfficiencyDistance) {
+        fuelEfficiencyDistance.textContent = `${distance.toFixed(2)} km`;
+      }
+
+      if (fuelEfficiencyLiters) {
+        fuelEfficiencyLiters.textContent = `${Math.max(0, fuelLiters).toFixed(2)} L`;
+      }
+
+      if (fuelPreviewDistance && useManualDistanceInput?.checked) {
+        fuelPreviewDistance.textContent = `${Math.max(0, distance).toFixed(2)} km`;
+      }
+
 
       const status =
         getEfficiencyStatus(
@@ -570,18 +549,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
 
       efficiencyValue.textContent =
         kmPerLiter.toFixed(2);
-
-
-      if (fuelEfficiencyDistance) {
-        fuelEfficiencyDistance.textContent =
-          `${distance.toFixed(2)} km`;
-      }
-
-
-      if (fuelEfficiencyLiters) {
-        fuelEfficiencyLiters.textContent =
-          `${fuelLiters.toFixed(2)} L`;
-      }
 
 
       efficiencyStatus.textContent =
@@ -631,12 +598,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
       if (fuelModalTitle) {
         fuelModalTitle.textContent =
           'Add Fuel Record';
-      }
-
-
-      if (fuelModalDescription) {
-        fuelModalDescription.textContent =
-          'Select a bus and date. The system will automatically find the matching processed GPS mileage.';
       }
 
 
@@ -723,14 +684,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
         'Select a bus and date',
         'The system will search for a processed GPS record.'
       );
-
-
-      if (fuelRemarksCount) {
-        fuelRemarksCount.textContent =
-          String(
-            remarksInput?.value.length || 0
-          );
-      }
 
 
       updateEfficiencyPreview();
@@ -1048,14 +1001,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
 
 
       if (
-        fuelModalDescription
-      ) {
-        fuelModalDescription.textContent =
-          'Update the saved fuel entry. GPS mileage and efficiency will be recalculated from the latest values.';
-      }
-
-
-      if (
         saveFuelText
       ) {
         saveFuelText.textContent =
@@ -1134,14 +1079,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
         remarksInput.value =
           button.dataset.remarks ||
           '';
-      }
-
-
-      if (fuelRemarksCount) {
-        fuelRemarksCount.textContent =
-          String(
-            remarksInput?.value.length || 0
-          );
       }
 
 
@@ -1446,53 +1383,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
     );
 
 
-  fuelModal
-    ?.addEventListener(
-      'click',
-      event => {
-
-        if (
-          event.target ===
-          fuelModal
-        ) {
-
-          closeModal(
-            fuelModal
-          );
-
-        }
-
-      }
-    );
-
-
-  fuelViewModal
-    ?.addEventListener(
-      'click',
-      event => {
-
-        if (
-          event.target ===
-          fuelViewModal
-        ) {
-
-          closeModal(
-            fuelViewModal
-          );
-
-        }
-
-      }
-    );
-
-
-  fuelGpsLookupButton
-    ?.addEventListener(
-      'click',
-      lookupGpsDistance
-    );
-
-
   busNoInput
     ?.addEventListener(
       'change',
@@ -1504,6 +1394,15 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
     ?.addEventListener(
       'change',
       lookupGpsDistance
+    );
+
+  fuelGpsLookupButton
+    ?.addEventListener(
+      'click',
+      event => {
+        event.preventDefault();
+        lookupGpsDistance();
+      }
     );
 
 
@@ -1525,20 +1424,6 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-reports', '.fu
     ?.addEventListener(
       'input',
       updateSaveButtonState
-    );
-
-
-  remarksInput
-    ?.addEventListener(
-      'input',
-      () => {
-        if (fuelRemarksCount) {
-          fuelRemarksCount.textContent =
-            String(
-              remarksInput.value.length
-            );
-        }
-      }
     );
 
 
@@ -2106,7 +1991,7 @@ const enhanceFuelModal = () => {
   }
 };
 
-window.GCTPartialNavigation.registerInitializer('maintenance-fuel-report-charts', '.fuel-page', () => {
+window.addEventListener('load', () => {
   if (!document.querySelector('.fuel-page')) {
     return;
   }
@@ -2123,4 +2008,208 @@ window.GCTPartialNavigation.registerInitializer('maintenance-fuel-report-charts'
     renderEfficiencyChart(data);
     renderUsageChart(data);
   });
+});
+
+/* Physical fuel form: initialize on every partial page navigation. */
+window.GCTPartialNavigation.registerInitializer('maintenance-physical-fuel-form', '.fuel-page', () => {
+  const modal = document.getElementById('physicalFuelModal');
+  const trigger = document.getElementById('openPhysicalFuelForm');
+  const form = document.getElementById('physicalFuelForm');
+  const rows = document.getElementById('physicalTripRows');
+  const template = document.getElementById('physicalTripTemplate');
+  if (!modal || !trigger || !form || !rows || !template || form.dataset.physicalBound === '1') return;
+  form.dataset.physicalBound = '1';
+
+  const close = () => {
+    pickerInputs.forEach(picker => picker.closeMenu());
+    modal.hidden = true;
+    document.body.style.overflow = '';
+    trigger.focus();
+  };
+  const recalc = () => {
+    let total = 0;
+    [...rows.querySelectorAll('[data-field="distance_km"]')].forEach(field => {
+      const value = Number(field.value);
+      if (Number.isFinite(value) && value > 0) total += value;
+    });
+    document.getElementById('physicalTripTotal').textContent = total.toFixed(2);
+  };
+  const renumber = () => {
+    [...rows.children].forEach((row, index) => {
+      row.querySelector('.fuel-paper-trip-number').textContent = String(index + 1);
+      row.querySelectorAll('[data-field]').forEach(field => {
+        field.name = 'trips[' + index + '][' + field.dataset.field + ']';
+      });
+    });
+    recalc();
+  };
+  const addTrip = () => {
+    if (rows.children.length >= 30) return;
+    const row = template.content.firstElementChild.cloneNode(true);
+    rows.appendChild(row);
+    row.querySelector('[data-field="trip_date"]').value = form.querySelector('#physical-date').value;
+    row.querySelectorAll('input[type="date"]').forEach(input => { input.max = document.getElementById('physical-date').max; });
+    row.querySelector('.fuel-paper-remove-trip').addEventListener('click', () => {
+      if (rows.children.length <= 1) return;
+      row.remove(); renumber();
+    });
+    row.addEventListener('input', recalc);
+    renumber();
+  };
+  const pickers = [...modal.querySelectorAll('.fuel-paper-search-picker')];
+  const pickerInputs = [];
+  for (const picker of pickers) {
+    const input = picker.querySelector('input[type="search"]');
+    const hidden = picker.querySelector('input[type="hidden"]');
+    const menu = picker.querySelector('.fuel-paper-search-options');
+    const options = [...menu.querySelectorAll('.fuel-paper-search-option')];
+    const empty = menu.querySelector('.fuel-paper-search-empty');
+    let suppressFocusOpen = false;
+    const refocusWithoutOpening = () => {
+      suppressFocusOpen = true;
+      input.focus({ preventScroll: true });
+      suppressFocusOpen = false;
+    };
+    const positionMenu = () => {
+      if (menu.hidden || !input.isConnected) return;
+      const bounds = input.getBoundingClientRect();
+      const viewWidth = window.visualViewport?.width || window.innerWidth;
+      const viewHeight = window.visualViewport?.height || window.innerHeight;
+      const margin = 10;
+      const width = Math.min(Math.max(bounds.width, 180), Math.max(100, viewWidth - margin * 2));
+      const left = Math.max(margin, Math.min(bounds.left, viewWidth - width - margin));
+      const roomBelow = viewHeight - bounds.bottom - margin - 5;
+      const roomAbove = bounds.top - margin - 5;
+      const above = roomBelow < 168 && roomAbove > roomBelow;
+      const room = Math.max(64, above ? roomAbove : roomBelow);
+      Object.assign(menu.style, {
+        position: 'fixed', left: left + 'px', right: 'auto', width: width + 'px',
+        top: above ? 'auto' : bounds.bottom + 5 + 'px',
+        bottom: above ? viewHeight - bounds.top + 5 + 'px' : 'auto',
+        maxHeight: Math.min(240, room) + 'px', zIndex: '120500',
+      });
+    };
+    const closeMenu = () => {
+      menu.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
+      window.visualViewport?.removeEventListener('resize', positionMenu);
+      window.visualViewport?.removeEventListener('scroll', positionMenu);
+      if (menu.parentElement === document.body) picker.appendChild(menu);
+      menu.removeAttribute('style');
+    };
+    const openMenu = () => {
+      if (menu.parentElement !== document.body) document.body.appendChild(menu);
+      menu.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      positionMenu();
+      window.addEventListener('resize', positionMenu);
+      window.addEventListener('scroll', positionMenu, true);
+      window.visualViewport?.addEventListener('resize', positionMenu);
+      window.visualViewport?.addEventListener('scroll', positionMenu);
+    };
+    const filter = () => {
+      const term = input.value.trim().toLowerCase();
+      let matches = 0;
+      options.forEach(option => {
+        option.hidden = !option.dataset.search.includes(term);
+        if (!option.hidden) matches++;
+      });
+      empty.hidden = matches !== 0;
+      if (menu.hidden) openMenu();
+      else positionMenu();
+    };
+    const select = option => {
+      hidden.value = option.dataset.value;
+      input.value = option.dataset.name;
+      input.setCustomValidity('');
+      if (picker.dataset.picker === 'bus') {
+        document.getElementById('physical-plate').value = option.dataset.plate || '';
+      }
+      closeMenu();
+    };
+    input.addEventListener('focus', () => {
+      if (!suppressFocusOpen) filter();
+    });
+    input.addEventListener('input', () => {
+      hidden.value = '';
+      if (picker.dataset.picker === 'bus') document.getElementById('physical-plate').value = '';
+      input.setCustomValidity('');
+      filter();
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeMenu();
+      if (e.key === 'ArrowDown') { e.preventDefault(); filter(); options.find(option => !option.hidden)?.focus(); }
+    });
+    options.forEach(option => {
+      const choose = () => {
+        select(option);
+        refocusWithoutOpening();
+      };
+      option.addEventListener('click', choose);
+      option.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); }
+        if (e.key === 'Escape') { closeMenu(); refocusWithoutOpening(); }
+      });
+    });
+    picker.addEventListener('focusout', () => {
+      window.setTimeout(() => {
+        if (!picker.contains(document.activeElement) && !menu.contains(document.activeElement)) closeMenu();
+      }, 0);
+    });
+    pickerInputs.push({input, hidden, options, select, filter, closeMenu});
+    const restored = options.find(option => option.dataset.value === hidden.value);
+    if (restored) select(restored);
+  }
+  document.addEventListener('pointerdown', e => {
+    if (!modal.hidden && !e.target.closest('.fuel-paper-search-picker') && !e.target.closest('.fuel-paper-search-options')) {
+      pickerInputs.forEach(picker => picker.closeMenu());
+    }
+  });
+  document.getElementById('addPhysicalTrip').addEventListener('click', addTrip);
+  trigger.addEventListener('click', () => {
+    if (rows.children.length === 0) addTrip();
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    pickerInputs[0]?.input.focus();
+  });
+  window.addEventListener('gct:navigation-before', () => {
+    pickerInputs.forEach(picker => picker.closeMenu());
+  });
+  document.getElementById('cancelPhysicalFuelForm').addEventListener('click', close);
+  document.getElementById('closePhysicalFuelForm').addEventListener('click', close);
+  modal.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  form.addEventListener('submit', event => {
+    for (const picker of pickerInputs) {
+      if (!picker.hidden.value) {
+        event.preventDefault();
+        picker.input.setCustomValidity('Select an option from the master list.');
+        picker.input.reportValidity();
+        picker.input.focus();
+        picker.filter();
+        return;
+      }
+    }
+    renumber();
+    if (rows.children.length === 0) { event.preventDefault(); addTrip(); }
+  });
+  if (rows.children.length === 0) addTrip();
+  const previousTrips = (() => {
+    const element = document.getElementById('physicalFuelOldTrips');
+    if (!element) return [];
+    try { return JSON.parse(element.textContent) || []; } catch { return []; }
+  })();
+  if (Array.isArray(previousTrips) && previousTrips.length) {
+    rows.innerHTML = '';
+    previousTrips.slice(0, 30).forEach(trip => {
+      addTrip();
+      const row = rows.lastElementChild;
+      row.querySelectorAll('[data-field]').forEach(input => {
+        input.value = trip[input.dataset.field] ?? '';
+      });
+    });
+    renumber();
+  }
+  if (document.getElementById('physicalFuelReopen')) trigger.click();
 });

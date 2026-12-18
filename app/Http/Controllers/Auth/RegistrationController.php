@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Exceptions\EmailDeliveryException;
 use App\Http\Controllers\Controller;
 use App\Models\Admin\User;
+use App\Services\EmailOtpService;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,36 +26,47 @@ class RegistrationController extends Controller
         return response()->view('Login.register')->header('Cache-Control', 'no-store');
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, EmailOtpService $otp): RedirectResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'confirmed', Password::min(8)],
+            'password' => ['required', 'confirmed', ...array_slice(\App\Services\SecurityPolicy::passwordRules(), 2)],
+            'privacy_acknowledged' => ['accepted'],
         ]);
 
         $user = DB::transaction(fn () => User::create([
             'name' => trim($data['name']),
             'email' => strtolower(trim($data['email'])),
             'password' => Hash::make($data['password']),
+            'password_changed_at' => now(),
             'department' => 'Unassigned',
             'role' => 'unassigned',
             'status' => 'Pending',
             'must_change_password' => false,
-            'onboarding_completed' => false,
-            'onboarding_completed_at' => null,
+            'onboarding_completed' => true,
+            'onboarding_completed_at' => now(),
         ]));
 
+        $deliveryFailed = false;
+
         try {
-            $user->sendEmailVerificationNotification();
-        } catch (\Throwable $exception) {
+            $otp->send($user);
+        } catch (EmailDeliveryException $exception) {
+            $deliveryFailed = true;
             Log::warning('Employee verification mail could not be delivered.', [
                 'user_id' => $user->id,
                 'error' => $exception->getMessage(),
             ]);
         }
 
-        return redirect()->route('registration.pending')->with('pending_verified', false);
+        $request->session()->put('registration_otp_user_id', $user->id);
+
+        $response = redirect()->route('verification.otp');
+
+        return $deliveryFailed
+            ? $response->with('error', 'The verification code could not be sent. Please try Resend Code.')
+            : $response;
     }
 
     public function verify(Request $request, int $id, string $hash): RedirectResponse

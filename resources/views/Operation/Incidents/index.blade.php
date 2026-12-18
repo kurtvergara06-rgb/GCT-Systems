@@ -85,7 +85,7 @@
                     </x-slot:filters>
                 </x-ui.table-toolbar></div>
 
-                <div class="table-wrap inc-table-wrap">
+                <div class="table-wrap inc-table-wrap gct-responsive-records gct-sticky-actions">
                     <table class="inc-table">
                         <thead>
                             <tr>
@@ -109,9 +109,6 @@
                                     $currentUser = auth()->user();
                                     $currentDepartment = strtolower(trim((string) ($currentUser?->department ?? '')));
                                     $currentRole = strtolower(trim((string) ($currentUser?->role ?? '')));
-                                    $canReferToMaintenance = $canEditOperation && ((in_array($currentDepartment, ['operation', 'operations'], true)
-                                            && in_array($currentRole, ['head', 'admin', 'operation head', 'operations head', 'operation admin'], true))
-                                        || ($currentDepartment === 'admin' && in_array($currentRole, ['head', 'admin', 'system admin'], true)));
                                     $maintenanceReferral = $incident->maintenanceReferral;
                                     $canDeployReplacement = $currentUser?->hasSystemPermission('operation', 'edit') && $incident->incident_type === 'Bus Breakdown' && !$incident->replacement && !in_array($incident->status, ['Resolved', 'Cancelled'], true);
                                     $canModifyIncident = $canEditOperation && $incident->status === 'Reported' && !$maintenanceReferral && !$incident->replacement && $incident->responses->count() <= 1;
@@ -190,23 +187,33 @@
                                     <td>
                                         <div class="inc-driver-cell">
                                             @if($incident->driver_name)
-                                                <span>{{ $incident->driver_name }}</span>
-                                                @if($incident->driver_id)<small>{{ $incident->driver_id }}</small>@endif
+                                                <span class="inc-driver-icon" aria-hidden="true"><i class="fa-solid fa-user"></i></span>
+                                                <span class="inc-driver-info"><strong>{{ $incident->driver_name }}</strong><small>Driver profile</small></span>
                                             @else
                                                 <span style="color:#94a3b8;">—</span>
                                             @endif
                                         </div>
                                     </td>
                                     <td>
-                                        <x-ui.status-badge :status="$incident->status" class="inc-status-dot-pill status-{{ strtolower(str_replace(' ', '-', $incident->status)) }}" />
+                                        <x-ui.status-badge :status="$incident->status" :label="$incident->status === 'Replacement Bus Dispatched' ? 'Reserve Deployed' : null" :title="$incident->status" class="inc-status-dot-pill status-{{ strtolower(str_replace(' ', '-', $incident->status)) }}" />
                                     </td>
                                     <td>
-                                        <div class="inc-actions inc-record-actions">
-                                            <button type="button" class="action-btn view inc-action" data-incident-workflow-open data-workflow-url="{{ route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]) }}" data-incident-full-url="{{ route('incidents.show', ['incident' => $incident->incident_no]) }}" aria-label="View incident details" title="View Incident Details"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
-                                            @if($canModifyIncident)
-                                                <button type="button" class="action-btn edit inc-action inc-edit-action" data-incident-modal-action="edit" data-update-url="{{ route('incidents.details.update', ['incident' => $incident->incident_no]) }}" aria-label="Edit incident" title="Edit Incident"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></button>
+                                        <div class="inc-actions inc-record-actions{{ $tab === 'history' ? ' inc-history-actions' : '' }}">
+                                            @if($tab === 'history')
+                                                <button type="button"
+                                                    class="inc-history-view-action"
+                                                    data-incident-modal-action="view"
+                                                    data-incident-full-url="{{ route('incidents.show', ['incident' => $incident->incident_no]) }}"
+                                                    title="View incident details"
+                                                    aria-label="View incident {{ $incident->incident_no }}">
+                                                    <i class="fa-solid fa-eye" aria-hidden="true"></i><span>View</span>
+                                                </button>
                                             @else
-                                                <button type="button" class="action-btn edit inc-action inc-edit-action inc-action-disabled" disabled title="{{ $editLockReason }}" aria-label="Edit unavailable"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></button>
+                                            <x-ui.action-button type="view" icon="fa-diagram-project" class="inc-action" data-incident-workflow-open data-workflow-url="{{ route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]) }}" data-incident-full-url="{{ route('incidents.show', ['incident' => $incident->incident_no]) }}" aria-label="Open incident details and workflow" title="Incident Details & Workflow" />
+                                            @if($canModifyIncident)
+                                                <x-ui.action-button type="edit" class="inc-action inc-edit-action" data-incident-modal-action="edit" data-update-url="{{ route('incidents.details.update', ['incident' => $incident->incident_no]) }}" aria-label="Edit incident" title="Edit Incident" />
+                                            @else
+                                                <x-ui.action-button type="edit" class="inc-action inc-edit-action inc-action-disabled" :disabled="true" :title="$editLockReason" aria-label="Edit unavailable" />
                                             @endif
                                             @if($canArchiveIncident)
                                                 <form method="POST" action="{{ route('incidents.destroy', ['incident' => $incident->incident_no]) }}" data-confirm-form data-confirm-type="delete" data-confirm-title="Archive Incident" data-confirm-message="Archive this unprocessed incident? It will leave Active records while its audit history remains available.">
@@ -215,16 +222,8 @@
                                                     <x-ui.action-button type="delete" button-type="submit" class="inc-action inc-delete-action" title="Archive Incident" aria-label="Archive incident" />
                                                 </form>
                                             @else
-                                                <button type="button" class="action-btn delete inc-action inc-delete-action inc-action-disabled" disabled title="{{ $archiveLockReason }}" aria-label="Archive unavailable"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+                                                <x-ui.action-button type="delete" class="inc-action inc-delete-action inc-action-disabled" :disabled="true" :title="$archiveLockReason" aria-label="Archive unavailable" />
                                             @endif
-
-                                            @if($incident->incident_type === 'Bus Breakdown' && $canReferToMaintenance && !$maintenanceReferral)
-                                                <form method="POST" action="{{ route('incidents.maintenance-referral.store', $incident) }}">
-                                                    @csrf
-                                                    <button type="submit" class="inc-action view" title="Refer to Maintenance" aria-label="Refer incident to Maintenance">
-                                                        <i class="fa-solid fa-screwdriver-wrench"></i>
-                                                    </button>
-                                                </form>
                                             @endif
                                         </div>
                                     </td>

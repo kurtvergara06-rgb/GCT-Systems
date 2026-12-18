@@ -19,13 +19,17 @@ class TopbarSummaryService
                 ->value('notifications_read_at')
             : null;
 
-        $individuallyReadIds = $this->individuallyReadIds((int) $user->id);
         $notificationQuery = $this->notificationQueryFor($user);
 
-        $notifications = (clone $notificationQuery)
+        $notificationModels = (clone $notificationQuery)
             ->latest()
-            ->limit(12)
-            ->get()
+            ->limit(5)
+            ->get();
+        $individuallyReadIds = $this->individuallyReadIds(
+            (int) $user->id,
+            $notificationModels->modelKeys()
+        );
+        $notifications = $notificationModels
             ->map(fn (TopbarNotification $notification) => $this->formatNotification($notification, $readAt, $individuallyReadIds)
             )
             ->values();
@@ -36,8 +40,13 @@ class TopbarSummaryService
             $unreadQuery->where('created_at', '>', $readAt);
         }
 
-        if ($individuallyReadIds->isNotEmpty()) {
-            $unreadQuery->whereNotIn('id', $individuallyReadIds->all());
+        if (Schema::hasTable('topbar_notification_reads')) {
+            $unreadQuery->whereNotExists(function ($query) use ($user) {
+                $query->selectRaw('1')
+                    ->from('topbar_notification_reads')
+                    ->whereColumn('topbar_notification_reads.notification_id', 'topbar_notifications.id')
+                    ->where('topbar_notification_reads.user_id', $user->id);
+            });
         }
 
         return [
@@ -45,7 +54,6 @@ class TopbarSummaryService
             'notifications' => $notifications,
             'pending_actions' => $this->pendingActions($user),
             'recent_activity' => $notifications
-                ->take(8)
                 ->map(fn (array $item) => array_merge($item, [
                     'unread' => false,
                 ]))
@@ -53,14 +61,68 @@ class TopbarSummaryService
         ];
     }
 
-    private function individuallyReadIds(int $userId): Collection
+    /**
+     * Accessible to every authenticated department using the same module
+     * visibility rules as the topbar preview. No cross-department leakage.
+     */
+    public function notificationHistory(User $user, int $page = 1, bool $unreadOnly = false): array
     {
-        if (! Schema::hasTable('topbar_notification_reads')) {
+        $page = max(1, min($page, 10000));
+        $readAt = Schema::hasTable('topbar_read_states')
+            ? DB::table('topbar_read_states')->where('user_id', $user->id)->value('notifications_read_at')
+            : null;
+        $query = $this->notificationQueryFor($user);
+
+        if ($unreadOnly) {
+            if ($readAt) {
+                $query->where('created_at', '>', $readAt);
+            }
+            if (Schema::hasTable('topbar_notification_reads')) {
+                $query->whereNotExists(function ($builder) use ($user) {
+                    $builder->selectRaw('1')
+                        ->from('topbar_notification_reads')
+                        ->whereColumn('topbar_notification_reads.notification_id', 'topbar_notifications.id')
+                        ->where('topbar_notification_reads.user_id', $user->id);
+                });
+            }
+        }
+
+        $records = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(20, ['*'], 'page', $page);
+        $ids = $records->getCollection()->modelKeys();
+        $individualReads = $this->individuallyReadIds((int) $user->id, $ids);
+
+        return [
+            'items' => $records->getCollection()
+                ->map(fn (TopbarNotification $notification) => $this->formatNotification($notification, $readAt, $individualReads))
+                ->values(),
+            'page' => $records->currentPage(),
+            'last_page' => $records->lastPage(),
+            'total' => $records->total(),
+        ];
+    }
+
+    private function professionalMessage(string $message): string
+    {
+        // Normalize older scheduler notifications without rewriting audit data.
+        if (preg_match('/^(\\d+) trip status\\(es\\) advanced by scheduled times\\.$/i', trim($message), $matches)) {
+            $count = (int) $matches[1];
+            return $count === 1
+                ? 'The status of 1 trip was automatically updated based on its schedule.'
+                : "The statuses of {$count} trips were automatically updated based on their schedules.";
+        }
+
+        return $message;
+    }
+
+    private function individuallyReadIds(int $userId, array $notificationIds): Collection
+    {
+        if (! Schema::hasTable('topbar_notification_reads') || $notificationIds === []) {
             return collect();
         }
 
         return DB::table('topbar_notification_reads')
             ->where('user_id', $userId)
+            ->whereIn('notification_id', $notificationIds)
             ->pluck('notification_id')
             ->map(fn ($id) => (int) $id)
             ->values();
@@ -83,16 +145,18 @@ class TopbarSummaryService
             default => null,
         };
 
-        if ($module) {
-            $query->where(function ($builder) use ($module) {
-                $builder
-                    ->where('module', $module)
-                    ->orWhereNull('module')
-                    ->orWhere('module', 'System');
-            });
+        if (! $module) {
+            // Unknown or unassigned departments must never receive every
+            // department's notifications by falling through an unscoped query.
+            return $query->whereRaw('1 = 0');
         }
 
-        return $query;
+        return $query->where(function ($builder) use ($module) {
+            $builder
+                ->where('module', $module)
+                ->orWhereNull('module')
+                ->orWhere('module', 'System');
+        });
     }
 
     private function formatNotification(
@@ -107,7 +171,7 @@ class TopbarSummaryService
             'id' => $notification->id,
             'module' => $notification->module ?: 'System',
             'action' => $notification->action,
-            'message' => $notification->message,
+            'message' => $this->professionalMessage((string) $notification->message),
             'url' => $this->notificationUrl($notification),
             'unread' => ! $coveredByMarkAll && ! $markedIndividually,
             'time' => $notification->created_at->diffForHumans(),
@@ -132,11 +196,9 @@ class TopbarSummaryService
             ],
             'purchase' => [
                 ['purchase_requests', 'status', ['For Purchase'], 'Requests ready for purchase', 'maintenance-requests', 'fa-cart-shopping'],
-                ['scheduled_purchases', 'status', ['Active'], 'Active scheduled purchases', 'scheduled-purchase', 'fa-calendar-check'],
             ],
             'purchasing' => [
                 ['purchase_requests', 'status', ['For Purchase'], 'Requests ready for purchase', 'maintenance-requests', 'fa-cart-shopping'],
-                ['scheduled_purchases', 'status', ['Active'], 'Active scheduled purchases', 'scheduled-purchase', 'fa-calendar-check'],
             ],
             'operation' => [
                 ['trip_schedules', 'assignment_status', ['Unassigned'], 'Trips awaiting assignment', 'trip-schedule', 'fa-bus-simple'],
@@ -156,10 +218,33 @@ class TopbarSummaryService
             ],
         ];
 
+        // Review decisions are restricted to the Maintenance Head. They must
+        // not be presented as work already approved and in progress.
+        if ($department === 'maintenance'
+            && strtolower(trim((string) $user->role)) === 'head'
+            && $user->hasSystemPermission('maintenance', 'approve')) {
+            array_unshift($actionsByDepartment['maintenance'],
+                ['job_orders', 'review_status', ['For Review'], 'Job orders awaiting Head review', 'job-orders', 'fa-file-circle-question']
+            );
+        }
+
         return collect($actionsByDepartment[$department] ?? [])
-            ->filter(fn (array $definition) => Schema::hasTable($definition[0])
-                && Route::has($definition[4])
-            )
+            ->filter(function (array $definition): bool {
+                [$table, $column, , , $route] = $definition;
+
+                if (! Schema::hasTable($table) || ! Route::has($route)) {
+                    return false;
+                }
+
+                if ($table === 'inventory_items') {
+                    return Schema::hasColumn($table, 'quantity_available')
+                        && Schema::hasColumn($table, 'reorder_level');
+                }
+
+                // Missing status columns must not turn a filtered pending
+                // action into an incorrect count of every record.
+                return $column !== null && Schema::hasColumn($table, $column);
+            })
             ->map(function (array $definition): array {
                 [$table, $column, $statuses, $label, $route, $icon] = $definition;
 
@@ -175,6 +260,15 @@ class TopbarSummaryService
                     $query->whereIn($column, $statuses);
                 }
 
+                // A draft JO may retain an operational status from legacy data.
+                // It is not active Maintenance work until Head approval.
+                if ($table === 'job_orders' && $column === 'status') {
+                    if (! Schema::hasColumn('job_orders', 'review_status')) {
+                        return null;
+                    }
+                    $query->where('review_status', 'Approved');
+                }
+
                 return [
                     'label' => $label,
                     'count' => $query->count(),
@@ -182,7 +276,7 @@ class TopbarSummaryService
                     'icon' => $icon,
                 ];
             })
-            ->filter(fn (array $action) => $action['count'] > 0)
+            ->filter(fn (?array $action) => $action !== null && $action['count'] > 0)
             ->values()
             ->all();
     }

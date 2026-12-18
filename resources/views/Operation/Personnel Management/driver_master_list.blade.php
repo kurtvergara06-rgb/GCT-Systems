@@ -25,7 +25,7 @@
             <x-ui.summary-card label="Authorized Drivers" value="{{ $stats['authorized'] }}" small="Active drivers with assigned buses" icon="fa-bus" color="yellow" />
         </section>
 
-        <section data-ajax-region="records" class="table-card attendance-card personnel-master-panel">
+        <section data-ajax-region="records" class="table-card attendance-card personnel-master-panel driver-master-panel">
             <div class="section-header personnel-section-header">
                 <div>
                     <h2>Driver Records</h2>
@@ -44,7 +44,7 @@
             <div class="personnel-record-controls">
                 <nav class="personnel-record-tabs" aria-label="Driver record groups">
                     <a class="personnel-record-tab {{ request('tab', 'active') !== 'history' ? 'is-active' : '' }}" href="{{ route('operation.personnel.drivers', [], false) }}?{{ http_build_query(array_merge(request()->except(['tab', 'status', 'page']), ['tab' => 'active'])) }}"><i class="fa-solid fa-user-check" aria-hidden="true"></i> Active Drivers</a>
-                    <a class="personnel-record-tab {{ request('tab') === 'history' ? 'is-active' : '' }}" href="{{ route('operation.personnel.drivers', [], false) }}?{{ http_build_query(array_merge(request()->except(['tab', 'status', 'page']), ['tab' => 'history'])) }}"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> History</a>
+                    <a class="personnel-record-tab {{ request('tab') === 'history' ? 'is-active' : '' }}" href="{{ route('operation.personnel.drivers', [], false) }}?{{ http_build_query(array_merge(request()->except(['tab', 'status', 'page']), ['tab' => 'history'])) }}"><i class="fa-solid fa-user-slash" aria-hidden="true"></i> Inactive Drivers</a>
                 </nav>
                 <x-ui.table-toolbar action="{{ route('operation.personnel.drivers', [], false) }}" search-label="Search Drivers" search-placeholder="Search ID, name, or contact..."  :filter-count="(int) request()->filled('bus_authorization')" filter-title="Filter Drivers" :sort-options="['driver_name' => 'Driver Name', 'driver_id' => 'Driver ID', 'employment_status' => 'Status']" default-sort="driver_name">
                     <x-slot:hidden><input type="hidden" name="tab" value="{{ request('tab') === 'history' ? 'history' : 'active' }}"></x-slot:hidden>
@@ -63,7 +63,7 @@
                 Updating driver records...
             </div>
 
-            <div class="table-wrap personnel-master-table-wrap">
+            <div class="table-wrap personnel-master-table-wrap driver-master-table-scroll gct-master-scroll-10" role="region" aria-label="Driver records table, horizontally scrollable" tabindex="0">
                 <table class="attendance-table personnel-master-table driver-master-records-table">
                     <colgroup>
                         <col class="driver-col-id"><col class="driver-col-name"><col class="driver-col-contact">
@@ -73,15 +73,15 @@
                     <tbody>
                     @forelse($drivers as $driver)
                         @php
-                            $driverRecord = e(json_encode([
+                            $driverRecord = json_encode([
                                 'driver_id' => $driver->driver_id,
-                                'identity_locked' => $driver->attendances_exists || \App\Models\Operation\TripAssignment::query()->where('driver_id', $driver->driver_id)->exists(),
+                                'identity_locked' => $driver->identity_locked,
                                 'driver_name' => $driver->driver_name,
                                 'shift' => $driver->shift,
                                 'contact_number' => $driver->contact_number,
                                 'employment_status' => $driver->employment_status,
                                 'bus_ids' => $driver->authorizedBuses->pluck('id')->all(),
-                            ], JSON_THROW_ON_ERROR));
+                            ], JSON_THROW_ON_ERROR);
                         @endphp
                         <tr>
                             <td><span class="personnel-id">{{ $driver->driver_id }}</span></td>
@@ -108,11 +108,11 @@
                                     </div>
                                 @endif
                             </td>
-                            <td><x-ui.status-badge :status="$driver->employment_status" class="personnel-status gct-pill gct-pill--{{ strtolower($driver->employment_status) }}" /></td>
+                            <td><x-ui.status-badge :status="$driver->employment_status" class="driver-employment-status" /></td>
                             <td><div class="actions">
-                                <button type="button" class="action-btn view" title="View" aria-label="View {{ $driver->driver_name }}" data-personnel-action="view" data-record="{!! $driverRecord !!}"><i class="fa-solid fa-eye"></i></button>
+                                <x-ui.action-button type="view" title="View" aria-label="View {{ $driver->driver_name }}" data-personnel-action="view" :data-record="$driverRecord" />
                                 @if($canEditOperation)
-                                <button type="button" class="action-btn edit" title="Edit driver profile" aria-label="Edit {{ $driver->driver_name }}" data-personnel-action="edit" data-record-id="{{ $driver->id }}" data-update-url="{{ route('operation.personnel.drivers.update', $driver, false) }}" data-record="{!! $driverRecord !!}"><i class="fa-solid fa-pen-to-square"></i></button>
+                                <x-ui.action-button type="edit" title="Edit driver profile" aria-label="Edit {{ $driver->driver_name }}" data-personnel-action="edit" data-record-id="{{ $driver->id }}" data-update-url="{{ route('operation.personnel.drivers.update', $driver, false) }}" :data-record="$driverRecord" />
                                 @if($driver->employment_status === 'Active')
                                 <form method="POST" action="{{ route('operation.personnel.drivers.deactivate', $driver, false) }}" data-confirm-form data-confirm-title="Deactivate Driver?" data-confirm-message="This removes the driver from active attendance rosters but preserves historical records." data-confirm-button="Deactivate" data-confirm-type="warning">@csrf @method('PATCH')<button type="submit" class="action-btn delete" @if($driver->deactivation_locked) disabled aria-disabled="true" title="Locked: unresolved trip assignment" @else title="Deactivate and release assigned buses" @endif aria-label="Deactivate {{ $driver->driver_name }}"><i class="fa-solid fa-user-slash"></i></button></form>
                                 @endif
@@ -153,6 +153,35 @@
             </button>
         </div>
 
+
+        <section class="driver-profile-view" data-driver-profile-view hidden aria-label="Driver profile details">
+            <div class="driver-profile-view-heading">
+                <span class="driver-profile-view-icon"><i class="fa-solid fa-address-card" aria-hidden="true"></i></span>
+                <div><strong>Driver Information</strong><small>Permanent driver profile and authorized fleet</small></div>
+            </div>
+            <dl class="driver-profile-view-grid">
+                <div class="driver-profile-view-item">
+                    <dt>Driver ID</dt><dd data-driver-profile="driver_id">—</dd>
+                </div>
+                <div class="driver-profile-view-item">
+                    <dt>Driver Name</dt><dd data-driver-profile="driver_name">—</dd>
+                </div>
+                <div class="driver-profile-view-item">
+                    <dt>Contact Number</dt><dd data-driver-profile="contact_number">—</dd>
+                </div>
+                <div class="driver-profile-view-item">
+                    <dt>Employment Status</dt><dd><span class="driver-profile-status" data-driver-profile="employment_status">—</span></dd>
+                </div>
+                <div class="driver-profile-view-item driver-profile-buses">
+                    <dt>Assigned Buses</dt><dd class="driver-profile-bus-list" data-driver-profile-buses>—</dd>
+                </div>
+            </dl>
+            <div class="driver-profile-view-footer">
+                <span><i class="fa-solid fa-eye" aria-hidden="true"></i> View-only profile</span>
+                <button type="button" class="secondary-btn" data-close-personnel-modal>Close</button>
+            </div>
+        </section>
+
         <form method="POST" action="{{ route('operation.personnel.drivers.store', [], false) }}" data-personnel-form data-store-url="{{ route('operation.personnel.drivers.store', [], false) }}" class="personnel-modal-form personnel-driver-form">
             @csrf
             <input type="hidden" name="_method" value="POST" data-method-field>
@@ -173,10 +202,10 @@
             </div>
 
             <label class="driver-input-field">
-                <span>Driver ID <span class="personnel-required">*</span></span>
+                <span>Driver ID <small>(System-generated)</small></span>
                 <span class="driver-input-shell">
                     <i class="fa-solid fa-hashtag" aria-hidden="true"></i>
-                    <input name="driver_id" value="{{ old('driver_id') }}" placeholder="e.g. DRV-001" autocomplete="off" required>
+                    <input name="driver_id" value="{{ old('driver_id') }}" placeholder="Auto-generated (e.g. DRV-3121)" autocomplete="off" readonly>
                 </span>
             </label>
             <label class="driver-input-field">
@@ -199,7 +228,7 @@
                         <div class="driver-bus-picker-options">
                             @foreach($availableBuses as $busOption)
                                 @php $authorizedDriver = $busOption->authorizedDrivers->first(); @endphp
-                                <label class="driver-bus-picker-option" data-driver-bus-option>
+                                <label class="driver-bus-picker-option" data-driver-bus-option @if($authorizedDriver) hidden @endif>
                                     <input type="checkbox" name="bus_ids[]" value="{{ $busOption->id }}" data-driver-bus-checkbox data-bus-number="{{ $busOption->bus_no }}" data-authorized-driver-id="{{ $authorizedDriver?->id }}" @checked(in_array($busOption->id, old('bus_ids', [])))>
                                     <span class="driver-bus-option-text"><strong>{{ $busOption->bus_no }}</strong><small>{{ $authorizedDriver ? 'Assigned to '.$authorizedDriver->driver_name : ($busOption->plate_no ?: 'No plate number') }}</small></span>
                                 </label>

@@ -22,10 +22,20 @@ class DriverAttendanceController extends Controller
 
     public function index(Request $request)
     {
-        $query = DriverAttendance::query()->with([
-            'tripAssignments.bus',
-            'tripAssignments.tripSchedule.shuttleRoute',
-        ]);
+        $query = DriverAttendance::query();
+
+        // Only attendance supported by an actual saved DDR belongs on this page.
+        // Match the driver and service date; avoid duplicates when several DDRs
+        // exist for one driver on the same day.
+        $ddrConfirmed = static function ($builder): void {
+            $builder->whereExists(function ($subquery): void {
+                $subquery->selectRaw('1')
+                    ->from('daily_driver_reports')
+                    ->whereColumn('daily_driver_reports.driver_id', 'driver_attendances.driver_id')
+                    ->whereColumn('daily_driver_reports.report_date', 'driver_attendances.attendance_date');
+            });
+        };
+        $ddrConfirmed($query);
 
         if ($request->filled('search')) {
             $search = trim($request->search);
@@ -46,77 +56,61 @@ class DriverAttendanceController extends Controller
             $query->where('status', $request->status);
         }
 
-        // Keep the attendance record list in sync with the selected KPI date.
+        // Weekly DDR submissions verify service dates retrospectively.
+        // Legacy tab=today links now show the same unified history instead
+        // of implying that today's DDR must already have been submitted.
         $request->validate([
             'tab' => ['sometimes', 'in:today,history'],
             'attendance_date' => ['sometimes', 'required', 'date_format:Y-m-d'],
         ]);
-        $today = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
-        $activeTab = $request->input('tab') === 'history' ? 'history' : 'today';
-        $summaryDate = $activeTab === 'today'
-            ? $today
-            : ($request->input('attendance_date')
-                ?: now(config('app.business_timezone', 'Asia/Manila'))->subDay()->toDateString());
-        if ($activeTab === 'history' && $summaryDate >= $today) {
-            $summaryDate = now(config('app.business_timezone', 'Asia/Manila'))->subDay()->toDateString();
+        $summaryDate = $request->input('attendance_date');
+        if ($summaryDate) {
+            $query->whereDate('attendance_date', $summaryDate);
         }
-        $query->whereDate('attendance_date', $summaryDate);
 
-        TableSort::apply($query, $request, ['driver_name' => 'driver_name', 'driver_id' => 'driver_id', 'shift' => 'shift', 'status' => 'status', 'time_in' => 'time_in'], 'driver_name');
+        TableSort::apply($query, $request, ['driver_name' => 'driver_name', 'driver_id' => 'driver_id', 'shift' => 'shift', 'status' => 'status', 'time_in' => 'time_in', 'attendance_date' => 'attendance_date'], 'attendance_date', 'desc');
         $driverAttendances = $query
             ->paginate(10)
             ->withQueryString();
 
-        // Assignment display follows the actual driver ID and selected service
-        // date. Older scheduling records may not carry driver_attendance_id.
-        $assignmentsByDriver = TripAssignment::query()
+        // Match assignments to each attendance record's own date, not a global
+        // history date. This also supports multi-day history pages.
+        $pageAttendances = $driverAttendances->getCollection();
+        $dates = $pageAttendances->map(fn ($a) => $a->attendance_date?->toDateString())->filter()->unique();
+        $assignmentsByDriverDate = TripAssignment::query()
             ->with(['bus', 'tripSchedule.shuttleRoute'])
-            ->whereIn('driver_id', $driverAttendances->getCollection()->pluck('driver_id'))
-            ->whereHas('tripSchedule', fn ($trip) => $trip
-                ->whereDate('trip_date', $summaryDate)
-                ->whereNotIn('status', ['Cancelled', 'Missed', 'Completed']))
-            ->get()
-            ->groupBy('driver_id');
+            ->whereIn('driver_id', $pageAttendances->pluck('driver_id'))
+            ->whereHas('tripSchedule', fn ($q) => $q->whereIn('trip_date', $dates)
+                ->where('status', '!=', 'Cancelled'))
+            ->get()->groupBy(fn ($a) => $a->driver_id.'|'.$a->tripSchedule?->trip_date?->format('Y-m-d'));
 
-        $driverAttendances->getCollection()->each(function (DriverAttendance $attendance) use ($assignmentsByDriver): void {
-            $attendance->setRelation('displayTripAssignments', $assignmentsByDriver->get($attendance->driver_id, collect()));
+        $pageAttendances->each(function (DriverAttendance $attendance) use ($assignmentsByDriverDate): void {
+            $key = $attendance->driver_id.'|'.$attendance->attendance_date?->toDateString();
+            $attendance->setRelation('displayTripAssignments', $assignmentsByDriverDate->get($key, collect()));
         });
 
-        $summaryQuery = DriverAttendance::query()
-            ->whereDate('attendance_date', $summaryDate);
+        $summaryQuery = DriverAttendance::query();
+        $ddrConfirmed($summaryQuery);
+        if ($summaryDate) {
+            $summaryQuery->whereDate('attendance_date', $summaryDate);
+        }
 
-        $present = (clone $summaryQuery)->where('status', 'Present')->count();
-        // These KPIs describe DDR-confirmed Present drivers only, not all
-        // Active drivers who remain eligible for scheduling without a DDR.
-        $assignedPresent = TripAssignment::query()
-            ->whereIn('driver_id', (clone $summaryQuery)
-                ->where('status', 'Present')
-                ->select('driver_id'))
-            ->whereHas('tripSchedule', fn ($trip) => $trip
-                ->whereDate('trip_date', $summaryDate)
-                ->whereNotIn('status', ['Cancelled', 'Missed', 'Completed']))
-            ->distinct()
-            ->count('driver_id');
-        $unassignedPresent = max(0, $present - $assignedPresent);
-        $attendanceRecords = (clone $summaryQuery)->count();
-        $absent = (clone $summaryQuery)->where('status', 'Absent')->count();
-        $late = (clone $summaryQuery)->where('status', 'Late')->count();
-        $onDuty = (clone $summaryQuery)->where('status', 'On Duty')->count();
-
-        $nextDriverId = 'From Driver Master List';
+        $summary = $summaryQuery->selectRaw(
+            'COUNT(*) AS attendance_records, COUNT(DISTINCT driver_id) AS verified_drivers, '
+            .'COUNT(DISTINCT attendance_date) AS verified_days, MAX(attendance_date) AS last_verified_date'
+        )->first();
+        $verifiedDrivers = (int) $summary->verified_drivers;
+        $attendanceRecords = (int) $summary->attendance_records;
+        $verifiedTripDays = (int) $summary->verified_days;
+        $lastVerifiedDate = $summary->last_verified_date;
 
         return view('Operation.Attendance.driver-attendance', compact(
             'driverAttendances',
-            'present',
-            'assignedPresent',
-            'unassignedPresent',
+            'verifiedDrivers',
             'attendanceRecords',
-            'absent',
-            'late',
-            'onDuty',
-            'nextDriverId',
-            'summaryDate',
-            'activeTab'
+            'verifiedTripDays',
+            'lastVerifiedDate',
+            'summaryDate'
         ));
     }
 

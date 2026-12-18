@@ -15,10 +15,11 @@ function initBatchAttendancePage() {
     const busyLabel = type === 'driver' ? 'On Duty' : 'On Job';
     const modalDescription = type === 'driver'
         ? 'All active drivers from the Driver Master List load automatically for the selected date.'
-        : 'Active mechanics from the Mechanic Master List load automatically for the selected date and shift.';
+        : 'Active mechanics load automatically. Regular duty: 8:00 AM–5:00 PM (10-minute time-in grace period).';
 
     let shiftStarts = {};
     let graceMinutes = 10;
+    let attendanceMode = 'in';
 
     button.addEventListener('click', openModal);
 
@@ -27,6 +28,7 @@ function initBatchAttendancePage() {
     }
 
     function openModal() {
+        attendanceMode = 'in';
         closeModal();
 
         const overlay = document.createElement('div');
@@ -54,7 +56,7 @@ function initBatchAttendancePage() {
                             <input type="date" id="batchAttendanceDate" value="${today()}" />
                         </div>
                     </label>
-                    <label style="${type === 'driver' ? 'display:none' : ''}">
+                    <label style="display:none">
                         <span>Shift</span>
                         <div class="batch-input-wrap">
                             <select id="batchAttendanceShift">
@@ -70,6 +72,7 @@ function initBatchAttendancePage() {
                         <button type="button" class="batch-control-btn" id="batchApplyTime"><i class="fa-solid fa-clock-rotate-left"></i> Apply Same Time to Selected</button>
                         <button type="button" class="batch-control-btn danger" id="batchClearAll"><i class="fa-solid fa-trash"></i> Clear All</button>
                     </div>
+                    ${type === 'mechanic' ? '<div class="batch-toolbar-time-actions"><button type="button" class="batch-control-btn" id="batchHeaderTimeIn" aria-pressed="true"><i class="fa-regular fa-clock"></i> Time In</button><button type="button" class="batch-control-btn" id="batchHeaderTimeOut" aria-pressed="false"><i class="fa-regular fa-clock"></i> Time Out</button></div>' : ''}
                     ${type === 'driver' ? '<label class="batch-driver-search"><span>Find Driver</span><input type="search" id="batchDriverSearch" placeholder="Search driver name..." autocomplete="off" aria-label="Search attendance drivers"></label>' : ''}
                 </div>
 
@@ -93,7 +96,7 @@ function initBatchAttendancePage() {
                                 <tr>
                                     <th class="select-col"><input type="checkbox" id="batchSelectAll" aria-label="Select all rows"></th>
                                     <th>${label}</th>
-                                    <th>${type === 'driver' ? 'Duty' : 'Shift'}</th>
+                                    <th style="${type === 'mechanic' ? 'display:none' : ''}">${type === 'driver' ? 'Duty' : 'Shift'}</th>
                                     <th>${type === 'driver' ? 'Reporting' : 'Scheduled Time'}</th>
                                     <th>Time In</th>
                                     <th>${type === 'driver' ? 'Recorded' : 'Time Out'}</th>
@@ -139,15 +142,42 @@ function initBatchAttendancePage() {
         overlay.querySelector('#batchMarkPresent').addEventListener('click', markAllPresent);
         overlay.querySelector('#batchUseCurrentTime').addEventListener('click', () => {
             overlay.querySelectorAll('[data-batch-row]').forEach((row) => {
-                if (!row.classList.contains('is-unavailable')) {
-                    row.querySelector('[data-time-in]').value = currentTime();
-                    detectLate(row);
-                    updateAvailability(row);
+                if (!row.classList.contains('is-unavailable') && row.dataset.recorded !== 'true' && row.querySelector('[data-row-select]').checked) {
+                    const target = attendanceMode === 'out' ? row.querySelector('[data-time-out]') : row.querySelector('[data-time-in]');
+                    if (target && !target.disabled) {
+                        target.value = currentTime();
+                        target.dispatchEvent(new Event('change', {bubbles:true}));
+                    }
                 }
             });
             updateSummary();
         });
-        overlay.querySelector('#batchApplyTime').addEventListener('click', applySharedTime);
+        overlay.querySelector('#batchApplyTime').addEventListener('click', () => applySharedTime(attendanceMode));
+        if (type === 'mechanic') {
+            const switchMode = (mode) => {
+                if (attendanceMode === mode) return;
+                attendanceMode = mode;
+                overlay.querySelector('#batchHeaderTimeIn')?.setAttribute('aria-pressed', String(mode === 'in'));
+                overlay.querySelector('#batchHeaderTimeOut')?.setAttribute('aria-pressed', String(mode === 'out'));
+                overlay.querySelector('#batchSaveAttendance').innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save ' + (mode === 'out' ? 'Time Out' : 'Attendance');
+                ['batchMarkPresent','batchUseCurrentTime','batchApplyTime','batchClearAll'].forEach(id => {
+                    const control = overlay.querySelector('#' + id);
+                    if (control) {
+                        control.hidden = false;
+                        control.disabled = false;
+                        control.title = '';
+                    }
+                });
+                const mark = overlay.querySelector('#batchMarkPresent');
+                if (mark) mark.innerHTML = mode === 'out' ? '<i class="fa-solid fa-check-double"></i> Select All' : '<i class="fa-solid fa-user-check"></i> Mark All Present';
+                const clear = overlay.querySelector('#batchClearAll');
+                if (clear) clear.innerHTML = mode === 'out' ? '<i class="fa-solid fa-trash"></i> Clear Time Out' : '<i class="fa-solid fa-trash"></i> Clear All';
+                loadRoster();
+            };
+            overlay.querySelector('#batchHeaderTimeIn')?.addEventListener('click', () => switchMode('in'));
+            overlay.querySelector('#batchHeaderTimeOut')?.addEventListener('click', () => switchMode('out'));
+        }
+
         overlay.querySelector('#batchSharedTimeCancel').addEventListener('click', closeSharedTime);
         overlay.querySelector('#batchSharedTimeConfirm').addEventListener('click', confirmSharedTime);
         overlay.querySelector('#batchSharedTimeInput').addEventListener('gct:time-selected', (event) => {
@@ -169,12 +199,12 @@ function initBatchAttendancePage() {
         if (!modal) return;
 
         const date = modal.querySelector('#batchAttendanceDate').value;
-        const shift = modal.querySelector('#batchAttendanceShift').value;
+        const shift = type === 'mechanic' ? 'all' : modal.querySelector('#batchAttendanceShift').value;
         const body = modal.querySelector('#batchAttendanceBody');
         body.innerHTML = `<tr><td colspan="8" class="batch-loading">${spinnerMarkup()} Loading attendance roster…</td></tr>`;
 
         try {
-            const response = await fetch(`/operation/attendance/batch/${type}?date=${encodeURIComponent(date)}&shift=${encodeURIComponent(shift)}`, {
+            const response = await fetch(`${type === 'mechanic' ? '/maintenance/attendance/batch/mechanic' : '/operation/attendance/batch/driver'}?date=${encodeURIComponent(date)}&shift=${encodeURIComponent(shift)}&mode=${encodeURIComponent(attendanceMode)}`, {
                 headers: {
                     Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
@@ -203,14 +233,14 @@ function initBatchAttendancePage() {
         if (!rows.length) {
             body.innerHTML = type === 'driver'
                 ? '<tr><td colspan="8" class="batch-empty">No active drivers found for this date.</td></tr>'
-                : '<tr><td colspan="8" class="batch-empty">All eligible mechanics already have attendance for this date, or there are no unrecorded mechanics for this shift.</td></tr>';
+                : '<tr><td colspan="8" class="batch-empty">' + (attendanceMode === 'out' ? 'No checked-in mechanics are awaiting Time Out.' : 'All eligible mechanics already have attendance for this date.') + '</td></tr>';
             updateSummary();
             return;
         }
 
         body.innerHTML = rows.map((row) => {
             const normalizedStatus = normalizeStatus(row.status);
-            const isRecorded = row.recorded === true;
+            const isRecorded = row.recorded === true && !(type === 'mechanic' && attendanceMode === 'out');
             const initialAvailability = computeAvailability(normalizedStatus, row.assigned_job || '');
             return `
                 <tr
@@ -221,7 +251,7 @@ function initBatchAttendancePage() {
                     data-shift="${escapeHtml(row.shift)}"
                     data-assigned-job="${escapeHtml(row.assigned_job || '')}"
                 >
-                    <td class="select-col"><input type="checkbox" data-row-select ${isRecorded ? 'disabled title="Already recorded for this date"' : (['Present', 'Late'].includes(normalizedStatus) ? 'checked' : '')}></td>
+                    <td class="select-col"><input type="checkbox" data-row-select ${isRecorded ? 'disabled title="Already recorded for this date"' : ''}></td>
                     <td>
                         <div class="batch-person-cell">
                             <span class="batch-avatar">${escapeHtml(initials(row.name))}</span>
@@ -231,10 +261,10 @@ function initBatchAttendancePage() {
                             </div>
                         </div>
                     </td>
-                    <td>
+                    <td style="${type === 'mechanic' ? 'display:none' : ''}">
                         <div class="batch-shift-meta">
                             <strong>${type === 'driver' ? 'Daily Attendance' : escapeHtml(row.shift)}</strong>
-                            <small>${type === 'driver' ? 'No shift assignment' : escapeHtml(formatTime(shiftStarts[row.shift]) || '')}</small>
+                            <small>${type === 'driver' ? 'Flexible reporting' : escapeHtml(formatTime(shiftStarts[row.shift]) || '')}</small>
                         </div>
                     </td>
                     <td>
@@ -256,7 +286,7 @@ function initBatchAttendancePage() {
                     </td>
                     <td>
                         <div class="batch-status-group" role="group" aria-label="Attendance status">
-                            ${type === 'driver' ? renderStatusButton('Unmarked', normalizedStatus) : ''}
+                            ${renderStatusButton('Unmarked', normalizedStatus)}
                             ${renderStatusButton('Present', normalizedStatus)}
                             ${type === 'mechanic' ? renderStatusButton('Late', normalizedStatus) : ''}
                             ${renderStatusButton('Absent', normalizedStatus)}
@@ -271,8 +301,12 @@ function initBatchAttendancePage() {
 
         body.querySelectorAll('[data-batch-row]').forEach((row) => {
             initializeRow(row);
-            if (row.dataset.recorded === 'true') {
-                row.querySelectorAll('input, button').forEach((control) => { control.disabled = true; });
+            if (type === 'mechanic' && attendanceMode === 'out') {
+                row.querySelector('[data-time-in]').disabled = true;
+                row.querySelector('[data-row-now]').disabled = true;
+                row.querySelectorAll('[data-status-btn]').forEach(control => { control.disabled = true; });
+            } else if (row.dataset.recorded === 'true') {
+                row.querySelectorAll('input, button').forEach(control => { control.disabled = true; });
             }
         });
         updateSummary();
@@ -293,12 +327,17 @@ function initBatchAttendancePage() {
         statusButtons.forEach((statusButton) => {
             statusButton.addEventListener('click', () => {
                 setSelectedStatus(row, statusButton.dataset.statusValue);
-                if (type === 'driver') row.querySelector('[data-row-select]').checked = statusButton.dataset.statusValue !== 'Unmarked';
+                if (statusButton.dataset.statusValue !== 'Unmarked') row.querySelector('[data-row-select]').checked = true;
                 applyStatusRules(row);
                 detectLate(row);
                 updateAvailability(row);
                 updateSummary();
             });
+        });
+
+        row.querySelector('[data-row-select]').addEventListener('change', () => {
+            updateAvailability(row);
+            updateSummary();
         });
 
         timeIn.addEventListener('change', () => {
@@ -322,8 +361,12 @@ function initBatchAttendancePage() {
 
     function markAllPresent() {
         document.querySelectorAll('#batchAttendanceModal [data-batch-row]:not([data-recorded="true"])').forEach((row) => {
+            if (attendanceMode === 'out' && type === 'mechanic') {
+                row.querySelector('[data-row-select]').checked = true;
+                return;
+            }
             setSelectedStatus(row, 'Present');
-            if (type === 'driver') row.querySelector('[data-row-select]').checked = true;
+            row.querySelector('[data-row-select]').checked = true;
             applyStatusRules(row, false);
             detectLate(row);
             updateAvailability(row);
@@ -333,10 +376,15 @@ function initBatchAttendancePage() {
 
     function clearAllRows() {
         document.querySelectorAll('#batchAttendanceModal [data-batch-row]:not([data-recorded="true"])').forEach((row) => {
+            if (attendanceMode === 'out' && type === 'mechanic') {
+                row.querySelector('[data-time-out]').value = '';
+                row.querySelector('[data-time-out]').dispatchEvent(new Event('change',{bubbles:true}));
+                return;
+            }
             row.querySelector('[data-row-select]').checked = false;
             row.querySelector('[data-time-in]').value = '';
             row.querySelector('[data-time-out]').value = '';
-            setSelectedStatus(row, type === 'driver' ? 'Unmarked' : 'Present');
+            setSelectedStatus(row, 'Unmarked');
             applyStatusRules(row, false);
             updateAvailability(row);
         });
@@ -349,10 +397,12 @@ function initBatchAttendancePage() {
         const layer = modal.querySelector('#batchSharedTimeLayer');
         layer.hidden = true;
         layer.classList.remove('is-picker-only');
-        modal.querySelector('#batchApplyTime')?.focus();
+        (modal.querySelector('#batchSharedTimeLayer')?.dataset.target === 'out'
+            ? modal.querySelector('#batchHeaderTimeOut')
+            : modal.querySelector('#batchApplyTime'))?.focus();
     }
 
-    function applySharedTime() {
+    function applySharedTime(target = 'in') {
         const modal = document.getElementById('batchAttendanceModal');
         if (!modal) return;
         const selectedRows = [...modal.querySelectorAll('[data-batch-row]')]
@@ -364,8 +414,16 @@ function initBatchAttendancePage() {
 
         const input = modal.querySelector('#batchSharedTimeInput');
         input.value = currentTime();
-        input.dataset.pickerAnchor = '#batchApplyTime';
+        input.dataset.pickerAnchor = target === 'out' ? '#batchHeaderTimeOut' : '#batchApplyTime';
         const layer = modal.querySelector('#batchSharedTimeLayer');
+        layer.dataset.target = target;
+        modal.querySelector('#batchSharedTimeTitle').innerHTML = '<i class="fa-regular fa-clock"></i> Set Time ' + (target === 'out' ? 'Out' : 'In');
+        const label = layer.querySelector('label[for="batchSharedTimeInput"]');
+        if (label) label.textContent = target === 'out' ? 'Time Out' : 'Time In';
+        const help = layer.querySelector('p');
+        if (help) help.textContent = 'Choose the time ' + (target === 'out' ? 'out' : 'in') + ' for selected available mechanics.';
+        const confirm = modal.querySelector('#batchSharedTimeConfirm');
+        if (confirm) confirm.textContent = 'Apply Time ' + (target === 'out' ? 'Out' : 'In');
         layer.hidden = false;
         layer.classList.add('is-picker-only');
         // The shared GCT picker enhances inputs added dynamically.
@@ -400,12 +458,14 @@ function initBatchAttendancePage() {
         }
         let updated = 0;
         modal.querySelectorAll('[data-batch-row]').forEach((row) => {
-            if (!row.querySelector('[data-row-select]').checked || row.classList.contains('is-unavailable')) return;
-            const timeIn = row.querySelector('[data-time-in]');
-            timeIn.value = time;
-            timeIn.dispatchEvent(new Event('input', { bubbles: true }));
-            timeIn.dispatchEvent(new Event('change', { bubbles: true }));
-            detectLate(row);
+            if (row.dataset.recorded === 'true' || !row.querySelector('[data-row-select]').checked || row.classList.contains('is-unavailable')) return;
+            const field = layer.dataset.target === 'out' ? '[data-time-out]' : '[data-time-in]';
+            const timeInput = row.querySelector(field);
+            if (!timeInput || timeInput.disabled) return;
+            timeInput.value = time;
+            timeInput.dispatchEvent(new Event('input', { bubbles: true }));
+            timeInput.dispatchEvent(new Event('change', { bubbles: true }));
+            if (field === '[data-time-in]') detectLate(row);
             updateAvailability(row);
             updated += 1;
         });
@@ -447,7 +507,7 @@ function initBatchAttendancePage() {
         const badge = row.querySelector('[data-availability]');
         if (!badge) return;
 
-        const availability = computeAvailability(selectedStatus(row), row.dataset.assignedJob || '');
+        const availability = computeAvailability(row.querySelector('[data-row-select]').checked ? selectedStatus(row) : 'Unmarked', row.dataset.assignedJob || '');
         badge.textContent = availability;
         badge.className = `batch-availability-badge ${availabilityClass(availability)}`;
     }
@@ -469,7 +529,7 @@ function initBatchAttendancePage() {
         if (!modal || !saveButton) return;
 
         const pendingRows = [...modal.querySelectorAll('[data-batch-row]')]
-             .filter((row) => row.dataset.recorded !== 'true' && (type !== 'driver' || (selectedStatus(row) !== 'Unmarked' && row.querySelector('[data-row-select]').checked)));
+             .filter((row) => row.dataset.recorded !== 'true' && row.querySelector('[data-row-select]').checked);
         const rows = pendingRows.map((row) => ({
             person_id: row.dataset.personId,
             name: row.dataset.name,
@@ -484,6 +544,10 @@ function initBatchAttendancePage() {
             toast('There are no attendance rows to save.', 'warning');
             return;
         }
+        if (rows.some(row => row.status === 'Unmarked')) {
+            toast('Choose an attendance status for each checked person.', 'warning');
+            return;
+        }
 
         if (window.GCTLoading?.set) {
             window.GCTLoading.set(saveButton, 'Saving attendance...');
@@ -495,7 +559,7 @@ function initBatchAttendancePage() {
         let saved = false;
 
         try {
-            const response = await fetch(`/operation/attendance/batch/${type}`, {
+            const response = await fetch(type === 'mechanic' ? '/maintenance/attendance/batch/mechanic' : '/operation/attendance/batch/driver', {
                 method: 'POST',
                 headers: {
                     Accept: 'application/json',
@@ -505,6 +569,7 @@ function initBatchAttendancePage() {
                 },
                 body: JSON.stringify({
                     attendance_date: modal.querySelector('#batchAttendanceDate').value,
+                    mode: type === 'mechanic' ? attendanceMode : 'in',
                     rows,
                 }),
             });
@@ -534,7 +599,7 @@ function initBatchAttendancePage() {
     }
 
     function selectedStatus(row) {
-        return row.querySelector('[data-status-btn].is-active')?.dataset.statusValue || (type === 'driver' ? 'Unmarked' : 'Present');
+        return row.querySelector('[data-status-btn].is-active')?.dataset.statusValue || 'Unmarked';
     }
 
     function setSelectedStatus(row, status) {
@@ -544,7 +609,7 @@ function initBatchAttendancePage() {
     }
 
     function normalizeStatus(status) {
-        return ['Present', 'Absent', 'On Leave', ...(type === 'driver' ? ['Unmarked'] : [])].includes(status) ? status : (type === 'driver' ? 'Unmarked' : 'Present');
+        return ['Unmarked', 'Present', 'Late', 'Absent', 'On Leave'].includes(status) ? status : 'Unmarked';
     }
 
     function statusThemeClass(value) {
@@ -581,7 +646,7 @@ function initBatchAttendancePage() {
 
         rows.forEach((row) => {
             if (row.dataset.recorded === 'true') return;
-            const status = selectedStatus(row);
+            const status = row.querySelector('[data-row-select]').checked ? selectedStatus(row) : 'Unmarked';
             counts[status] = (counts[status] || 0) + 1;
 
             if (status !== 'Unmarked' && !['Absent', 'On Leave'].includes(status) && !row.querySelector('[data-time-in]').value) {
@@ -590,7 +655,7 @@ function initBatchAttendancePage() {
         });
 
         summary.innerHTML = [
-            ...(type === 'driver' ? [['Unmarked', 'unmarked', '#94a3b8']] : []),
+            ['Unmarked', 'unmarked', '#94a3b8'],
             ['Present', 'present', '#2fb45e'],
             ['Late', 'late', '#ff9518'],
             ['Absent', 'absent', '#ef3d3d'],
@@ -598,7 +663,7 @@ function initBatchAttendancePage() {
             ['Incomplete', 'incomplete', '#94a3b8'],
         ].map(([name, className, color]) => `
             <div class="batch-summary-card ${className}">
-                <div class="batch-summary-label"><i class="fa-solid fa-circle" style="color:${color}"></i>${name}</div>
+                <div class="batch-summary-label"><i class="fa-solid fa-circle" style="color:${color}"></i>${type === 'mechanic' && name === 'Incomplete' ? 'Missing Time In' : name}</div>
                 <strong>${counts[name]}</strong>
             </div>`).join('');
     }

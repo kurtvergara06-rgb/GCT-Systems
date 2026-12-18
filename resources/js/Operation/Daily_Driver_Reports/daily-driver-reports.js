@@ -30,6 +30,8 @@ function initSearchableCombos() {
         };
 
         const open = () => {
+            // Scheduled DDR bus is derived from its assignment, not manually selected.
+            if (combo.dataset.field === 'bus' && input.readOnly) return;
             if (options.length > 0) {
                 combo.classList.add('open');
                 filter(input.value);
@@ -82,31 +84,70 @@ function initSearchableCombos() {
             close();
 
             window.dispatchEvent(new CustomEvent('combo:select', {
-                detail: { field: combo.dataset.field || '', value },
+                detail: { field: combo.dataset.field || '', value, source: combo },
             }));
         };
 
         const clear = () => {
             if (combo.dataset.field === 'bus' && input.readOnly) return;
+            const hadSelection = Boolean(hidden.value);
             hidden.value = '';
             input.value = '';
             combo.classList.remove('has-value');
+            // Clearing a driver must also clear its selected trip and assigned bus.
+            if (hadSelection && combo.dataset.field === 'driver') {
+                window.dispatchEvent(new CustomEvent('combo:select', {
+                    detail: { field: 'driver', value: '', source: combo },
+                }));
+            }
         };
 
         input.addEventListener('focus', open);
 
+        // Preserve the user's search text. The old clear() call emptied it on every keystroke.
         input.addEventListener('input', () => {
-            clear();
+            if (combo.dataset.field === 'bus' && input.readOnly) return;
+            const hadSelection = Boolean(hidden.value);
+            hidden.value = '';
+            combo.classList.remove('has-value');
+            if (hadSelection && combo.dataset.field === 'driver') {
+                window.dispatchEvent(new CustomEvent('combo:select', {
+                    detail: { field: 'driver', value: '', source: combo },
+                }));
+            }
             open();
         });
 
+        // Accept an unambiguous exact driver name/ID, including keyboard entry.
+        const selectExactMatch = () => {
+            if (combo.dataset.field !== 'driver' || hidden.value || !input.value.trim()) return false;
+            const search = input.value.trim().toLocaleLowerCase();
+            const matches = options.filter(option => !option.hidden && (
+                option.querySelector('strong')?.textContent.trim().toLocaleLowerCase() === search
+                || String(option.dataset.value).toLocaleLowerCase() === search
+            ));
+            if (matches.length !== 1) return false;
+            const option = matches[0];
+            select(option.dataset.value, option.querySelector('strong').textContent);
+            return true;
+        };
+
         input.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') close();
+            if (e.key === 'Escape') {
+                close();
+            } else if (e.key === 'Enter' && combo.dataset.field === 'driver' && selectExactMatch()) {
+                e.preventDefault();
+            }
+        });
+        input.addEventListener('blur', () => {
+            // Let suggestion mousedown commit first; do not choose ambiguous partial names.
+            selectExactMatch();
         });
 
         options.forEach((option) => {
             option.addEventListener('mousedown', (e) => {
                 e.preventDefault();
+                if (option.hidden) return;
                 select(option.dataset.value, option.querySelector('strong').textContent);
             });
         });
@@ -147,10 +188,13 @@ function initDdrAssignedDrivers() {
             return;
         }
         if (!date.value) {
-            // Keep the driver search usable before a date is selected.
-            options.forEach((option) => { option.hidden = false; option.style.display = ''; });
+            // The scheduled DDR driver list is date-scoped; do not show unrelated drivers.
+            options.forEach((option) => { option.hidden = true; option.style.display = 'none'; });
+            driverCombo.classList.remove('open');
             return;
         }
+        options.forEach((option) => { option.hidden = true; option.style.display = 'none'; });
+        driverCombo.classList.remove('open');
         try {
             const response = await fetch(window.ddrAssignedDriversUrl + '?' + new URLSearchParams({report_date: date.value}), {
                 headers: {'Accept': 'application/json'}
@@ -170,10 +214,16 @@ function initDdrAssignedDrivers() {
                 const input = driverCombo.querySelector('[data-combo-input]');
                 if (input) input.value = '';
                 driverCombo.classList.remove('has-value');
+                // A date change invalidating the driver must also clear its old trip/bus.
+                window.dispatchEvent(new CustomEvent('combo:select', {
+                    detail: { field: 'driver', value: '', source: driverCombo },
+                }));
             }
         } catch (error) {
-            // A failed lookup must not make the driver's input appear broken.
-            options.forEach((option) => { option.hidden = false; option.style.display = ''; });
+            if (token !== requestToken) return;
+            // Fail closed: an unsuccessful availability lookup must not display every driver.
+            options.forEach((option) => { option.hidden = true; option.style.display = 'none'; });
+            driverCombo.classList.remove('open');
         }
     };
     date.addEventListener('change', update);
@@ -188,18 +238,31 @@ function initDdrExceptionMode() {
     const reasonInput = modal?.querySelector('#ddrUnscheduledReason');
     const tripPanel = modal?.querySelector('.ddr-modal-sched-panel');
     const selectedId = modal?.querySelector('#ddrSelectedTripId');
+    const busField = modal?.querySelector('[name="bus_id"]')?.closest('.ui-form-group, .ddr-form-group');
     if (!checkbox || !reasonWrap) return;
     const sync = () => {
         reasonWrap.hidden = !checkbox.checked;
         if (reasonInput) reasonInput.required = checkbox.checked;
         if (tripPanel) tripPanel.hidden = checkbox.checked;
+        if (busField) busField.hidden = false;
         const busInput = modal?.querySelector('[data-combo][data-field="bus"] [data-combo-input]');
-        if (busInput) busInput.readOnly = !checkbox.checked && Boolean(selectedId?.value);
+        if (busInput) busInput.readOnly = !checkbox.checked;
+        if (!checkbox.checked) modal?.querySelector('[data-combo][data-field="bus"]')?.classList.remove('open');
         for (const name of ['from_location', 'to_location']) {
             const input = modal?.querySelector('[name="' + name + '"]');
             if (input) input.readOnly = false;
         }
-        if (checkbox.checked && selectedId) selectedId.value = '';
+        if (checkbox.checked && selectedId) {
+            selectedId.value = '';
+            const busCombo = modal?.querySelector('[data-combo][data-field="bus"]');
+            if (busCombo) {
+                const busValue = busCombo.querySelector('[data-combo-value]');
+                const busText = busCombo.querySelector('[data-combo-input]');
+                if (busValue) busValue.value = '';
+                if (busText) busText.value = '';
+                busCombo.classList.remove('has-value');
+            }
+        }
     };
     checkbox.addEventListener('change', sync);
     modal?.querySelector('form')?.addEventListener('reset', () => {
@@ -230,7 +293,13 @@ function initDdrDriverFirstLayout() {
     const numberField = document.createElement('div');
     numberField.className = 'ddr-number-preview';
     numberField.innerHTML = '<label>DDR Number</label><span><i class="fa-solid fa-hashtag" aria-hidden="true"></i> Auto-generated</span>';
-    meta.append(dateField, driverField, busField, numberField);
+    driverField.classList.add('ddr-meta-driver');
+    busField.classList.add('ddr-meta-bus');
+    dateField.classList.add('ddr-meta-date');
+    numberField.classList.add('ddr-meta-number');
+    // Report date determines eligible drivers and trip assignments.
+    // Layout: Date | DDR Number, then Driver | Bus.
+    meta.append(dateField, numberField, driverField, busField);
 
     const firstTripHeading = document.createElement('div');
     firstTripHeading.className = 'ddr-trip-one-heading';
@@ -305,60 +374,84 @@ function initScheduleContextPanel() {
         listEl.replaceChildren();
         root.ddrEligibleSchedules = schedules;
         root.dispatchEvent(new CustomEvent('ddr:schedules-updated', {detail: {schedules}}));
-        const select = document.createElement('select');
-        select.className = 'ddr-assigned-trip-select';
-        select.setAttribute('aria-label', 'Select assigned trip');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = schedules.length ? 'Select an assigned trip...' : 'No eligible completed-service trips';
-        select.appendChild(placeholder);
-        schedules.forEach((schedule, index) => {
-            const option = document.createElement('option');
-            option.value = String(index);
-            option.textContent = [schedule.trip_code, schedule.bus_no && 'Bus ' + schedule.bus_no,
-                schedule.departure_time + '–' + schedule.estimated_arrival_time]
-                .filter(Boolean).join(' · ');
-            option.title = schedule.route_label || '';
-            select.appendChild(option);
-        });
-        select.disabled = !schedules.length;
-        select.addEventListener('change', () => {
-            const schedule = select.value === '' ? null : schedules[Number(select.value)];
+        const list = document.createElement('div');
+        list.className = 'ddr-ready-trip-list';
+        const choose = (schedule, card) => {
+            list.querySelectorAll('.ddr-ready-trip-card').forEach(item => {
+                item.classList.toggle('is-selected', item === card);
+                item.setAttribute('aria-pressed', item === card ? 'true' : 'false');
+            });
             const selectedId = root.querySelector('#ddrSelectedTripId');
-            if (selectedId) selectedId.value = schedule ? String(schedule.id) : '';
-            const busInput = root.querySelector('[data-combo][data-field="bus"] [data-combo-input]');
-            if (!schedule) {
-                if (busInput) busInput.readOnly = false;
-                for (const name of ['from_location', 'to_location']) {
-                    const input = find('input[name="' + name + '"]');
-                    if (input) input.readOnly = false;
-                }
-                return;
-            }
+            if (selectedId) selectedId.value = String(schedule.id);
+            root.dispatchEvent(new CustomEvent('ddr:primary-assignment-changed'));
             selectComboValue('driver', schedule.driver_id, schedule.driver_name);
+            const busInput = root.querySelector('[data-combo][data-field="bus"] [data-combo-input]');
             if (busInput) busInput.readOnly = true;
+            // The bus comes from this exact trip assignment, never a separate search.
             selectComboValue('bus', schedule.bus_id, schedule.bus_no);
-            const origin = find('input[name="from_location"]');
-            const destination = find('input[name="to_location"]');
-            // From/To are ACTUAL DDR locations, not the route's planned endpoints.
-            // Never populate them from the selected schedule.
-            // Physical DDR captures actual locations; keep them editable.
-            if (origin) origin.readOnly = false;
-            if (destination) destination.readOnly = false;
-            showStatus('matched', 'fa-circle-check', 'Assignment linked. Enter actual From/To locations and travel times from the physical DDR.');
+            for (const name of ['from_location', 'to_location']) {
+                const input = find('input[name="' + name + '"]');
+                if (input) input.readOnly = false;
+            }
+            showStatus('matched', 'fa-circle-check',
+                'Trip ' + schedule.trip_code + ' linked · Assigned bus: ' + (schedule.bus_no || 'Unavailable') +
+                '. Record actual locations and travel times from the physical DDR.');
+        };
+        schedules.forEach(schedule => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'ddr-ready-trip-card';
+            card.setAttribute('aria-pressed', 'false');
+            const details = document.createElement('span');
+            const name = document.createElement('strong');
+            name.textContent = [schedule.trip_code, schedule.route_label].filter(Boolean).join(' · ');
+            const sub = document.createElement('small');
+            sub.textContent = [schedule.driver_name, schedule.bus_no && 'Bus ' + schedule.bus_no,
+                schedule.departure_time + '–' + schedule.estimated_arrival_time].filter(Boolean).join(' · ');
+            details.append(name, sub);
+            const status = document.createElement('span');
+            status.className = 'ddr-ready-trip-status';
+            status.textContent = schedule.status || 'Awaiting DDR';
+            card.append(details, status);
+            card.addEventListener('click', () => choose(schedule, card));
+            list.appendChild(card);
         });
-        listEl.appendChild(select);
+        if (!schedules.length) {
+            const empty = document.createElement('p');
+            empty.textContent = 'No completed-service assignments awaiting DDR for this date and driver.';
+            list.appendChild(empty);
+        }
+        listEl.appendChild(list);
+        if (schedules.length === 1) {
+            // One eligible assignment: select the trip and fill its actual assigned bus.
+            choose(schedules[0], list.querySelector('.ddr-ready-trip-card'));
+        } else if (schedules.length > 1) {
+            // Multiple trips can be associated with a driver. Never guess the trip.
+            // If all eligible assignments use the same bus, it is safe to prefill it.
+            const busIds = [...new Set(schedules.map(schedule => String(schedule.bus_id || '')))];
+            if (busIds.length === 1 && busIds[0]) {
+                selectComboValue('bus', busIds[0], schedules[0].bus_no);
+            } else {
+                showStatus('matched', 'fa-circle-info',
+                    'This driver has trips on different buses. Select the correct trip to fill its bus.');
+            }
+        }
         listEl.classList.toggle('has-items', schedules.length > 0);
     };
 
     let lookupSequence = 0;
     const lookup = async () => {
         const sequence = ++lookupSequence;
-        const { date, driverId, busId } = comboValues();
+        const { date, driverId } = comboValues();
         const selectedId = root.querySelector('#ddrSelectedTripId');
         if (selectedId) selectedId.value = '';
-        const busInput = root.querySelector('[data-combo][data-field="bus"] [data-combo-input]');
-        if (busInput) busInput.readOnly = false;
+        const busCombo = root.querySelector('[data-combo][data-field="bus"]');
+        const busInput = busCombo?.querySelector('[data-combo-input]');
+        const busValue = busCombo?.querySelector('[data-combo-value]');
+        if (busInput) { busInput.readOnly = !root.querySelector('#ddrUnscheduledMode')?.checked; busInput.value = ''; }
+        if (busInput?.readOnly) busCombo?.classList.remove('open');
+        if (busValue) busValue.value = '';
+        busCombo?.classList.remove('has-value');
         for (const name of ['from_location', 'to_location']) {
             const input = find('input[name="' + name + '"]');
             if (input) input.readOnly = false;
@@ -369,8 +462,8 @@ function initScheduleContextPanel() {
         root.ddrEligibleSchedules = [];
         root.dispatchEvent(new CustomEvent('ddr:schedules-updated', {detail: {schedules: []}}));
 
-        if (!date || (!driverId && !busId)) {
-            showStatus('idle', 'fa-magnifying-glass', 'Select a date, then choose a driver or bus to see assignments.');
+        if (!date || !driverId) {
+            showStatus('idle', 'fa-magnifying-glass', 'Select a report date and driver to see their trips awaiting DDR.');
             return;
         }
 
@@ -380,8 +473,9 @@ function initScheduleContextPanel() {
             const query = new URLSearchParams({
                 report_date: date,
             });
-            if (driverId) query.set('driver_id', driverId);
-            if (busId) query.set('bus_id', busId);
+            query.set('driver_id', driverId);
+            // Scheduled DDR encoding shows only trips that are awaiting a DDR.
+            query.set('pending_only', '1');
 
             const response = await fetch(
                 window.ddrScheduleLookupUrl + '?' + query.toString(),
@@ -390,25 +484,19 @@ function initScheduleContextPanel() {
 
             if (!response.ok) throw new Error('Assignment lookup failed');
             const payload = await response.json();
-            if (sequence !== lookupSequence) return;
+            if (sequence !== lookupSequence || date !== comboValues().date || driverId !== comboValues().driverId) return;
 
             const rows = payload.schedules || [];
 
             renderSchedules(rows);
-            if (rows.length === 1) {
-                // One clear assignment: no need for an extra selection step.
-                const select = listEl.querySelector('.ddr-assigned-trip-select');
-                if (select) {
-                    select.value = '0';
-                    select.dispatchEvent(new Event('change', { bubbles: true }));
-                }
+            // A single trip is selected automatically; keep its assigned-bus confirmation visible.
+            if (rows.length !== 1) {
+                showStatus(
+                    rows.length > 0 ? 'matched' : 'unmatched',
+                    rows.length > 0 ? 'fa-circle-check' : 'fa-triangle-exclamation',
+                    payload.message || 'Schedule match unavailable.'
+                );
             }
-
-            showStatus(
-                rows.length > 0 ? 'matched' : 'unmatched',
-                rows.length > 0 ? 'fa-circle-check' : 'fa-triangle-exclamation',
-                payload.message || 'Schedule match unavailable.'
-            );
         } catch (error) {
             if (sequence === lookupSequence) {
                 showStatus('unmatched', 'fa-triangle-exclamation', 'Unable to retrieve assignments. Please try again.');
@@ -422,20 +510,13 @@ function initScheduleContextPanel() {
     }
 
     window.addEventListener('combo:select', (event) => {
-        const field = event.detail?.field;
-        if (field !== 'driver' && field !== 'bus') return;
-        const otherField = field === 'driver' ? 'bus' : 'driver';
-        const other = root.querySelector('[data-combo][data-field="' + otherField + '"]');
-        if (other) {
-            const hidden = other.querySelector('[data-combo-value]');
-            const input = other.querySelector('[data-combo-input]');
-            if (hidden) hidden.value = '';
-            if (input) {
-                input.value = '';
-                input.readOnly = false;
-            }
-            other.classList.remove('has-value');
-        }
+        if (event.detail?.field !== 'driver' || !event.detail.source || !root.contains(event.detail.source)) return;
+        const bus = root.querySelector('[data-combo][data-field="bus"]');
+        const hidden = bus?.querySelector('[data-combo-value]');
+        const input = bus?.querySelector('[data-combo-input]');
+        if (hidden) hidden.value = '';
+        if (input) { input.value = ''; input.readOnly = !root.querySelector('#ddrUnscheduledMode')?.checked; }
+        bus?.classList.remove('has-value');
         lookup();
     });
 }
@@ -519,9 +600,7 @@ function initDdrEncodeModal() {
         button.addEventListener('click', close);
     });
 
-    modal.addEventListener('click', (event) => {
-        if (event.target === modal) close();
-    });
+    // Keep the DDR form open when the user clicks outside the dialog.
 
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
@@ -559,25 +638,61 @@ function initDdrAdditionalTrips() {
 
     let scheduleOptions = [];
     const refillAssignmentSelectors = () => {
-        Array.from(container.querySelectorAll('.ddr-extra-assignment')).forEach(select => {
-            const previous = select.value;
-            const initial = select.dataset.initialSchedule || previous;
-            select.replaceChildren(new Option('Select this entry’s assignment', ''));
+        const selectedPrimary = modal.querySelector('#ddrSelectedTripId')?.value || '';
+        const selectors = Array.from(container.querySelectorAll('.ddr-extra-assignment'));
+        const reserved = new Set(selectedPrimary ? [String(selectedPrimary)] : []);
+        // Retain valid earlier selections. Each physical trip needs its own schedule link.
+        selectors.forEach(select => {
+            const previous = select.dataset.initialSchedule || select.value;
             const bus = modal.querySelector('[data-combo][data-field="bus"] [data-combo-value]')?.value;
-            scheduleOptions.filter(row => !bus || String(row.bus_id) === String(bus)).forEach(row => {
+            const available = scheduleOptions.filter(row =>
+                (!bus || String(row.bus_id) === String(bus)) && !reserved.has(String(row.id))
+            );
+            select.replaceChildren(new Option('Select this entry’s assignment', ''));
+            available.forEach(row => {
                 const label = [row.trip_code, row.bus_no, row.departure_time + '–' + row.estimated_arrival_time].filter(Boolean).join(' · ');
                 select.add(new Option(label, String(row.id)));
             });
-            if (initial && Array.from(select.options).some(option => option.value === initial)) select.value = initial;
+            if (previous && available.some(row => String(row.id) === String(previous))) {
+                select.value = String(previous);
+            } else if (available.length === 1) {
+                // The sole remaining eligible assignment can be safely linked automatically.
+                select.value = String(available[0].id);
+            }
+            if (select.value) reserved.add(select.value);
             select.dataset.initialSchedule = '';
+            const group = select.closest('.ddr-extra-assignment-group');
+            if (!group) return;
+            const unscheduled = Boolean(modal.querySelector('#ddrUnscheduledMode')?.checked);
+            const autoLinked = !unscheduled && available.length === 1 && !!select.value;
+            group.hidden = unscheduled || autoLinked || available.length === 0;
+            let feedback = group.parentElement.querySelector('.ddr-assignment-feedback');
+            if (!feedback) {
+                feedback = document.createElement('div');
+                feedback.className = 'ddr-assignment-feedback';
+                group.after(feedback);
+            }
+            const match = available.find(row => String(row.id) === String(select.value));
+            feedback.hidden = !autoLinked && (unscheduled || available.length > 0);
+            feedback.classList.toggle('is-warning', !autoLinked);
+            if (autoLinked && match) {
+                feedback.textContent = 'Automatically linked to ' +
+                    [match.trip_code, match.bus_no && 'Bus ' + match.bus_no].filter(Boolean).join(' · ') +
+                    '. Enter the actual journey details below.';
+            } else if (!unscheduled && available.length === 0) {
+                feedback.textContent = 'No other eligible assigned trip is available for this driver and bus. Remove this extra entry, or choose the correct trip above.';
+            } else {
+                feedback.textContent = '';
+            }
         });
     };
+    modal.addEventListener('ddr:primary-assignment-changed', refillAssignmentSelectors);
     modal.addEventListener('ddr:schedules-updated', event => {
         scheduleOptions = event.detail.schedules || [];
         refillAssignmentSelectors();
     });
     modal.addEventListener('change', event => {
-        if (event.target.matches('#ddrUnscheduledMode, [data-combo-value]')) refillAssignmentSelectors();
+        if (event.target.matches('#ddrUnscheduledMode, [data-combo-value], .ddr-extra-assignment')) refillAssignmentSelectors();
     });
     const renumber = () => {
         Array.from(container.children).forEach((row, index) => {
@@ -748,21 +863,21 @@ function initDdrRecordModals() {
         modal.hidden = true;
         modal.classList.remove('is-open');
     };
-    document.querySelectorAll('.ddr-open-modal').forEach((button) => {
-        button.addEventListener('click', () => {
-            const modal = document.getElementById(button.dataset.ddrModal);
+    // Pagination and server filtering add rows and modal portals after init.
+    // One page-scoped delegate covers those records without rebinding handlers.
+    document.addEventListener('click', (event) => {
+        const trigger = event.target.closest?.('.ddr-open-modal');
+        if (trigger) {
+            const modal = document.getElementById(trigger.dataset.ddrModal);
             if (!modal) return;
             modal.hidden = false;
             modal.classList.add('is-open');
             modal.querySelector('.ddr-record-close')?.focus();
-        });
-    });
-    document.querySelectorAll('.ddr-record-overlay').forEach((modal) => {
-        modal.querySelectorAll('.ddr-record-close').forEach((button) =>
-            button.addEventListener('click', () => close(modal)));
-        modal.addEventListener('click', (event) => {
-            if (event.target === modal) return; // Backdrop must not close the modal.
-        });
+            return;
+        }
+        const closeButton = event.target.closest?.('.ddr-record-close');
+        if (closeButton) close(closeButton.closest('.ddr-record-overlay'));
+        // A backdrop click intentionally does nothing.
     });
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;

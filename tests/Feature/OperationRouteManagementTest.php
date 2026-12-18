@@ -7,6 +7,7 @@ use App\Models\Admin\User;
 use App\Models\Maintenance\Bus;
 use App\Models\Operation\Driver;
 use App\Models\Operation\DriverAttendance;
+use App\Models\Operation\OperationClient;
 use App\Models\Operation\ShuttleRoute;
 use App\Models\Operation\TripSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -145,7 +146,7 @@ class OperationRouteManagementTest extends TestCase
             );
     }
 
-    public function test_route_frontend_preserves_confirmed_coordinates_when_only_the_label_is_edited(): void
+    public function test_editing_a_confirmed_location_label_requires_coordinate_reconfirmation(): void
     {
         $javascript = file_get_contents(
             resource_path(
@@ -159,17 +160,17 @@ class OperationRouteManagementTest extends TestCase
         );
 
         $this->assertStringContainsString(
-            'editedLabel;',
+            'normalize(input.value) !==',
             $javascript
         );
 
         $this->assertStringContainsString(
-            'function updateAutoRouteName',
+            'clearPlace(input);',
             $javascript
         );
 
         $this->assertStringContainsString(
-            'async function reversePinnedLocation',
+            'delete input.dataset.latitude;',
             $javascript
         );
     }
@@ -253,6 +254,28 @@ class OperationRouteManagementTest extends TestCase
             '.edit-route-btn[data-id=',
             $recovery
         );
+    }
+
+    public function test_route_can_be_created_without_client_allocation(): void
+    {
+        $head = $this->operationUser('head');
+        $this->fakeOsrm(distanceMeters: 5000, durationSeconds: 300);
+
+        $payload = $this->validRoutePayload([
+            'route_name' => 'General Service Route',
+            'operation_client_id' => '',
+        ]);
+
+        $this->actingAs($head)
+            ->post(route('operation.routes.store'), $payload)
+            ->assertRedirect('/operation/routes')
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('shuttle_routes', [
+            'route_name' => 'General Service Route',
+            'operation_client_id' => null,
+            'status' => 'Active',
+        ]);
     }
 
     public function test_route_store_uses_server_verified_distance_eta_and_stop_dwell_time(): void
@@ -346,6 +369,18 @@ class OperationRouteManagementTest extends TestCase
             2,
             $route->stops
         );
+
+        // The provider must visit the confirmed stops in their saved order,
+        // without making a U-turn at a stop when the road permits continuing.
+        Http::assertSent(function (\Illuminate\Http\Client\Request $request): bool {
+            $url = urldecode($request->url());
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return str_contains(
+                $url,
+                '121.1490000,14.0830000;121.1500000,14.0700000;121.1450000,14.0550000;121.1550000,14.0450000'
+            ) && ($query['continue_straight'] ?? null) === 'true';
+        });
     }
 
     public function test_origin_and_destination_cannot_resolve_to_same_physical_point(): void
@@ -420,6 +455,8 @@ class OperationRouteManagementTest extends TestCase
             'route_code' => 'R-10',
             'route_name' => 'Protected Historical Route',
         ]);
+        $client = OperationClient::firstOrCreate(['name' => 'Historical Route Client'], ['status' => 'Active']);
+        $route->update(['operation_client_id' => $client->id]);
 
         TripSchedule::create([
             'trip_code' => 'T-HISTORY-001',
@@ -456,6 +493,7 @@ class OperationRouteManagementTest extends TestCase
                     $route
                 ),
                 [
+                    'operation_client_id' => $route->operation_client_id,
                     'status' => 'Inactive',
                     'route_name' =>
                         'Tampered Historical Name',
@@ -494,6 +532,8 @@ class OperationRouteManagementTest extends TestCase
             'route_code' => 'R-20',
             'route_name' => 'Future Scheduled Route',
         ]);
+        $client = OperationClient::firstOrCreate(['name' => 'Historical Route Client'], ['status' => 'Active']);
+        $route->update(['operation_client_id' => $client->id]);
 
         TripSchedule::create([
             'trip_code' => 'T-FUTURE-001',
@@ -517,6 +557,7 @@ class OperationRouteManagementTest extends TestCase
                     $route
                 ),
                 [
+                    'operation_client_id' => $route->operation_client_id,
                     'status' => 'Inactive',
                 ]
             )
@@ -781,7 +822,7 @@ class OperationRouteManagementTest extends TestCase
         );
 
         Cache::forget(
-            'route-osrm:v4:'
+            'route-osrm:v5:'
             . $cacheHash
         );
 
@@ -884,7 +925,10 @@ class OperationRouteManagementTest extends TestCase
     private function validRoutePayload(
         array $overrides = []
     ): array {
+        $client = OperationClient::firstOrCreate(['name' => 'Route Test Client'], ['status' => 'Active']);
+
         return array_merge([
+            'operation_client_id' => $client->id,
             'route_name' =>
                 'Tanauan - Malvar New',
             'origin' =>

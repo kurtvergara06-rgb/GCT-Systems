@@ -92,12 +92,14 @@ class IncidentController extends Controller
             ->withQueryString();
 
         $totalIncidents = Incident::query()->count();
+        // Match the Active tab: Replacement Bus Dispatched remains active
+        // until the incident is actually Resolved or Cancelled.
         $activeIncidents = Incident::query()
-            ->whereIn('status', ['Reported', 'Monitoring', 'Responding'])
+            ->whereNotIn('status', ['Resolved', 'Cancelled'])
             ->count();
         $breakdownIncidents = Incident::query()
             ->where('incident_type', 'Bus Breakdown')
-            ->whereIn('status', ['Reported', 'Monitoring', 'Responding'])
+            ->whereNotIn('status', ['Resolved', 'Cancelled'])
             ->count();
         $resolvedToday = Incident::query()
             ->whereDate('resolved_at', now()->toDateString())
@@ -136,16 +138,10 @@ class IncidentController extends Controller
 
         $activeTripScope = function ($tripQuery) use ($today): void {
             $tripQuery
-                ->whereDate('trip_date', $today)
-                ->where(function ($statusQuery): void {
-                    $statusQuery
-                        ->whereIn('status', ['Ready', 'Dispatched'])
-                        ->orWhere(function ($assignedScheduled): void {
-                            $assignedScheduled
-                                ->where('status', 'Scheduled')
-                                ->where('assignment_status', 'Assigned');
-                        });
-                });
+                // An overnight journey can remain In Progress after midnight.
+                // Eligibility is determined by Dispatched, not today's date alone.
+                ->whereDate('trip_date', '<=', $today)
+                ->where('status', 'Dispatched');
         };
 
         if ($tripAssignmentId) {
@@ -168,10 +164,10 @@ class IncidentController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        // Keep every Ready-trip slot, not just the first assignment per trip.
+        // Keep every In Progress bus slot, not just the first assignment per trip.
         $availableTrips = $myAssignments;
 
-        // The normal Report Incident form is scoped to buses assigned to Ready trips.
+        // The normal Report Incident form is scoped to buses on In Progress trips.
         $assignedBusIds = $myAssignments->pluck('bus_id')->unique();
         $incidentBuses = Bus::query()->whereIn('id', $assignedBusIds)
             ->where('status', 'Active')
@@ -259,20 +255,16 @@ class IncidentController extends Controller
             }
         }
 
-        // Restrict newly submitted incident reports to active Ready/Dispatched trip assignments.
+        // Normal incident reporting is restricted to In Progress assignments.
+        // A mechanical breakdown may also be reported before departure on a
+        // Ready trip: its original bus must enter Maintenance and Operations
+        // needs the existing reserve replacement / readiness restoration flow.
         $reportDate = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
-        $reportTripScope = function ($tripQuery) use ($reportDate): void {
+        $isBreakdown = $validated['incident_type'] === 'Bus Breakdown';
+        $reportTripScope = function ($tripQuery) use ($reportDate, $isBreakdown): void {
             $tripQuery
-                ->whereDate('trip_date', $reportDate)
-                ->where(function ($statusQuery): void {
-                    $statusQuery
-                        ->whereIn('status', ['Ready', 'Dispatched'])
-                        ->orWhere(function ($assignedScheduled): void {
-                            $assignedScheduled
-                                ->where('status', 'Scheduled')
-                                ->where('assignment_status', 'Assigned');
-                        });
-                });
+                ->whereDate('trip_date', '<=', $reportDate)
+                ->whereIn('status', $isBreakdown ? ['Ready', 'Dispatched'] : ['Dispatched']);
         };
 
         $eligibleAssignment = TripAssignment::query()
@@ -281,7 +273,9 @@ class IncidentController extends Controller
             ->whereHas('tripSchedule', $reportTripScope);
         if (! $eligibleAssignment->exists()) {
             throw ValidationException::withMessages([
-                'bus_id' => 'Choose a bus assigned to a Ready trip today.',
+                'bus_id' => $isBreakdown
+                    ? 'Choose a bus assigned to a Ready or In Progress trip.'
+                    : 'Choose a bus assigned to an In Progress trip.',
             ]);
         }
 
@@ -416,6 +410,20 @@ class IncidentController extends Controller
                 'reported_by' => auth()->id(),
             ]);
 
+            // A reported breakdown with a known bus automatically enters
+            // Maintenance review. This does not approve a Job Order.
+            if ($incident->incident_type === 'Bus Breakdown' && $incident->bus_id) {
+                \App\Models\Maintenance\MaintenanceReferral::firstOrCreate(
+                    ['incident_id' => $incident->id],
+                    [
+                        'status' => 'Pending',
+                        'notes' => 'Automatic referral from breakdown '.$incident->incident_no
+                            .'. Original bus requires Maintenance assessment.',
+                        'referred_by' => auth()->id(),
+                    ]
+                );
+            }
+
             if (Schema::hasTable('incident_responses')) {
                 IncidentResponse::create([
                     'incident_id' => $incident->id,
@@ -426,6 +434,16 @@ class IncidentController extends Controller
                 ]);
             }
         }, 5);
+
+        if ($validated['incident_type'] === 'Bus Breakdown' && ! empty($validated['bus_id'])) {
+            $this->broadcastSystemDataUpdated(
+                'Maintenance',
+                'MaintenanceReferral',
+                'created',
+                $incidentNo,
+                "Breakdown {$incidentNo} automatically referred to Maintenance for review."
+            );
+        }
 
         $this->broadcastSystemDataUpdated(
             'Operation',
@@ -461,8 +479,14 @@ class IncidentController extends Controller
             );
     }
 
-    public function show(Incident $incident): View
+    public function show(Incident $incident): View|RedirectResponse
     {
+        // Full-page incident details are legacy. Open the existing workflow modal
+        // on Incident Management; embedded iframe requests still render the workflow.
+        if (! request()->boolean('embedded')) {
+            return redirect()->route('incidents', ['view_incident' => $incident->incident_no]);
+        }
+
         $incident->load([
             'tripSchedule.shuttleRoute',
             'tripAssignment.driverAttendance',
@@ -540,7 +564,7 @@ class IncidentController extends Controller
         $activeBuses = Bus::query()
             ->where('status', 'Active')
             ->where('fleet_purpose', 'Reserve')
-            ->whereNotIn('bus_no', JobOrder::query()->where('status', '!=', 'Completed')->select('bus_no'))
+            ->whereNotIn('bus_no', JobOrder::query()->blocksDispatch()->select('bus_no'))
             ->when($busyBusIds !== [], fn ($query) => $query->whereNotIn('id', $busyBusIds))
             ->orderBy('bus_no')
             ->get();
@@ -650,11 +674,20 @@ class IncidentController extends Controller
                 $updateData['resolved_at'] = now();
                 $updateData['resolved_by'] = auth()->id();
             }
-            if (! empty($validated['resolution_notes'])) {
-                $updateData['resolution_notes'] = $outcomeNote.$validated['resolution_notes'];
+            if ($outcomeNote !== '' || ! empty($validated['resolution_notes'])) {
+                $updateData['resolution_notes'] = $outcomeNote.($validated['resolution_notes'] ?? '');
             }
 
             $locked->update($updateData);
+
+            // Resolving a breakdown does not prove the trip completed.
+            // Release only verified Continued outcomes after ETA; Interrupted,
+            // Cancelled and Unknown remain on Incident Hold for review.
+            if ($locked->incident_type === 'Bus Breakdown' && $locked->trip_schedule_id
+                && $validated['status'] === 'Resolved') {
+                app(\App\Services\Operation\TripDdrLifecycleService::class)
+                    ->releaseAfterIncident((int) $locked->trip_schedule_id);
+            }
 
             if (Schema::hasTable('incident_responses')) {
                 IncidentResponse::create([
@@ -698,11 +731,10 @@ class IncidentController extends Controller
                 'integer',
                 Rule::exists('buses', 'id'),
             ],
-            'replacement_driver_attendance_id' => [
-                'nullable',
-                'integer',
-            ],
-            'replacement_driver_id' => ['nullable', 'string', Rule::exists('drivers', 'driver_id')],
+            // Driver continuity is automatic. Reject submitted overrides rather than
+            // silently changing the driver on an incident-linked assignment.
+            'replacement_driver_attendance_id' => ['prohibited'],
+            'replacement_driver_id' => ['prohibited'],
             'oic_authorized' => ['required', 'accepted'],
         ]);
 
@@ -725,9 +757,8 @@ class IncidentController extends Controller
             if ($replacementBus->status !== 'Active' || $replacementBus->fleet_purpose !== 'Reserve') {
                 return ['error' => 'The selected replacement bus is not an active Reserve bus.'];
             }
-            if (JobOrder::query()
+            if (JobOrder::query()->blocksDispatch()
                 ->where('bus_no', $replacementBus->bus_no)
-                ->where('status', '!=', 'Completed')
                 ->exists()) {
                 return ['error' => 'The selected replacement bus has an unresolved Maintenance Job Order.'];
             }
@@ -863,14 +894,14 @@ class IncidentController extends Controller
                                 : null);
 
                         if (empty($affectedAssignment->driver_id) && empty($affectedAssignment->driver_name)) {
-                            return ['error' => 'No compatible driver is assigned to continue this trip. Select an eligible replacement driver.'];
+                            return ['error' => 'No compatible driver is assigned to continue this trip. Contact Operations to resolve the driver assignment before deploying the Reserve Bus.'];
                         }
 
                         if ($continuingDriver && (
                             $continuingDriver->employment_status !== 'Active'
                             || ($continuingDriver->license_expiration && $continuingDriver->license_expiration->lt($tripDate))
                         )) {
-                            return ['error' => 'The original driver is no longer active or eligible. Select an eligible replacement driver before deploying the Reserve Bus.'];
+                            return ['error' => 'The original driver is no longer active or eligible. Contact Operations to resolve driver eligibility before deploying the Reserve Bus.'];
                         }
 
                         $targetDriverId = $affectedAssignment->driver_id;
@@ -914,7 +945,7 @@ class IncidentController extends Controller
                         return [
                             'error' => $isDriverChange
                                 ? 'The selected replacement driver has an overlapping trip assignment at this time.'
-                                : 'The continuing driver has an overlapping trip assignment at this time. Select an eligible replacement driver.',
+                                : 'The continuing driver has an overlapping trip assignment at this time. Contact Operations to resolve the driver assignment before deploying the Reserve Bus.',
                         ];
                     }
                 }

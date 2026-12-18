@@ -1,4 +1,5 @@
 @php
+    if (! isset($maintenanceAnalytics)) {
     $tabs = [
         'all' => ['All', 'fa-table-cells-large'],
         'fleet-trip' => ['Fleet & Trip', 'fa-route'],
@@ -23,10 +24,16 @@
         'inventory' => 'resources/css/Admin/Analytics/predictive/inventory.css',
     ];
 
-    $activeDomain = array_key_exists($domain, $domainViews) ? $domain : 'all';
+    $activeDomain = array_key_exists($domain, $domainViews) ? $domain : 'fleet-trip';
     $predictiveUrl = route('analytics.stage', ['stage' => 'predictive'], false);
     $normalizedSelectedBus = strtolower(trim((string) $selectedBus));
-
+    $pageTitle = 'Predictive Analytics';
+    $pageSubtitle = 'Trip delay and ETA outlooks, plus spare parts demand forecasts · Objective 6.3.';
+    $periodOptions = [
+        'this-month' => 'This Month', 'this-week' => 'This Week',
+        'last-30-days' => 'Last 30 Days', 'last-90-days' => 'Last 90 Days',
+        'last-12-months' => 'Last 12 Months',
+    ];
     $pageAssets = [
         'resources/css/Admin/Analytics/overview/analytics-stage-hub.css',
         'resources/css/Admin/Analytics/overview/live-data.css',
@@ -50,69 +57,62 @@
     if ($activeDomain === 'fuel') {
         $pageAssets[] = 'resources/js/Admin/Analytics/predictive/fuel-model.js';
     }
+    }
+    if (isset($maintenanceAnalytics)) {
+        $activeDomain = 'maintenance';
+        $departmentScoped = true;
+        $pageTitle = $title = ucfirst($stage).' Analytics';
+        $pageSubtitle = $subtitle = match ($stage) {
+            'descriptive' => 'Maintenance performance overview',
+            'diagnostic' => 'Maintenance and fuel issue investigation',
+            'predictive' => 'Estimates based on verified historical maintenance and fuel records',
+            default => 'Recommendations for Maintenance Head review',
+        };
+        $pageAssets = [
+            'resources/css/Admin/Analytics/design-system.css',
+            'resources/css/Admin/Analytics/maintenance.css',
+            'resources/js/Admin/Analytics/maintenance.js',
+        ];
+    }
 @endphp
 
-<x-layout.app title="FROMS - Predictive Analytics" :assets="$pageAssets" :partial-navigation="false">
+<x-layout.app title="FROMS - {{ $pageTitle }}" :assets="$pageAssets" :partial-navigation="false">
     <div class="app">
-        <x-layout.sidebar department="Admin" />
+        <x-layout.sidebar :department="isset($maintenanceAnalytics) ? auth()->user()->department : 'Admin'" />
 
-        <main class="main analytics-stage-page predictive-analytics-page predictive-domain-{{ $activeDomain }}">
-            <x-layout.topbar title="Predictive Analytics" subtitle="AI-powered predictions and forecasts for proactive decision making." />
+        <main class="main analytics-stage-page {{ isset($maintenanceAnalytics) ? 'department-analytics-page' : '' }} predictive-analytics-page predictive-domain-{{ $activeDomain }}">
+            <x-layout.topbar :title="$pageTitle" :subtitle="$pageSubtitle" >
+                @if(isset($maintenanceAnalytics))
+                    <x-slot:toolbar>
+                        @include('Admin.Analytics.maintenance.filters')
+                    </x-slot:toolbar>
+                @endif
+            </x-layout.topbar>
+            @if(isset($maintenanceAnalytics))
+                @include('Admin.Analytics.maintenance.content')
+            @else
 
-            <x-analytics.insight-toast stage="predictive" :domain="$activeDomain" :insight="$analyticsAlert" />
 
-            <section class="analytics-domain-toolbar predictive-toolbar">
-                <nav class="analytics-domain-tabs" aria-label="Predictive analytics domains">
-                    @foreach($tabs as $key => $tab)
-                        <a
-                            href="{{ $predictiveUrl }}?{{ http_build_query(array_filter([
-                                'domain' => $key,
-                                'period' => $period,
-                                'bus' => $normalizedSelectedBus !== 'all' ? $selectedBus : null,
-                            ])) }}"
-                            class="{{ $activeDomain === $key ? 'active' : '' }}"
-                        >
-                            <i class="fa-solid {{ $tab[1] }}"></i>{{ $tab[0] }}
-                        </a>
-                    @endforeach
-                </nav>
-
-                <form method="GET" action="{{ $predictiveUrl }}" class="analytics-stage-filters">
-                    <input type="hidden" name="domain" value="{{ $activeDomain }}">
-
-                    <label>
-                        <span>Period</span>
-                        <select name="period">
-                            <option value="this-month" @selected($period === 'this-month')>This Month</option>
-                            <option value="this-week" @selected($period === 'this-week')>This Week</option>
-                            <option value="last-30-days" @selected($period === 'last-30-days')>Last 30 Days</option>
-                            <option value="last-90-days" @selected($period === 'last-90-days')>Last 90 Days</option>
-                            <option value="last-12-months" @selected($period === 'last-12-months')>Last 12 Months</option>
-                        </select>
-                    </label>
-
-                    <label>
-                        <span>Bus</span>
-                        <select name="bus">
-                            <option value="all" @selected($normalizedSelectedBus === 'all')>All Buses</option>
-                            @foreach($busOptions as $busNo)
-                                <option value="{{ $busNo }}" @selected(strtoupper((string) $selectedBus) === strtoupper((string) $busNo))>{{ $busNo }}</option>
-                            @endforeach
-                        </select>
-                    </label>
-
-                    <button type="submit"><i class="fa-solid fa-filter"></i> Apply</button>
-                </form>
-            </section>
-
-            @if($activeDomain === 'all')
-                <x-analytics.model-status />
-            @endif
-
+            <x-analytics.stage-controls
+                :url="$predictiveUrl"
+                :tabs="[
+                    'fleet-trip' => ['Trip Delay & ETA', 'fa-route'],
+                    'fuel' => ['Fuel Analysis', 'fa-gas-pump'],
+                    'inventory' => ['Spare Parts Demand', 'fa-boxes-stacked'],
+                ]"
+                :active="$activeDomain"
+                :period="$period"
+                :period-options="$periodOptions"
+                :bus-options="$busOptions"
+                :selected-bus="$selectedBus"
+                :date-label="$periodOptions[$period] ?? ucwords(str_replace('-', ' ', $period))"
+            />
             @include($domainViews[$activeDomain])
 
             @if($activeDomain === 'inventory')
                 @include('Admin.Analytics.predictive.inventory-ml')
+            @endif
+
             @endif
         </main>
     </div>

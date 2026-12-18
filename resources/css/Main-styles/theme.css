@@ -1,6 +1,39 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
 :root {
+  /* Shared UI foundation: preserve the application-wide Poppins contract. */
+  --gct-font-family: 'Poppins', Arial, sans-serif;
+  --gct-font-size-xs: 10px;
+  --gct-font-size-sm: 11px;
+  --gct-font-size-body: 12px;
+  --gct-font-size-control: 13px;
+  --gct-font-size-section: 16px;
+  --gct-line-height-tight: 1.2;
+  --gct-line-height-body: 1.5;
+
+  --gct-space-1: 4px;
+  --gct-space-2: 8px;
+  --gct-space-3: 12px;
+  --gct-space-4: 16px;
+  --gct-space-5: 20px;
+  --gct-space-6: 24px;
+
+  --gct-radius-sm: 6px;
+  --gct-radius-control: 8px;
+  --gct-control-height: 40px;
+  --gct-button-height: 40px;
+  --gct-table-action-size: 32px;
+  --gct-table-header-font-size: 10px;
+  --gct-table-body-font-size: 12px;
+  --gct-table-row-height: 46px;
+
+  /* System-wide workflow status badges: Administration / Operation / Maintenance / Warehouse / Purchasing. */
+  --gct-status-min-height: 34px;
+  --gct-status-padding-block: 7px;
+  --gct-status-padding-inline: 12px;
+  --gct-status-radius: 8px;
+  --gct-status-gap: 7px;
+  --gct-status-font-size: 11px;
+  --gct-status-icon-size: 11px;
+
   --brand-blue: #0B40B5;
   --brand-navy: #061F3D;
   --sidebar-navy: #073763;
@@ -31,11 +64,59 @@ input,
 select,
 textarea,
 button {
-  font-family: Inter, Arial, sans-serif;
+  font-family: var(--gct-font-family);
 }
 
 html {
   scrollbar-gutter: stable;
+}
+
+/* Modal scrollports share the system dark palette, regardless of department.
+   Keep scrolling functional, including nested panels and select lists. */
+html[data-gct-theme="dark"] :is(
+  [role="dialog"], [aria-modal="true"], .ui-form-modal,
+  .ui-form-modal-scrollable, .ui-form-body, .ui-form-content,
+  .modal-body, .ir-modal-body, .jo-head-review-body
+),
+html[data-gct-theme="dark"] :is([role="dialog"], [aria-modal="true"]) * {
+  scrollbar-color: #8396b2 #1b2b42;
+  scrollbar-width: thin;
+}
+html[data-gct-theme="dark"] :is(
+  [role="dialog"], [aria-modal="true"], .ui-form-modal,
+  .ui-form-modal-scrollable, .ui-form-body, .ui-form-content,
+  .modal-body, .ir-modal-body, .jo-head-review-body
+)::-webkit-scrollbar,
+html[data-gct-theme="dark"] :is([role="dialog"], [aria-modal="true"]) *::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+html[data-gct-theme="dark"] :is(
+  [role="dialog"], [aria-modal="true"], .ui-form-modal,
+  .ui-form-modal-scrollable, .ui-form-body, .ui-form-content,
+  .modal-body, .ir-modal-body, .jo-head-review-body
+)::-webkit-scrollbar-track,
+html[data-gct-theme="dark"] :is([role="dialog"], [aria-modal="true"]) *::-webkit-scrollbar-track {
+  background: #1b2b42;
+  border-radius: 8px;
+}
+html[data-gct-theme="dark"] :is(
+  [role="dialog"], [aria-modal="true"], .ui-form-modal,
+  .ui-form-modal-scrollable, .ui-form-body, .ui-form-content,
+  .modal-body, .ir-modal-body, .jo-head-review-body
+)::-webkit-scrollbar-thumb,
+html[data-gct-theme="dark"] :is([role="dialog"], [aria-modal="true"]) *::-webkit-scrollbar-thumb {
+  background: #8396b2;
+  border: 1px solid #1b2b42;
+  border-radius: 8px;
+}
+html[data-gct-theme="dark"] :is(
+  [role="dialog"], [aria-modal="true"], .ui-form-modal,
+  .ui-form-modal-scrollable, .ui-form-body, .ui-form-content,
+  .modal-body, .ir-modal-body, .jo-head-review-body
+)::-webkit-scrollbar-thumb:hover,
+html[data-gct-theme="dark"] :is([role="dialog"], [aria-modal="true"]) *::-webkit-scrollbar-thumb:hover {
+  background: #a7b9d0;
 }
 
 body {
@@ -169,7 +250,7 @@ button {
 .panel-card {
   background: var(--surface);
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: 16px;
   box-shadow: var(--shadow-soft);
 }
 
@@ -190,20 +271,20 @@ button {
 
 .table-card th,
 .table-wrap th {
-  background: #F8FAFC;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  background: #f3f6fb;
+  color: #344b6b;
+  font-size: var(--gct-table-header-font-size, 10px);
+  font-weight: 800;
+  letter-spacing: 0.035em;
   text-transform: uppercase;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-soft);
+  padding: 12px 13px;
+  border-bottom: 1px solid #dbe5f2;
 }
 
 .table-card td,
 .table-wrap td {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-soft);
+  padding: 13px;
+  border-bottom: 1px solid #e5ebf3;
   color: var(--text-main);
   vertical-align: middle;
 }
@@ -234,41 +315,41 @@ button {
   border: 1px solid transparent;
 }
 
-.badge.active,
-.badge.completed,
-.badge.available,
-.badge.in-stock,
-.badge.efficient {
+.badge.active:not([data-ui-component="status-badge"]),
+.badge.completed:not([data-ui-component="status-badge"]),
+.badge.available:not([data-ui-component="status-badge"]),
+.badge.in-stock:not([data-ui-component="status-badge"]),
+.badge.efficient:not([data-ui-component="status-badge"]) {
   background: rgba(34, 197, 94, 0.14);
   color: #15803D;
   border-color: rgba(34, 197, 94, 0.22);
 }
 
-.badge.inactive,
-.badge.rejected,
-.badge.critical,
-.badge.inefficient,
-.badge.overdue {
+.badge.inactive:not([data-ui-component="status-badge"]),
+.badge.rejected:not([data-ui-component="status-badge"]),
+.badge.critical:not([data-ui-component="status-badge"]),
+.badge.inefficient:not([data-ui-component="status-badge"]),
+.badge.overdue:not([data-ui-component="status-badge"]) {
   background: rgba(239, 68, 68, 0.13);
   color: #B91C1C;
   border-color: rgba(239, 68, 68, 0.2);
 }
 
-.badge.pending,
-.badge.ongoing,
-.badge.upcoming,
-.badge.due-soon,
-.badge.normal {
+.badge.pending:not([data-ui-component="status-badge"]),
+.badge.ongoing:not([data-ui-component="status-badge"]),
+.badge.upcoming:not([data-ui-component="status-badge"]),
+.badge.due-soon:not([data-ui-component="status-badge"]),
+.badge.normal:not([data-ui-component="status-badge"]) {
   background: rgba(245, 158, 11, 0.15);
   color: #B45309;
   border-color: rgba(245, 158, 11, 0.22);
 }
 
-.badge.under-maintenance,
-.badge.draft,
-.badge.open,
-.badge.info,
-.badge.issued {
+.badge.under-maintenance:not([data-ui-component="status-badge"]),
+.badge.draft:not([data-ui-component="status-badge"]),
+.badge.open:not([data-ui-component="status-badge"]),
+.badge.info:not([data-ui-component="status-badge"]),
+.badge.issued:not([data-ui-component="status-badge"]) {
   background: rgba(37, 99, 235, 0.12);
   color: #1D4ED8;
   border-color: rgba(37, 99, 235, 0.2);
@@ -650,3 +731,87 @@ button.action-btn.delete[aria-disabled="true"] {
 }
 button.action-btn.delete:disabled i,
 button.action-btn.delete[aria-disabled="true"] i { color: inherit !important; }
+
+/* Shared record-tab count badge, available to all five modules. */
+.gct-record-tab-count{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:19px;height:19px;padding:0 5px;
+  border-radius:999px;background:#e5edf8;color:#234b80;
+  font:800 10px/1 var(--gct-font-family, 'Poppins', sans-serif);
+}
+:is(.ir-active-tab,.warehouse-record-tab,.gct-record-tab)[aria-current="page"] .gct-record-tab-count,
+:is(.ir-active-tab,.warehouse-record-tab,.gct-record-tab).is-active .gct-record-tab-count{
+  background:#dbeafe;color:#15549e;
+}
+
+/*
+ * Operation semantic surface contract (source-level migration).
+ * Defaults preserve the existing light palette; only Operation dark pages
+ * replace these values. Status chips, print sheets and brand colors are not
+ * part of the generic surface contract.
+ */
+:root {
+  --gct-ui-canvas: #f4f7fb;
+  --gct-ui-surface: #ffffff;
+  --gct-ui-surface-raised: #f3f7fc;
+  --gct-ui-surface-hover: #f8fbff;
+  --gct-ui-input: #ffffff;
+  --gct-ui-text: #0f172a;
+  --gct-ui-muted: #64748b;
+  --gct-ui-border: #dce5f2;
+}
+
+/* Admin color functions follow the in-app theme, independent of the OS theme.
+   These inherited values keep existing light-dark() modal styles deterministic. */
+body[data-gct-admin-page="1"] { color-scheme: light; }
+html[data-gct-theme="dark"] body[data-gct-admin-page="1"] { color-scheme: dark; }
+
+/*
+ * Semantic dark palette scoped to department pages (Operation, Maintenance,
+ * Warehouse, Purchase, and Administration). Light Mode stays unchanged.
+ */
+html[data-gct-theme="dark"] body:is([data-gct-operation-page="1"], [data-gct-maintenance-page="1"], [data-gct-warehouse-page="1"], [data-gct-purchase-page="1"], [data-gct-admin-page="1"]) {
+  --gct-theme-canvas: #0b1220;
+  --gct-theme-surface: #162235;
+  --gct-theme-surface-raised: #203047;
+  --gct-theme-hover: #293a52;
+  --gct-theme-input: #101b2b;
+  --gct-theme-fg: #edf3fc;
+  --gct-theme-muted: #b1bfd2;
+  --gct-theme-placeholder: #879ab3;
+  --gct-theme-border: #35465e;
+  --gct-theme-focus: #8cb6ff;
+  --gct-ui-canvas: var(--gct-theme-canvas);
+  --gct-ui-surface: var(--gct-theme-surface);
+  --gct-ui-surface-raised: var(--gct-theme-surface-raised);
+  --gct-ui-surface-hover: var(--gct-theme-hover);
+  --gct-ui-input: var(--gct-theme-input);
+  --gct-ui-text: var(--gct-theme-fg);
+  --gct-ui-muted: var(--gct-theme-muted);
+  --gct-ui-border: var(--gct-theme-border);
+  --gct-id-background: #24354d;
+  --gct-id-foreground: #e6f0ff;
+  --gct-id-border: #536a88;
+  --gct-theme-accent: #9bc7ff;
+  --gct-theme-subtle: #26364c;
+  --gct-theme-control-border: #465a76;
+  --gct-sticky-actions-background: var(--gct-theme-surface);
+  --gct-sticky-actions-heading: var(--gct-theme-surface-raised);
+  --gct-sticky-actions-hover: var(--gct-theme-hover);
+
+
+  /* Legacy Main-styles/main.css aliases (migration bridge). */
+  --bg: var(--gct-theme-canvas);
+  --card: var(--gct-theme-surface);
+  --text: var(--gct-theme-fg);
+  --muted: var(--gct-theme-muted);
+  --border: var(--gct-theme-border);
+
+  --bg-main: var(--gct-theme-canvas);
+  --surface: var(--gct-theme-surface);
+  --text-main: var(--gct-theme-fg);
+  --text-muted: var(--gct-theme-muted);
+  --border-soft: var(--gct-theme-border);
+  --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.24);
+  --shadow-card: 0 16px 36px rgba(0, 0, 0, 0.30);
+}

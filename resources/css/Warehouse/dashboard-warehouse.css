@@ -47,7 +47,7 @@
 
 .warehouse-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 20px;
 }
@@ -701,11 +701,6 @@
   width: 36%;
 }
 
-[data-ajax-region="dashboard-incoming-deliveries"] .warehouse-dashboard-table th:nth-child(3),
-[data-ajax-region="dashboard-incoming-deliveries"] .warehouse-dashboard-table td:nth-child(3) {
-  width: 12%;
-}
-
 [data-ajax-region="dashboard-incoming-deliveries"] .warehouse-dashboard-table th:nth-child(4),
 [data-ajax-region="dashboard-incoming-deliveries"] .warehouse-dashboard-table td:nth-child(4) {
   width: 18%;
@@ -745,10 +740,6 @@
 }
 
 /* 3. Recent Stock Movements (Audit) */
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(1),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(1) {
-  width: 38%;
-}
 
 [data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(2),
 [data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(2) {
@@ -758,11 +749,6 @@
 [data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(3),
 [data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(3) {
   width: 14%;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(4),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(4) {
-  width: 28%;
 }
 
 /* 4. Top Low Stock Items (Replenishment Watch - FIXED ALL 4 COLUMNS VISIBLE) */
@@ -932,10 +918,6 @@
   .warehouse-bottom-grid {
     grid-template-columns: 1fr 1fr;
   }
-
-  .warehouse-bottom-grid > .warehouse-panel:last-child {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 1024px) {
@@ -948,10 +930,6 @@
   }
 
   .warehouse-overview-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .warehouse-bottom-grid {
     grid-template-columns: 1fr;
   }
 
@@ -1362,11 +1340,6 @@
   white-space: nowrap;
 }
 
-.warehouse-queue-panel .warehouse-queue-empty-row td {
-  height: 185px;
-  vertical-align: middle;
-}
-
 .warehouse-queue-panel .warehouse-reference {
   max-width: 100%;
   overflow: hidden;
@@ -1431,9 +1404,6 @@
 }
 
 @media (max-width: 1024px) {
-  .warehouse-reference-overview {
-    grid-template-columns: 1fr;
-  }
 
   .warehouse-reference-overview > .warehouse-panel {
     height: auto;
@@ -1829,10 +1799,6 @@
   display: none;
 }
 
-.warehouse-bottom-grid {
-  align-items: stretch;
-}
-
 .warehouse-bottom-grid > .warehouse-panel {
   width: 100%;
   height: 470px;
@@ -2132,29 +2098,33 @@
 }
 
 .warehouse-audit-panel .warehouse-table-scroll {
+  width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
   border: 0;
   border-radius: 12px;
-  overflow-x: auto;
 }
 
 .warehouse-audit-table {
-  min-width: 1120px;
+  width: 100%;
+  min-width: 0;
   table-layout: fixed;
 }
 
 .warehouse-audit-table thead th {
   height: 42px;
-  padding: 10px 12px;
+  padding: 10px 7px;
   background: #f4f7fb;
   color: #405575;
   border-bottom: 1px solid #dce5f0;
-  font-size: 10.5px;
-  letter-spacing: .045em;
+  font-size: 10px;
+  letter-spacing: .025em;
+  white-space: nowrap;
 }
 
 .warehouse-audit-table thead th i,
 .warehouse-replenishment-panel thead th i {
-  margin-right: 6px;
+  margin-right: 5px;
   color: #405a7c;
 }
 
@@ -2168,33 +2138,44 @@
 
 .warehouse-audit-panel .warehouse-audit-table td,
 .warehouse-audit-panel .warehouse-audit-table td:first-child {
-  height: 58px;
-  padding: 8px 12px;
+  height: 61px;
+  padding: 8px 7px;
   border-bottom: 1px solid #e8edf4;
   background: #fff;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .warehouse-audit-table tbody tr:last-child td {
   border-bottom: 0;
 }
 
-.warehouse-audit-table th:nth-child(1),
-.warehouse-audit-table td:nth-child(1) { width: 4%; text-align: center; }
-.warehouse-audit-table th:nth-child(2),
-.warehouse-audit-table td:nth-child(2) { width: 20%; }
-.warehouse-audit-table th:nth-child(3),
-.warehouse-audit-table td:nth-child(3) { width: 14%; }
-.warehouse-audit-table th:nth-child(4),
-.warehouse-audit-table td:nth-child(4) { width: 10%; }
-.warehouse-audit-table th:nth-child(5),
-.warehouse-audit-table td:nth-child(5) { width: 15%; }
-.warehouse-audit-table th:nth-child(6),
-.warehouse-audit-table td:nth-child(6) { width: 14%; }
-.warehouse-audit-table th:nth-child(7),
-.warehouse-audit-table td:nth-child(7) { width: 16%; }
-.warehouse-audit-table th:nth-child(8),
-.warehouse-audit-table td:nth-child(8) { width: 7%; text-align: right; }
+/* Single source for all eight audit columns (100% total). */
+.warehouse-audit-table :is(th, td):nth-child(1) {
+  width: 4%;
+  text-align: center;
+}
+.warehouse-audit-table :is(th, td):nth-child(2) {
+  width: 19%;
+}
+.warehouse-audit-table :is(th, td):nth-child(3) {
+  width: 13%;
+}
+.warehouse-audit-table :is(th, td):nth-child(4) {
+  width: 9%;
+}
+.warehouse-audit-table :is(th, td):nth-child(5) {
+  width: 14%;
+}
+.warehouse-audit-table :is(th, td):nth-child(6) {
+  width: 15%;
+}
+.warehouse-audit-table :is(th, td):nth-child(7) {
+  width: 17%;
+}
+.warehouse-audit-table :is(th, td):nth-child(8) {
+  width: 9%;
+  text-align: right;
+}
 
 .warehouse-row-number {
   color: #17345f !important;
@@ -2452,7 +2433,7 @@
   min-height: 300px;
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1440px) {
   .warehouse-bottom-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2495,49 +2476,6 @@
   .warehouse-audit-panel {
     padding: 16px;
   }
-}
-
-/* Final column alignment: override the legacy four-column dashboard rules. */
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(1),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(1) {
-  width: 5% !important;
-  text-align: center;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(2),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(2) {
-  width: 19% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(3),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(3) {
-  width: 13% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(4),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(4) {
-  width: 9% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(5),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(5) {
-  width: 14% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(6),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(6) {
-  width: 15% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(7),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(7) {
-  width: 16% !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table th:nth-child(8),
-[data-ajax-region="recent-stock-movements"] .warehouse-audit-table td:nth-child(8) {
-  width: 9% !important;
-  text-align: right;
 }
 
 [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table {
@@ -2738,11 +2676,6 @@
 
 .warehouse-reference-title h2 {
   font-size: 18px;
-}
-
-.warehouse-reference-title p {
-  margin-top: 4px;
-  font-size: 11.5px;
 }
 
 .warehouse-category-filter {
@@ -3141,47 +3074,6 @@
    Equal cards + all table columns visible without side scroll.
 ========================================================= */
 
-/* Full-width audit table should never require horizontal scrolling. */
-[data-ajax-region="recent-stock-movements"] .warehouse-table-scroll {
-  min-width: 0;
-  overflow-x: hidden !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table {
-  width: 100%;
-  min-width: 0 !important;
-  table-layout: fixed !important;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th,
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(1),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(1) {
-  width: 38%;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(2),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(2) {
-  width: 20%;
-  text-align: center;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(3),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(3) {
-  width: 14%;
-  text-align: center;
-}
-
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table th:nth-child(4),
-[data-ajax-region="recent-stock-movements"] .warehouse-dashboard-table td:nth-child(4) {
-  width: 28%;
-}
-
 /* Keep all three lower dashboard cards visually equal. */
 .warehouse-bottom-grid {
   align-items: stretch;
@@ -3308,5 +3200,425 @@
 
   [data-ajax-region="dashboard-movement-trend"] .trend-chart-wrap {
     min-height: 260px;
+  }
+}
+
+
+/* Four focused Warehouse KPIs: quiet, compact, consistent with the rest of the module. */
+.warehouse-dashboard-page .warehouse-reference-kpis {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 13px;
+  margin-bottom: 18px;
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-card {
+  min-height: 102px;
+  padding: 16px;
+  align-items: center;
+  gap: 12px;
+  border-color: #dae4f0;
+  box-shadow: 0 3px 12px rgba(13,41,75,.045);
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-card::after {
+  display: none !important;
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-icon {
+  width: 41px;
+  height: 41px;
+  flex-basis: 41px;
+  border-radius: 10px;
+  color: #285b9c;
+  background: #eef3fb;
+  border: 1px solid #dee8f5;
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-yellow .warehouse-kpi-icon {
+  color: #a96d10;
+  background: #fff6e6;
+  border-color: #f9e7c5;
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-trend {
+  background: #f3f6fa !important;
+  color: #62758e !important;
+  border-color: #e7edf5 !important;
+}
+.warehouse-dashboard-page .warehouse-reference-kpis .warehouse-kpi-footer > b {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .warehouse-dashboard-page .warehouse-reference-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .warehouse-dashboard-page .warehouse-reference-kpis { grid-template-columns: 1fr; }
+}
+
+
+/* Quiet, consistent Warehouse dashboard presentation using existing table,
+   badge, metric, and panel components. Color conveys movement/alert meaning only. */
+.warehouse-dashboard-page .warehouse-feature-icon,
+.warehouse-dashboard-page .warehouse-queue-title-icon,
+.warehouse-dashboard-page .warehouse-reference-title-icon {
+  color:#285886!important;background:#eef3f9!important;border:1px solid #dee7f1!important;
+}
+.warehouse-dashboard-page .warehouse-panel-eyebrow { color:#64758d!important;letter-spacing:.045em!important; }
+.warehouse-dashboard-page .warehouse-item-icon,
+.warehouse-dashboard-page .warehouse-item-icon[class*="tone-"] {
+  color:#426689!important;background:#f0f4f9!important;border:1px solid #dde7f2!important;
+  box-shadow:none!important;
+}
+.warehouse-dashboard-page .warehouse-user-avatar,
+.warehouse-dashboard-page .warehouse-user-avatar[class*="tone-"] {
+  color:#355474!important;background:#e8eef6!important;border:1px solid #dce5ef!important;
+  box-shadow:none!important;
+}
+.warehouse-dashboard-page .warehouse-issued-rank,
+.warehouse-dashboard-page .warehouse-issued-row:nth-child(n) .warehouse-issued-rank {
+  color:#24496e!important;background:#eaf0f7!important;box-shadow:none!important;
+}
+.warehouse-dashboard-page .warehouse-issued-meter { background:#e9eef5!important; }
+.warehouse-dashboard-page .warehouse-issued-meter > span { background:#6d8dab!important; }
+.warehouse-dashboard-page .warehouse-audit-reference {
+  color:#264765!important;background:#f4f7fb!important;border-color:#dee7f1!important;
+}
+.warehouse-dashboard-page .warehouse-view-action {
+  color:#24517f!important;background:#fff!important;border-color:#d4e1f0!important;
+}
+.warehouse-dashboard-page .warehouse-view-action:hover { background:#edf3fa!important;color:#123d6d!important; }
+.warehouse-dashboard-page .warehouse-date-cell > i { color:#8295ac!important; }
+.warehouse-dashboard-page .warehouse-audit-table tbody tr:nth-child(even) { background:#f8fafc!important; }
+.warehouse-dashboard-page .warehouse-status.green { background:#eaf7ef!important;color:#24764a!important;border-color:#ccebd8!important; }
+.warehouse-dashboard-page .warehouse-status.red { background:#fff0f0!important;color:#b33a42!important;border-color:#f4d3d6!important; }
+.warehouse-dashboard-page .warehouse-status.blue { background:#edf3fa!important;color:#285786!important;border-color:#d9e6f5!important; }
+.warehouse-dashboard-page .warehouse-status.yellow { background:#fff7e9!important;color:#90640c!important;border-color:#f4e4be!important; }
+.warehouse-dashboard-page .warehouse-positive { color:#28804f!important; }
+.warehouse-dashboard-page .warehouse-negative { color:#b44049!important; }
+.warehouse-dashboard-page .warehouse-panel { box-shadow:0 3px 14px rgba(19,48,80,.045)!important; }
+.warehouse-dashboard-page .warehouse-issued-total small { color:#7388a0!important; }
+
+
+/* Stock movement action: readable and consistent with the GCT action size. */
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-view-action {
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:7px!important;
+  min-width:72px!important;
+  height:32px!important;
+  padding:0 8px!important;
+  white-space:nowrap!important;
+  border:1px solid #1555c2!important;
+  border-radius:7px!important;
+  background:#1762d5!important;
+  color:#fff!important;
+  font-size:11px!important;
+  font-weight:750!important;
+  text-decoration:none!important;
+  box-shadow:none!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-view-action i {
+  color:inherit!important;
+  font-size:11px!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-view-action:hover,
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-view-action:focus-visible {
+  background:#114da9!important;
+  border-color:#114da9!important;
+  color:#fff!important;
+}
+
+
+/* Dashboard movement badges: green stock-in, red stock-out, blue adjustments. */
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-status.gray {
+  color:var(--wh-stock-in-ink,#187445)!important;background:var(--wh-stock-in-bg,#e5f7eb)!important;border:1px solid var(--wh-stock-in-line,#afe1c1)!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-status.red {
+  color:var(--wh-stock-out-ink,#b42335)!important;background:var(--wh-stock-out-bg,#ffeaec)!important;border:1px solid var(--wh-stock-out-line,#f0b8c0)!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-movement-item-icon.is-stock-in {
+  color:#64748b!important;background:#edf1f5!important;border-color:#d9e1ea!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-movement-item-icon.is-stock-out {
+  color:#bd3342!important;background:#fff0f1!important;border-color:#f4cdd3!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-movement-item-icon.is-adjustment {
+  color:var(--wh-adjustment-ink,#285886)!important;background:var(--wh-adjustment-bg,#eef3f9)!important;border-color:var(--wh-adjustment-line,#d9e5f2)!important;
+}
+
+/* Movement icons use semantic colors without changing transaction logic. */
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-in,
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-in i {
+  color:var(--wh-stock-in-ink,#15803d)!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-in {
+  background:var(--wh-stock-in-bg,#eaf8ee)!important;border-color:var(--wh-stock-in-line,#bce7cc)!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-out,
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-out i {
+  color:var(--wh-stock-out-ink,#dc2626)!important;
+}
+.warehouse-dashboard-page [data-ajax-region="recent-stock-movements"] .warehouse-item-cell .warehouse-movement-item-icon.is-stock-out {
+  background:var(--wh-stock-out-bg,#fef0f0)!important;border-color:var(--wh-stock-out-line,#f5c5c5)!important;
+}
+
+
+/* Lower dashboard: readable compact ranking and stock-risk columns. */
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-item-icon {
+  display:none!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-item-cell {
+  gap:0!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th {
+  font-size:10px!important;
+  letter-spacing:0!important;
+  white-space:nowrap;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th:nth-child(1),
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:nth-child(1) { width:8%!important; }
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th:nth-child(2),
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:nth-child(2) { width:41%!important; }
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th:nth-child(3),
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:nth-child(3) { width:16%!important; }
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th:nth-child(4),
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:nth-child(4) { width:16%!important; }
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table th:nth-child(5),
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:nth-child(5) { width:19%!important; }
+.warehouse-dashboard-page [data-ajax-region="dashboard-top-issued"] .warehouse-issued-ranking {
+  justify-content:flex-start!important;
+  gap:0!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-top-issued"] .warehouse-issued-row {
+  display:grid!important;
+  grid-template-columns:29px minmax(0,1fr)!important;
+  gap:12px!important;
+  min-height:65px!important;
+  align-items:center!important;
+  padding:9px 2px!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-top-issued"] .warehouse-issued-rank {
+  width:27px!important;height:27px!important;display:grid!important;place-items:center!important;
+  font-size:11px!important;
+}
+.warehouse-dashboard-page .warehouse-issued-detail { display:flex;flex-direction:column;min-width:0;gap:8px; }
+.warehouse-dashboard-page .warehouse-issued-info { display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0; }
+.warehouse-dashboard-page .warehouse-issued-info .warehouse-issued-copy { flex:1;min-width:0; }
+.warehouse-dashboard-page .warehouse-issued-info .warehouse-issued-copy strong { font-size:12px; }
+.warehouse-dashboard-page .warehouse-issued-info .warehouse-issued-total {
+  display:inline-flex;align-items:baseline;gap:4px;
+  flex:none;color:#17345b;font-size:13px!important;white-space:nowrap;
+}
+.warehouse-dashboard-page .warehouse-issued-info .warehouse-issued-total small {
+  display:inline!important;margin:0!important;font-size:10px!important;font-weight:600!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-top-issued"] .warehouse-issued-detail .warehouse-issued-meter {
+  display:block!important;width:100%!important;height:6px!important;border-radius:99px!important;
+  background:#e7edf4!important;overflow:hidden;
+}
+.warehouse-dashboard-page .warehouse-issued-detail .warehouse-issued-meter > span {
+  display:block!important;height:100%;border-radius:99px;background:#4e7db5!important;
+}
+.warehouse-dashboard-page .warehouse-trend-period select {
+  height:34px;min-width:110px;padding:0 26px 0 10px;border:1px solid #dbe5f1;
+  border-radius:8px;background:#f8fbff;color:#334d6f;font-size:11px;font-weight:600;font-family:inherit;cursor:pointer;
+}
+
+
+/* Trend card: calmer chart proportions and a tighter, purposeful header. */
+.warehouse-dashboard-page [data-ajax-region="dashboard-movement-trend"] .warehouse-feature-header {
+  align-items:center;
+  gap:10px;
+  margin-bottom:9px;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-movement-trend"] .warehouse-feature-heading {
+  min-width:0;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-movement-trend"] .warehouse-feature-header h2 {
+  font-size:15px;
+  line-height:1.3;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-movement-trend"] .warehouse-trend-period select {
+  height:35px;
+  min-width:102px;
+  border-radius:8px;
+  background:#f7f9fc;
+  border-color:#dbe4f0;
+  color:#334b68;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-movement-trend"] .trend-chart-wrap {
+  padding-top:5px;
+  min-height:255px;
+}
+
+/* Warehouse Dashboard: preserve full low-stock labels and clean table actions. */
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-dashboard-table td:last-child {
+  overflow:visible;
+  text-overflow:clip;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-status {
+  box-sizing:border-box;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  min-height:30px;
+  padding:5px 3px;
+  border-radius:6px;
+  font-size:10px;
+  line-height:1.15;
+  white-space:normal;
+  overflow:visible;
+  text-overflow:clip;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-status.yellow {
+  background:#ffedb5!important;
+  color:#815000!important;
+  border:1px solid #e9be4c!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-status.red {
+  background:#ffe1e1!important;
+  color:#a52837!important;
+  border:1px solid #f1aab2!important;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-status .status-badge__icon {
+  flex:0 0 auto;
+  font-size:10px;
+}
+.warehouse-dashboard-page [data-ajax-region="dashboard-low-stock"] .warehouse-status .status-badge__label {
+  min-width:0;
+  white-space:normal;
+  text-align:center;
+}
+
+/* Warehouse dashboard queue: a real table only when there are records.
+   When empty, use one centered message without table columns or inset boxes. */
+.warehouse-queue-panel {
+  display: flex;
+  flex-direction: column;
+}
+.warehouse-queue-panel .warehouse-table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.warehouse-queue-empty {
+  flex: 1 1 auto;
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 22px 26px;
+  text-align: center;
+  border: 0;
+  background: transparent;
+}
+.warehouse-queue-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 5px;
+  border-radius: 13px;
+  border: 1px solid var(--wh-queue-empty-icon-border, #dce8f5);
+  background: var(--wh-queue-empty-icon-bg, #eff5fc);
+  color: var(--wh-queue-empty-icon, #527bad);
+  font-size: 19px;
+}
+.warehouse-queue-empty strong {
+  color: var(--wh-queue-empty-heading, #17345f);
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 1.35;
+}
+.warehouse-queue-empty p {
+  max-width: 380px;
+  color: var(--wh-queue-empty-copy, #61748c);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+@media (max-width: 700px) {
+  .warehouse-queue-empty {
+    min-height: 170px;
+    padding: 18px 14px;
+  }
+}
+
+/* Stock audit cards at tablet/mobile widths: no horizontal scrolling and
+   all eight transaction fields remain readable. */
+@media (max-width: 1180px) {
+  [data-ajax-region="recent-stock-movements"] .warehouse-table-scroll {
+    overflow-x: hidden;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table,
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table thead {
+    display: none;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    margin-bottom: 10px;
+    border: 1px solid var(--wh-border);
+    border-radius: 11px;
+    overflow: hidden;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody tr:last-child {
+    margin-bottom: 0;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td {
+    display: flex;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 48px;
+    padding: 9px 11px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: right;
+    overflow: visible;
+    white-space: normal;
+    border-bottom: 1px solid var(--wh-border);
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td::before {
+    flex: 0 0 auto;
+    color: var(--wh-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    text-align: left;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(1)::before { content: "No."; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(2)::before { content: "Item"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(3)::before { content: "Type"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(4)::before { content: "Qty"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(5)::before { content: "Reference"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(6)::before { content: "Date / Time"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(7)::before { content: "Updated By"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody td:nth-child(8)::before { content: "Action"; }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table :is(.warehouse-item-cell,.warehouse-date-cell,.warehouse-user-cell) {
+    min-width: 0;
+    justify-content: flex-end;
+    text-align: left;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table td[colspan] {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table td[colspan]::before {
+    content: none;
+  }
+}
+@media (max-width: 690px) {
+  [data-ajax-region="recent-stock-movements"] .warehouse-audit-table tbody tr {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

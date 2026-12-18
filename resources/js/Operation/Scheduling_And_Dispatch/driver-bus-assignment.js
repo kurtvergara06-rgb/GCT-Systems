@@ -38,6 +38,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
         document.getElementById('removeAssignmentModal');
 
 
+
     /*
     |--------------------------------------------------------------------------
     | Assignment Form Elements
@@ -70,6 +71,16 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
 
     const assignmentRestoreState =
         document.getElementById('assignmentRestoreState');
+    const replacementReasonGroup = document.getElementById('readyReplacementReasonGroup');
+    const replacementReason = document.getElementById('readyReplacementReason');
+    const setReplacementReasonMode = (required) => {
+        if (replacementReasonGroup) replacementReasonGroup.hidden = !required;
+        if (replacementReason) {
+            replacementReason.required = required;
+            if (!required) replacementReason.value = '';
+        }
+    };
+
 
 
     /*
@@ -313,12 +324,143 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
 
         assignmentDriverOptions = [];
         assignmentBusOptions = [];
+        eligiblePairs = [];
+        availabilityDrivers = [];
+        availabilitySummary = { drivers: 0, buses: 0, reason: message };
+        updatePairTripContext(null);
+        renderPairCards();
     }
 
 
+    const pairPicker = document.getElementById('assignmentPairPicker');
+    const pairList = document.getElementById('assignmentPairList');
+    const driverFirstList = document.getElementById('assignmentDriverFirstList');
+    const pairSearch = document.getElementById('assignmentPairSearch');
+    const pairCount = document.getElementById('assignmentPairCount');
+    const driverCount = document.getElementById('assignmentDriverCount');
+    const selectedDriverSummary = document.getElementById('assignmentSelectedDriverSummary');
+    const fleetNote = document.getElementById('assignmentFleetNote');
+    let eligiblePairs = [];
+    let availabilityDrivers = [];
+    let editingSlotNumber = 0;
+    let fleetMode = 'Regular';
+    let reserveNotice = 'Reserve deployment requires Operations Head authorization.';
+    let availabilitySummary = { drivers: 0, buses: 0, reason: 'Select a trip to load eligible resources.' };
+
+    function updatePairTripContext(trip = null) {
+        const summary = document.getElementById('assignmentPairTrip');
+        if (!summary) return;
+        summary.hidden = !trip;
+        if (!trip) return;
+        const name = [trip.trip_code || 'Trip', trip.route_code].filter(Boolean).join(' · ');
+        document.getElementById('assignmentPairTripName').textContent = name;
+        const time = String(trip.departure_time || '').slice(0, 5);
+        document.getElementById('assignmentPairTripDetail').textContent =
+            ['Client: ' + (trip.client_name || 'No Client'), time, trip.direction].filter(Boolean).join(' · ');
+        const assigned = Number(trip.assigned_slots || 0);
+        const required = Number(trip.required_buses || 1);
+        document.getElementById('assignmentPairSlot').textContent =
+            'Slot ' + (editingSlotNumber || Math.min(assigned + 1, required)) + ' of ' + required;
+    }
+
+    function renderPairCards() {
+        if (!pairList || !driverFirstList) return;
+        const fleetPairs = eligiblePairs.filter(pair => (pair.bus.purpose || 'Regular') === fleetMode);
+        const query = (pairSearch?.value || '').trim().toLowerCase();
+        const driverMap = new Map();
+        fleetPairs.forEach(pair => {
+            const id = String(pair.driver.id);
+            if (!driverMap.has(id)) driverMap.set(id, { driver: pair.driver, buses: [] });
+            driverMap.get(id).buses.push(pair.bus);
+        });
+        // Reserve uses the complete eligible-driver pool, regardless of
+        // permanent authorized-bus pivots or the available Reserve bus count.
+        if (fleetMode === 'Reserve') {
+            availabilityDrivers.forEach(driver => {
+                const id = String(driver.id);
+                if (!driverMap.has(id)) driverMap.set(id, { driver, buses: [] });
+            });
+        }
+        const drivers = Array.from(driverMap.values());
+        const visibleDrivers = drivers.filter(item =>
+            [item.driver.name, item.driver.driver_id].join(' ').toLowerCase().includes(query));
+        const chosen = drivers.find(item => String(item.driver.id) === String(assignmentDriver?.value));
+        if (pairCount) pairCount.textContent = `${fleetPairs.length} eligible pairs · ${drivers.length} drivers`;
+        if (driverCount) driverCount.textContent = `${drivers.length} eligible drivers`;
+        if (fleetNote) fleetNote.textContent = fleetMode === 'Reserve'
+            ? (fleetPairs.length
+                ? 'Shared standby buses can be used by eligible drivers with Operations Head approval.'
+                : reserveNotice)
+            : 'Regular buses must be authorized for the selected driver and compatible with the client.';
+        document.querySelectorAll('#assignmentPairPicker [data-assignment-fleet]').forEach(button => {
+            const active = button.dataset.assignmentFleet === fleetMode;
+            button.classList.toggle('is-active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
+
+        driverFirstList.innerHTML = visibleDrivers.length ? visibleDrivers.map(item => {
+            const active = String(assignmentDriver?.value) === String(item.driver.id);
+            return `<button type="button" class="assignment-driver-choice ${active ? 'is-selected' : ''}"
+                data-select-driver="${escapeHtml(String(item.driver.id))}" aria-pressed="${active}">
+                <i class="fa-solid fa-user-tie" aria-hidden="true"></i>
+                <span><strong>${escapeHtml(item.driver.name)}</strong><small>${escapeHtml(item.driver.driver_id)} · ${item.buses.length} eligible bus(es)</small></span>
+                <i class="fa-solid ${active ? 'fa-circle-check' : 'fa-circle'}" aria-hidden="true"></i>
+            </button>`;
+        }).join('') : `<p class="assignment-pair-empty">${escapeHtml(fleetPairs.length ? 'No driver matches your search.' : (fleetMode === 'Reserve' ? reserveNotice : availabilitySummary.reason))}</p>`;
+
+        if (selectedDriverSummary) selectedDriverSummary.textContent = chosen
+            ? `${chosen.driver.name} · ${chosen.buses.length} eligible bus(es)`
+            : 'Choose a driver above';
+        pairList.innerHTML = chosen && chosen.buses.length ? chosen.buses.map(bus => {
+            const active = String(assignmentBus?.value) === String(bus.id);
+            return `<button type="button" class="assignment-bus-choice ${active ? 'is-selected' : ''}"
+                data-select-bus="${escapeHtml(String(bus.id))}" aria-pressed="${active}">
+                <i class="fa-solid fa-bus" aria-hidden="true"></i>
+                <span><strong>${escapeHtml(bus.bus_no || 'Bus')}</strong><small>${escapeHtml(fleetMode === 'Reserve' ? 'Reserve · Shared standby' : (bus.model || 'Authorized Regular bus'))}</small></span>
+                <i class="fa-solid ${active ? 'fa-circle-check' : 'fa-circle'}" aria-hidden="true"></i>
+            </button>`;
+        }).join('') : `<p class="assignment-pair-empty">${escapeHtml(chosen
+            ? (fleetMode === 'Reserve' ? reserveNotice : 'This driver has no eligible Regular bus.')
+            : 'Select a driver above to see their eligible buses.')}</p>`;
+    }
+
+    pairSearch?.addEventListener('input', renderPairCards);
+    pairPicker?.addEventListener('click', event => {
+        const fleetButton = event.target.closest('[data-assignment-fleet]');
+        if (fleetButton) {
+            const next = fleetButton.dataset.assignmentFleet;
+            if (next !== fleetMode) {
+                fleetMode = next;
+                resetDriverSelection();
+                resetBusSelection();
+                if (pairSearch) pairSearch.value = '';
+                renderPairCards();
+            }
+            return;
+        }
+        const driverButton = event.target.closest('[data-select-driver]');
+        if (driverButton) {
+            const nextDriver = driverButton.dataset.selectDriver;
+            if (String(assignmentDriver?.value) !== String(nextDriver)) {
+                selectDriverById(nextDriver);
+                resetBusSelection();
+            }
+            renderPairCards();
+            return;
+        }
+        const busButton = event.target.closest('[data-select-bus]');
+        if (busButton && assignmentDriver?.value) {
+            selectBusById(busButton.dataset.selectBus);
+            renderPairCards();
+        }
+    });
+
     function renderAvailability(data) {
+        updatePairTripContext(data?.trip || null);
         const drivers = Array.isArray(data?.drivers) ? data.drivers : [];
         const buses = Array.isArray(data?.buses) ? data.buses : [];
+        availabilityDrivers = drivers;
+        reserveNotice = data?.reserve_notice || 'No Reserve buses available for this trip.';
 
         if (assignmentDriverOptionsContainer) {
             assignmentDriverOptionsContainer.innerHTML = drivers.length
@@ -338,20 +480,45 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             assignmentBusOptionsContainer.innerHTML = buses.length
                 ? buses.map((bus) => {
                     const busIdentifier = bus.bus_no || 'Bus ID not recorded';
-                    const label = bus.model ? `${busIdentifier} — ${bus.model}` : busIdentifier;
+                    const label = bus.purpose === 'Reserve'
+                        ? `${busIdentifier} — Reserve (Head only)`
+                        : (bus.model ? `${busIdentifier} — ${bus.model}` : busIdentifier);
                     const search = `${bus.bus_no} ${bus.model || ''} ${bus.plate_no || ''}`.toLowerCase();
 
-                    return `<button type="button" class="assignment-combobox-option assignment-bus-option" data-value="${escapeHtml(bus.id)}" data-label="${escapeHtml(label)}" data-search="${escapeHtml(search)}"><span><strong>${escapeHtml(busIdentifier)}</strong><small>${escapeHtml(bus.model || 'Operational bus')}</small></span><i class="fa-solid fa-check"></i></button>`;
+                    return `<button type="button" class="assignment-combobox-option assignment-bus-option" data-value="${escapeHtml(bus.id)}" data-label="${escapeHtml(label)}" data-purpose="${escapeHtml(bus.purpose || 'Regular')}" data-search="${escapeHtml(search)}"><span><strong>${escapeHtml(busIdentifier)}</strong><small>${escapeHtml(bus.model || 'Operational bus')}</small></span><i class="fa-solid fa-check"></i></button>`;
                 }).join('')
                 : '<p class="assignment-combobox-empty">No active buses are available for this trip.</p>';
         }
 
+        // The endpoint already filters buses by trip client and excludes
+        // maintenance/conflicting resources. Intersect with driver authorization.
+        eligiblePairs = drivers.flatMap(driver => {
+            const authorized = new Set((driver.authorized_bus_ids || []).map(String));
+            return buses.filter(bus => bus.purpose === 'Reserve' || authorized.has(String(bus.id))).map(bus => ({
+                driver, bus, search: [driver.name, driver.driver_id, bus.bus_no, bus.model, bus.plate_no, bus.purpose].join(' ').toLowerCase()
+            }));
+        });
+        availabilitySummary = {
+            drivers: drivers.length,
+            buses: buses.length,
+            reason: !drivers.length
+                ? 'No eligible drivers were returned for this trip. Check active driver records, licence dates, and overlapping assignments.'
+                : !buses.length
+                    ? 'No compatible buses were returned. Check bus client allocation, active status, maintenance jobs, and overlapping assignments.'
+                    : 'Drivers and buses are available separately, but no eligible authorized Regular pair was found. Reserve buses are shared, Head-approved assets.'
+        };
         assignmentDriverOptions = Array.from(
             assignmentDriverOptionsContainer?.querySelectorAll('.assignment-driver-option') || []
         );
         assignmentBusOptions = Array.from(
             assignmentBusOptionsContainer?.querySelectorAll('.assignment-bus-option') || []
         );
+        // Editing a Reserve assignment must retain its selected fleet tab.
+        fleetMode = eligiblePairs.some(pair =>
+            String(pair.driver.id) === String(assignmentDriver?.value)
+            && String(pair.bus.id) === String(assignmentBus?.value)
+            && pair.bus.purpose === 'Reserve') ? 'Reserve' : 'Regular';
+        renderPairCards();
     }
 
 
@@ -378,7 +545,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
     }
 
 
-    async function loadAvailability(tripId, explicitUrl = '') {
+    async function loadAvailability(tripId, explicitUrl = '', ignoreAssignmentId = '') {
         const pendingSlotInput = document.getElementById('assignmentPendingSlot');
         const lockedTripInput = document.getElementById('assignmentLockedTrip');
         const pendingContext = document.getElementById('assignmentPendingSlotContext');
@@ -405,7 +572,9 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
         setAvailabilityMessage('Loading available resources…');
 
         try {
-            const response = await fetch(url, {
+            const availabilityUrl = new URL(url, window.location.origin);
+            if (ignoreAssignmentId) availabilityUrl.searchParams.set('assignment_id', ignoreAssignmentId);
+            const response = await fetch(availabilityUrl.toString(), {
                 headers: {
                     Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
@@ -450,6 +619,81 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
     |--------------------------------------------------------------------------
     */
 
+    // Driver and Bus menus must escape the form modal's scroll container.
+    // Native manual popovers stay DOM children of their comboboxes, so the
+    // existing option click handlers and outside-click checks still work.
+    const positionAssignmentMenu = (menu, trigger) => {
+        if (!menu?.classList.contains('show') || !trigger) return;
+        const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const gutter = 12;
+        const viewportLeft = viewport?.offsetLeft || 0;
+        const viewportTop = viewport?.offsetTop || 0;
+        const viewportWidth = viewport?.width || window.innerWidth;
+        const viewportHeight = viewport?.height || window.innerHeight;
+        const maxWidth = Math.max(1, viewportWidth - gutter * 2);
+        const maxHeight = Math.max(1, viewportHeight - gutter * 2);
+        const width = Math.min(Math.max(rect.width, 200), maxWidth);
+        const menuHeight = Math.min(menu.scrollHeight || 280, maxHeight);
+        const bottomLimit = viewportTop + viewportHeight - gutter;
+        const topLimit = viewportTop + gutter;
+        const above = rect.top - topLimit;
+        const below = bottomLimit - rect.bottom;
+        const top = below < menuHeight + 8 && above > below
+            ? rect.top - menuHeight - 6
+            : rect.bottom + 6;
+        Object.assign(menu.style, {
+            position: 'fixed',
+            inset: 'auto',
+            right: 'auto',
+            bottom: 'auto',
+            margin: '0',
+            boxSizing: 'border-box',
+            width: width + 'px',
+            maxWidth: maxWidth + 'px',
+            maxHeight: maxHeight + 'px',
+            overflowY: 'auto',
+            left: Math.max(viewportLeft + gutter,
+                Math.min(rect.left, viewportLeft + viewportWidth - gutter - width)) + 'px',
+            top: Math.max(topLimit, Math.min(top, bottomLimit - menuHeight)) + 'px',
+        });
+    };
+
+    const showAssignmentMenu = (menu, trigger) => {
+        if (!menu) return;
+        menu.classList.add('show');
+        if (typeof menu.showPopover === 'function') {
+            menu.setAttribute('popover', 'manual');
+            if (!menu.matches(':popover-open')) {
+                try {
+                    menu.showPopover();
+                } catch {
+                    // Avoid the UA hiding a menu with [popover] but no
+                    // :popover-open state when top-layer activation fails.
+                    menu.removeAttribute('popover');
+                }
+            }
+        }
+        positionAssignmentMenu(menu, trigger);
+    };
+
+    const hideAssignmentMenu = (menu) => {
+        if (!menu) return;
+        if (menu.matches?.(':popover-open')) menu.hidePopover();
+        menu.removeAttribute('popover');
+        menu.classList.remove('show');
+    };
+
+    const repositionAssignmentMenus = () => {
+        positionAssignmentMenu(assignmentDriverMenu, assignmentDriverTrigger);
+        positionAssignmentMenu(assignmentBusMenu, assignmentBusTrigger);
+    };
+
+    window.addEventListener('resize', repositionAssignmentMenus);
+    window.visualViewport?.addEventListener('resize', repositionAssignmentMenus);
+    window.visualViewport?.addEventListener('scroll', repositionAssignmentMenus);
+    document.addEventListener('scroll', repositionAssignmentMenus, true);
+
     function openDriverDropdown() {
         if (
             !assignmentDriverMenu
@@ -460,9 +704,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
 
         closeBusDropdown();
 
-        assignmentDriverMenu.classList.add(
-            'show'
-        );
+        showAssignmentMenu(assignmentDriverMenu, assignmentDriverTrigger);
 
         assignmentDriverTrigger.setAttribute(
             'aria-expanded',
@@ -483,9 +725,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             return;
         }
 
-        assignmentDriverMenu.classList.remove(
-            'show'
-        );
+        hideAssignmentMenu(assignmentDriverMenu);
 
         assignmentDriverTrigger.setAttribute(
             'aria-expanded',
@@ -578,7 +818,12 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
         const allowed = assignmentDriverOptions.find(
             (option) => String(option.dataset.value) === String(value)
         )?.dataset.authorizedBuses?.split(',').filter(Boolean) || [];
-        if (assignmentBus?.value && !allowed.includes(String(assignmentBus.value))) {
+        const selectedBus = assignmentBusOptions.find(
+            option => String(option.dataset.value) === String(assignmentBus?.value)
+        );
+        if (assignmentBus?.value
+            && selectedBus?.dataset.purpose !== 'Reserve'
+            && !allowed.includes(String(assignmentBus.value))) {
             resetBusSelection();
         }
         filterBusOptions(assignmentBusSearch?.value || '');
@@ -624,10 +869,11 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
         }
 
         closeDriverDropdown();
+        // Re-evaluate authorization whenever the picker opens (including
+        // after a trip or driver change).
+        filterBusOptions(assignmentBusSearch?.value || '');
 
-        assignmentBusMenu.classList.add(
-            'show'
-        );
+        showAssignmentMenu(assignmentBusMenu, assignmentBusTrigger);
 
         assignmentBusTrigger.setAttribute(
             'aria-expanded',
@@ -648,9 +894,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             return;
         }
 
-        assignmentBusMenu.classList.remove(
-            'show'
-        );
+        hideAssignmentMenu(assignmentBusMenu);
 
         assignmentBusTrigger.setAttribute(
             'aria-expanded',
@@ -681,8 +925,12 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
                 );
                 const allowed = selectedDriver
                     ? (selectedDriver.dataset.authorizedBuses || '').split(',').filter(Boolean)
-                    : null;
-                const busAuthorized = !allowed || allowed.includes(String(option.dataset.value));
+                    : [];
+                // No selected driver means no bus can be offered. Only show
+                // buses explicitly authorized for the selected driver.
+                const busAuthorized = Boolean(selectedDriver)
+                    && (option.dataset.purpose === 'Reserve'
+                        || allowed.includes(String(option.dataset.value)));
 
                 option.hidden = !shouldShow || !busAuthorized;
             }
@@ -787,6 +1035,14 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
         }
 
         assignmentForm.reset();
+        editingSlotNumber = 0;
+        fleetMode = 'Regular';
+        reserveNotice = 'Select a trip to check Reserve eligibility.';
+        setReplacementReasonMode(false);
+        document.getElementById('companyAssignmentFields')?.classList.remove('pending-slot-trip-locked');
+        document.getElementById('companyAssignmentFields')?.classList.add('pair-picker-active');
+        if (pairPicker) pairPicker.hidden = false;
+        if (pairSearch) pairSearch.value = '';
         assignmentTrip?.querySelectorAll('option[data-edit-only="true"]')
             .forEach((option) => option.remove());
 
@@ -853,6 +1109,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             const lockedTripInput = document.getElementById('assignmentLockedTrip');
             const pendingContext = document.getElementById('assignmentPendingSlotContext');
             if (slotNumber) {
+                document.getElementById('companyAssignmentFields')?.classList.add('pending-slot-trip-locked');
                 if (pendingSlotInput) { pendingSlotInput.value = slotNumber; pendingSlotInput.disabled = false; }
                 if (lockedTripInput) { lockedTripInput.value = tripId; lockedTripInput.disabled = false; }
                 if (assignmentTrip) { assignmentTrip.disabled = true; assignmentTrip.required = false; }
@@ -883,6 +1140,7 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             resetAssignmentForm();
 
             const assignmentId = editButton.dataset.assignmentId;
+            editingSlotNumber = Number(editButton.dataset.slotNumber || 0);
 
             ensureTripOption(
                 editButton.dataset.tripId,
@@ -905,6 +1163,11 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
             if (assignmentFormMethod) {
                 assignmentFormMethod.disabled = false;
                 assignmentFormMethod.value = 'PUT';
+                // Editing uses the same searchable, validated pair cards as
+                // assigning a pending slot. Keep the original trip locked.
+                document.getElementById('companyAssignmentFields')?.classList.add('pair-picker-active', 'pending-slot-trip-locked');
+                if (pairPicker) pairPicker.hidden = false;
+                if (pairSearch) pairSearch.value = '';
             }
 
             if (assignmentTrip) {
@@ -915,18 +1178,28 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
 
             await loadAvailability(
                 editButton.dataset.tripId || '',
-                editButton.dataset.availabilityUrl || ''
+                editButton.dataset.availabilityUrl || '',
+                assignmentId
             );
 
             selectDriverById(editButton.dataset.driverId || '');
             selectBusById(editButton.dataset.busId || '');
+            const selectedBusOption = assignmentBusOptions.find(option =>
+                String(option.dataset.value) === String(assignmentBus?.value));
+            fleetMode = selectedBusOption?.dataset.purpose === 'Reserve' ? 'Reserve' : 'Regular';
+            renderPairCards();
 
+            const readyReplacement = editButton.dataset.readyReplacement === 'true';
+            setReplacementReasonMode(readyReplacement);
+            if (readyReplacement && assignmentRestoreState?.dataset.hasErrors === 'true') {
+                if (replacementReason) replacementReason.value = assignmentRestoreState.dataset.replacementReason || '';
+            }
             if (assignmentModalTitle) {
-                assignmentModalTitle.textContent = 'Edit Assignment';
+                assignmentModalTitle.textContent = readyReplacement ? 'Replace Driver / Bus' : 'Edit Assignment';
             }
 
             if (assignmentSubmitText) {
-                assignmentSubmitText.textContent = 'Update Assignment';
+                assignmentSubmitText.textContent = readyReplacement ? 'Approve Replacement' : 'Update Assignment';
             }
 
             openModal(assignmentModal);
@@ -1228,6 +1501,25 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
                     `;
                 })
                 .join('');
+
+        const history = Array.isArray(details.replacementHistory)
+            ? details.replacementHistory : [];
+        if (history.length) {
+            const section = document.createElement('section');
+            section.className = 'assignment-replacement-history';
+            section.innerHTML = `
+                <h3>Approved Replacement History</h3>
+                ${history.map((entry) => `
+                    <article class="assignment-replacement-event">
+                        <strong>${escapeHtml(entry.date || 'Recorded replacement')}</strong>
+                        <div><span>Driver</span> ${escapeHtml(entry.previousDriver || 'Unknown')} → ${escapeHtml(entry.newDriver || 'Unknown')}</div>
+                        <div><span>Bus</span> ${escapeHtml(String(entry.previousBus || 'Unknown'))} → ${escapeHtml(String(entry.newBus || 'Unknown'))}</div>
+                        <p><span>Reason:</span> ${escapeHtml(entry.reason || 'Not specified')}</p>
+                        <small>Approved by ${escapeHtml(String(entry.approvedBy || '—'))}</small>
+                    </article>`).join('')}
+            `;
+            viewAssignmentContent.appendChild(section);
+        }
     }
 
 
@@ -1302,8 +1594,16 @@ window.GCTPartialNavigation.registerInitializer('operation-driver-bus-assignment
                 return;
             }
 
+            // Escape dismisses a focused dropdown before closing its form.
+            // This prevents losing an in-progress assignment while searching.
+            const dropdownOpen = assignmentDriverMenu?.classList.contains('show')
+                || assignmentBusMenu?.classList.contains('show');
             closeDriverDropdown();
             closeBusDropdown();
+            if (dropdownOpen) {
+                event.preventDefault();
+                return;
+            }
 
             closeModal(assignmentModal);
             closeModal(viewAssignmentModal);

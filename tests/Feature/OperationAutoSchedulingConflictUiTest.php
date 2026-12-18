@@ -16,11 +16,12 @@ it('renders conflicts as a severity queue with an actionable report panel', func
         ->toContain('data-gct-conflict-sort')
         ->toContain('conflictSortDirection')
         ->toContain('data-gct-report-index')
-        ->toContain('tabindex="0"')
+        ->toContain('role="tab"')
         ->toContain("event.key !== 'Enter' && event.key !== ' '")
         ->not->toContain('class="gct-conflict-arrow')
         ->toContain('Recommended Assignments (')
-        ->toContain('Alternative Options (')
+        ->toContain('Reserve Options (')
+        ->toContain('Other Alternatives (')
         ->toContain('data-gct-option-tab="recommended"')
         ->toContain('Trained ML model')
         ->toContain('Data-derived fallback')
@@ -80,6 +81,7 @@ it('provides responsive styles for the conflict queue and report', function (): 
 it('shows compact validated driver bus pairs first with collapsible details and retained server-side actions', function (): void {
     $script = file_get_contents(resource_path('js/Operation/Scheduling_And_Dispatch/auto-scheduling.js'));
     $styles = file_get_contents(resource_path('css/Operation/Scheduling_And_Dispatch/auto-dispatch.css'));
+    $compactStyles = preg_replace('/\s+/', '', $styles);
 
     expect($script)
         ->toContain('Best eligible Regular Bus assignment')
@@ -91,8 +93,9 @@ it('shows compact validated driver bus pairs first with collapsible details and 
         ->toContain('Final Laravel validation applies');
     expect($styles)
         ->toContain('.gct-compact-pair-list')
-        ->toContain('.gct-compact-details')
-        ->toContain('.gct-report-actions { position:sticky');
+        ->toContain('.gct-compact-details');
+    expect($compactStyles)
+        ->toContain('.gct-report-actions{position:sticky');
 });
 
 it('rechecks driver and bus overlap before advertising valid AI pairs', function (): void {
@@ -151,11 +154,14 @@ it('separates regular recommendations from Head-reviewed Reserve alternatives', 
     expect($script)
         ->toContain("const regularPairs = validPairs.filter(pair => !String(pair.bus_label || '').includes('(Reserve)'))")
         ->toContain('const recommendedPair = regularPairs[0] || null')
-        ->toContain('const alternativePairs = validPairs.filter(pair => pair !== recommendedPair)')
-        ->toContain("recommendationTabs.get(index) || (recommendedPair ? 'recommended' : 'alternative')")
+        ->toContain('const reservePairs = validPairs.filter(pair => String(pair.bus_label || \'\').includes(\'(Reserve)\'))')
+        ->toContain('const alternativePairs = regularPairs.slice(1)')
+        ->toContain("recommendationTabs.get(index)")
+        ->toContain("recommendedPair ? 'recommended' : reservePairs.length ? 'reserve' : 'alternative'")
         ->toContain('Recommended Assignments (${recommendedPair ? 1 : 0})')
-        ->toContain('Alternative Options (${alternativePairs.length})')
-        ->toContain('Reserve requires Head review')
+        ->toContain('Reserve Options (${reservePairs.length})')
+        ->toContain('Other Alternatives (${alternativePairs.length})')
+        ->toContain('Reserve · Operations Head review required')
         ->toContain('data-gct-inline-pair')
         ->toContain('canAssignReserve()');
 });
@@ -165,4 +171,60 @@ it('supports a bounded larger set of validated conflict alternatives', function 
     $script = file_get_contents(resource_path('js/Operation/Scheduling_And_Dispatch/auto-scheduling.js'));
     expect($controller)->toContain('->take(50)');
     expect($script)->toContain('alternativePairs.map(renderPairCard).join');
+});
+
+
+it('keeps both auto schedule tables synchronized through shared column classes', function (): void {
+    $view = file_get_contents(resource_path('views/Operation/Scheduling_And_Dispatch/auto-dispatch.blade.php'));
+    $styles = file_get_contents(resource_path('css/Operation/Scheduling_And_Dispatch/auto-dispatch.css'));
+    $script = file_get_contents(resource_path('js/Operation/Scheduling_And_Dispatch/auto-scheduling.js'));
+
+    foreach (['trip', 'time', 'route', 'required', 'driver', 'bus', 'result', 'action'] as $column) {
+        expect(substr_count($view, 'class="auto-col-'.$column.'"'))->toBe(2);
+        expect($styles)->toContain('.auto-schedule-table .auto-col-'.$column);
+    }
+
+    expect(substr_count($view, '<th scope="col">Trip ID</th>'))->toBe(2)
+        ->and($view)->toContain('id="autoScheduleIncomingBody"')
+        ->toContain('id="autoScheduleOutgoingBody"')
+        ->toContain('gct-responsive-records gct-sticky-actions')
+        ->and($styles)->toContain('.gct-conflict-table [data-gct-report-index]:focus-visible')
+        ->toContain('@media (max-width: 700px)')
+        ->and($script)->toContain("document.getElementById('autoScheduleIncomingBody')")
+        ->toContain("document.getElementById('autoScheduleOutgoingBody')")
+        ->toContain('data-gct-apply-inline')
+        ->toContain('data-apply-selected-reserve');
+});
+
+it('uses only semantic Auto Scheduling column widths in screen styles', function (): void {
+    $styles = file_get_contents(resource_path('css/Operation/Scheduling_And_Dispatch/auto-dispatch.css'));
+    $view = file_get_contents(resource_path('views/Operation/Scheduling_And_Dispatch/auto-dispatch.blade.php'));
+
+    foreach (['trip', 'time', 'route', 'required', 'driver', 'bus', 'result', 'action'] as $column) {
+        expect($styles)->toContain('.auto-scheduling-page .auto-schedule-table .auto-col-'.$column.' { width:');
+        expect(substr_count($view, 'class="auto-col-'.$column.'"'))->toBe(2);
+    }
+
+    expect($styles)->not->toContain('.gct-sticky-actions > .auto-schedule-table colgroup col:nth-child(')
+        ->and($styles)->toContain('min-width: 980px;')
+        ->and($styles)->toContain('overscroll-behavior: contain;');
+});
+
+it('retains only one Bus Availability table scroll contract', function (): void {
+    $styles = file_get_contents(resource_path('css/Operation/Shuttle_Bus_Management/bus-availability.css'));
+    $view = file_get_contents(resource_path('views/Operation/Shuttle_Bus_Management/bus-availability.blade.php'));
+
+    expect($styles)->toContain('overscroll-behavior:contain')
+        ->not->toContain('.availability-table-wrap{max-height:430px;overflow-y:auto;overflow-x:auto;scrollbar-width:thin}')
+        ->and($view)->toContain('gct-responsive-records gct-sticky-actions')
+        ->toContain('<x-ui.table-toolbar')
+        ->toContain('open-availability-bus');
+});
+
+it('keeps DDR detail horizontal scrolling without duplicate legacy declarations', function (): void {
+    $styles = file_get_contents(resource_path('css/Operation/Daily_Driver_Reports/daily-driver-reports.css'));
+
+    expect($styles)->not->toContain('.ddr-record-table-wrap { overflow-x:auto; }')
+        ->and($styles)->toContain('.ddr-record-table-wrap { max-width:100%; overflow-x:auto;')
+        ->toContain('.ddr-page .ddr-record-table-wrap {');
 });

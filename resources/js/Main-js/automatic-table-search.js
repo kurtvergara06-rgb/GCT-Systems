@@ -77,11 +77,11 @@ window.GCTPartialNavigation.registerInitializer('shared-table-search', 'main', (
     const columnCount = Math.max(1, table.tHead?.rows?.[0]?.cells?.length || 1);
     const row = document.createElement('tr');
     row.className = 'empty-row gct-search-empty-row gct-empty-table-row';
-    row.innerHTML = `<td colspan="${columnCount}" class="empty-row gct-empty-cell" style="text-align: center; padding: 48px 20px; background: transparent; border-bottom: 0;">
-      <div class="gct-empty-content" role="status" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: 0 auto; max-width: 440px; text-align: center;">
-        <i class="fa-solid fa-magnifying-glass gct-empty-icon" style="font-size: 32px; color: #cbd5e1; line-height: 1;" aria-hidden="true"></i>
-        <strong class="gct-empty-title" style="font-size: 15px; font-weight: 700; color: #0b2344;">No Matching Records Found</strong>
-        <p class="gct-empty-description" style="font-size: 13px; margin: 0; color: #64748b; line-height: 1.5; max-width: 420px;">No records match your search or filter criteria. Try adjusting the search terms or filters.</p>
+    row.innerHTML = `<td colspan="${columnCount}" class="empty-row gct-empty-cell">
+      <div class="gct-empty-content" role="status">
+        <i class="fa-solid fa-magnifying-glass gct-empty-icon" aria-hidden="true"></i>
+        <strong class="gct-empty-title">No Matching Records Found</strong>
+        <p class="gct-empty-description">No records match your search or filter criteria. Try adjusting the search terms or filters.</p>
       </div>
     </td>`;
     body.appendChild(row);
@@ -206,7 +206,54 @@ window.GCTPartialNavigation.registerInitializer('shared-table-search', 'main', (
     }) || null;
   };
 
+  const syncDdrRecordModals = (toolbar, parsed) => {
+    if (!toolbar.closest('.ddr-page')) return;
+    // Filtered rows can reference records absent from the original page.
+    // Replace this page's details portals too, keeping repeated searches bounded.
+    document.querySelectorAll('.ddr-record-overlay').forEach(modal => modal.remove());
+    parsed.querySelectorAll('.ddr-record-overlay[id]').forEach(modal => {
+      const replacement = document.importNode(modal, true);
+      replacement.dataset.pageOwned = 'true';
+      document.body.appendChild(replacement);
+    });
+  };
   const replaceServerFilteredTable = (toolbar, parsedToolbar, parsed) => {
+    // Driver & Bus Assignment has two separate direction tables and a
+    // date-specific print button. Updating only the first tbody mixes dates
+    // (e.g. Nov 6 filters alongside Nov 7 outgoing trips). Replace the full
+    // records region and its summary together when filtering this page.
+    if (toolbar.dataset.serverFilterNavigation === 'true'
+        && toolbar.closest('.assignment-page')) {
+      const currentRecords = toolbar.closest('[data-ajax-region="records"]');
+      const nextRecords = parsed.querySelector('.assignment-page [data-ajax-region="records"]');
+      if (!currentRecords || !nextRecords) return false;
+
+      const activeSearch = document.activeElement === toolbar.querySelector('input[name="search"]');
+      const cursor = activeSearch ? document.activeElement.selectionStart : null;
+      const currentSummary = document.querySelector('.assignment-page [data-ajax-region="summary"]');
+      const nextSummary = parsed.querySelector('.assignment-page [data-ajax-region="summary"]');
+
+      if (currentSummary && nextSummary) {
+        currentSummary.replaceWith(document.importNode(nextSummary, true));
+      }
+      const replacement = document.importNode(nextRecords, true);
+      currentRecords.replaceWith(replacement);
+
+      // Preserve typing through instant server search while updating all
+      // direction panels, counts, print date and filter state atomically.
+      if (activeSearch) {
+        const newSearch = replacement.querySelector('input[name="search"]');
+        newSearch?.focus({ preventScroll: true });
+        if (newSearch && cursor !== null) {
+          newSearch.setSelectionRange(cursor, cursor);
+        }
+      }
+      document.dispatchEvent(new CustomEvent('ajax:content-updated', {
+        detail: { source: 'server-filter', toolbar: replacement.querySelector('form[data-table-toolbar]') },
+      }));
+      return true;
+    }
+
     const currentContext = findTableContext(toolbar);
     const parsedContext = findTableContext(parsedToolbar, parsed);
 
@@ -244,6 +291,8 @@ window.GCTPartialNavigation.registerInitializer('shared-table-search', 'main', (
         document.importNode(parsedContext.footer, true)
       );
     }
+
+    syncDdrRecordModals(toolbar, parsed);
 
     toolbar.querySelectorAll('[data-table-tool-trigger]').forEach((trigger) => {
       const toolType = trigger.getAttribute('data-table-tool-trigger');

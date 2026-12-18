@@ -26,7 +26,8 @@
         'deactivate' => 'operation.personnel.mechanics.deactivate',
         'activate' => 'operation.personnel.mechanics.activate',
     ];
-    $canEditMechanic = auth()->user()?->hasSystemPermission($mechanicPermissionModule, 'edit') ?? false;
+    $canEditMechanic = $isMaintenanceUser
+        && (auth()->user()?->hasSystemPermission('maintenance', 'edit') ?? false);
 @endphp
 <div class="app">
 <x-layout.sidebar :department="$isMaintenanceUser ? 'Maintenance' : 'Operation'" />
@@ -48,10 +49,17 @@
                     <p>Permanent mechanic information only. Daily attendance remains separate from mechanic skills and profile data.</p>
                 </div>
 @if($canEditMechanic)
+                <div class="personnel-catalog-header-actions">
+                    @if($isMaintenanceUser)
+                    <button type="button" class="personnel-catalog-open" data-open-maintenance-catalog aria-haspopup="dialog">
+                        <i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i><span>Manage Catalog</span>
+                    </button>
+                    @endif
                 <button type="button" class="primary-btn personnel-add-btn" data-personnel-action="add">
                     <i class="fa-solid fa-plus"></i>
                     <span>Add Mechanic</span>
                 </button>
+                </div>
                 @endif
 
             </div>
@@ -61,11 +69,10 @@
                 <a class="personnel-record-tab {{ request('tab', 'active') !== 'history' ? 'is-active' : '' }}" href="{{ route($mechanicRouteNames['index'], [], false) }}?{{ http_build_query(array_merge(request()->except(['tab', 'status', 'page']), ['tab' => 'active'])) }}"><i class="fa-solid fa-user-gear" aria-hidden="true"></i> Active Mechanics</a>
                 <a class="personnel-record-tab {{ request('tab') === 'history' ? 'is-active' : '' }}" href="{{ route($mechanicRouteNames['index'], [], false) }}?{{ http_build_query(array_merge(request()->except(['tab', 'status', 'page']), ['tab' => 'history'])) }}"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> History</a>
             </nav>
-            <x-ui.table-toolbar action="{{ route($mechanicRouteNames['index'], [], false) }}" search-label="Search Mechanics" search-placeholder="Search ID, name, shift, or specialization..." :filter-count="(int) request()->filled('specialization') + (int) request()->filled('shift')" filter-title="Filter Mechanics" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'shift' => 'Default Shift', 'employment_status' => 'Status']" default-sort="mechanic_name">
+            <x-ui.table-toolbar action="{{ route($mechanicRouteNames['index'], [], false) }}" search-label="Search Mechanics" search-placeholder="Search ID, name, or specialization..." :filter-count="(int) request()->filled('specialization')" filter-title="Filter Mechanics" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'employment_status' => 'Status']" default-sort="mechanic_name">
                 <x-slot:hidden><input type="hidden" name="tab" value="{{ request('tab') === 'history' ? 'history' : 'active' }}"></x-slot:hidden>
                 <x-slot:filters>
                     <x-ui.table-toolbar-field label="Specialization" name="specialization"><option value="">All Specializations</option>@foreach($specializationOptions as $specialization)<option value="{{ $specialization }}" @selected(request('specialization') === $specialization)>{{ $specialization }}</option>@endforeach</x-ui.table-toolbar-field>
-                    <x-ui.table-toolbar-field label="Default Shift" name="shift"><option value="">All Shifts</option>@foreach(['Morning', 'Afternoon'] as $shift)<option value="{{ $shift }}" @selected(request('shift') === $shift)>{{ $shift }}</option>@endforeach</x-ui.table-toolbar-field>
                 </x-slot:filters>
             </x-ui.table-toolbar></div>
 
@@ -74,22 +81,20 @@
                 Updating mechanic records...
             </div>
 
-            <div class="table-wrap personnel-master-table-wrap">
+            <div class="table-wrap personnel-master-table-wrap gct-responsive-records gct-sticky-actions gct-master-scroll-10" role="region" tabindex="0" aria-label="Mechanic Master List records, scrollable">
                 <table class="attendance-table personnel-master-table">
                     <colgroup>
                         <col class="mechanic-col-id">
                         <col class="mechanic-col-name">
-                        <col class="mechanic-col-shift">
                         <col class="mechanic-col-specializations">
                         <col class="mechanic-col-status">
                         <col class="mechanic-col-actions">
                     </colgroup>
                     <thead>
                         <tr>
-                            <th>Mechanic ID</th>
-                            <th>Mechanic</th>
-                            <th>Default Shift</th>
-                            <th>Specializations</th>
+                            <th class="mechanic-table-strong-heading">Mechanic ID</th>
+                            <th class="mechanic-table-strong-heading">Mechanic</th>
+                            <th class="mechanic-table-strong-heading">Specializations</th>
                             <th>Status</th>
                             <th>Actions</th>
                         </tr>
@@ -102,7 +107,6 @@
                             $mechanicRecord = e(json_encode([
                                 'mechanic_id' => $mechanic->mechanic_id,
                                 'mechanic_name' => $mechanic->mechanic_name,
-                                'shift' => $mechanic->shift,
                                 'contact_number' => $mechanic->contact_number,
                                 'specialization' => $mechanic->specialization_canonical ?? $mechanic->specialization,
                                 'employment_status' => $mechanic->employment_status,
@@ -119,7 +123,6 @@
                                     </div>
                                 </div>
                             </td>
-                            <td><span class="gct-pill gct-pill--shift-{{ strtolower($mechanic->shift) }}">{{ $mechanic->shift }}</span></td>
                             <td>
                                 @if($mechanicSpecializations->isNotEmpty())
                                     @php
@@ -196,6 +199,92 @@
     </main>
 </div>
 
+@if($canEditMechanic && $isMaintenanceUser)
+<dialog class="personnel-catalog-dialog" data-maintenance-catalog aria-labelledby="personnelCatalogTitle">
+    <div class="personnel-catalog-heading">
+        <div class="personnel-catalog-heading-brand"><span class="personnel-catalog-heading-icon"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i></span><div><h2 id="personnelCatalogTitle">Maintenance Catalog</h2><p>Review, add, and manage repair jobs and mechanic qualifications.</p></div></div>
+        <button type="button" class="personnel-catalog-close" data-close-maintenance-catalog aria-label="Close catalog"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="personnel-catalog-tabs" role="tablist" aria-label="Catalog sections">
+        <button type="button" role="tab" id="catalogJobsTab" aria-controls="catalogJobsPanel" aria-selected="true" data-catalog-tab="jobs"><i class="fa-solid fa-wrench" aria-hidden="true"></i> Maintenance Jobs</button>
+        <button type="button" role="tab" id="catalogSkillsTab" aria-controls="catalogSkillsPanel" aria-selected="false" data-catalog-tab="skills"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Specializations</button>
+    </div>
+    <section role="tabpanel" id="catalogJobsPanel" aria-labelledby="catalogJobsTab" data-catalog-panel="jobs">
+        <div class="personnel-catalog-workspace">
+            <div class="personnel-catalog-browser">
+                        <div class="personnel-catalog-list-heading"><div><h3><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Maintenance Jobs</h3><p>Repair types available for Job Orders</p></div><button type="button" class="personnel-catalog-new-job" data-catalog-new-job><i class="fa-solid fa-plus" aria-hidden="true"></i> New Job</button></div>
+        <label class="personnel-catalog-search-label" for="catalogJobSearch"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input id="catalogJobSearch" type="search" data-catalog-job-search placeholder="Search maintenance jobs..." autocomplete="off"></label>
+        <div class="personnel-catalog-job-list" data-catalog-job-list>
+        @foreach($maintenanceJobCatalog as $job)
+            @php $jobSkills = json_decode($job->specializations, true) ?: []; @endphp
+            <div class="personnel-catalog-job-entry" data-catalog-job-row>
+                <div class="personnel-catalog-job-details"><strong>{{ $job->name }}</strong><small>{{ implode(', ', $jobSkills) }}</small></div><span class="personnel-catalog-status {{ $job->is_active ? 'is-active' : 'is-inactive' }}"><i class="fa-solid {{ $job->is_active ? 'fa-circle-check' : 'fa-circle-minus' }}" aria-hidden="true"></i> {{ $job->is_active ? 'Active' : 'Inactive' }}</span>
+                @if(auth()->user()?->hasSystemPermission('maintenance','approve'))
+                    <button type="button" class="personnel-catalog-edit-job" data-catalog-edit-job
+                        data-update-url="{{ route('maintenance-job-catalog.update', $job->id) }}"
+                        data-job-name="{{ $job->name }}"
+                        data-job-skills="{{ json_encode($jobSkills) }}"
+                        data-job-active="{{ $job->is_active ? '1' : '0' }}"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>Edit</span></button>
+                @endif
+            </div>
+        @endforeach
+        </div>
+
+                
+                <p class="personnel-catalog-no-results" data-catalog-job-empty hidden>No matching maintenance jobs.</p>
+            </div>
+            <div class="personnel-catalog-editor">
+                        @if(auth()->user()?->hasSystemPermission('maintenance','approve'))
+        <form class="personnel-catalog-job-form" method="POST" action="{{ route('maintenance-job-catalog.store') }}" data-catalog-job-form data-create-url="{{ route('maintenance-job-catalog.store') }}">
+            @csrf
+            <input type="hidden" name="_method" value="POST" data-catalog-job-method>
+            <div class="personnel-catalog-editor-title"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i><div><h3 data-catalog-form-heading>Add Maintenance Job</h3><p>Set the job details and required specializations.</p></div></div>
+            <label>Job Name <span class="personnel-required">*</span> <input name="name" required maxlength="255" placeholder="e.g. Hydraulic Hose Replacement"></label>
+            <fieldset><legend>Qualified Specializations (one or more)</legend>
+                <div class="personnel-catalog-items">
+                @foreach($specializationOptions as $skill)
+                    <label class="personnel-catalog-item"><input type="checkbox" name="specializations[]" value="{{ $skill }}"> {{ $skill }}</label>
+                @endforeach
+                </div>
+            </fieldset>
+            <label class="personnel-catalog-active"><input type="checkbox" name="is_active" value="1" checked> Active (available in New JO)</label>
+            <div class="personnel-catalog-job-actions">
+                <button type="submit" class="personnel-catalog-manage-skills" data-catalog-save-job><i class="fa-solid fa-check" aria-hidden="true"></i> Save Job</button>
+                <button type="button" class="personnel-catalog-reset" data-catalog-reset-job hidden>Cancel Edit</button>
+            </div>
+        </form>
+        @endif
+
+            </div>
+        </div>
+    </section>
+    <section role="tabpanel" id="catalogSkillsPanel" aria-labelledby="catalogSkillsTab" data-catalog-panel="skills" hidden>
+        <div class="personnel-catalog-skills-heading">
+            <div class="personnel-catalog-skills-title"><span class="personnel-catalog-skills-title-icon"><i class="fa-solid fa-gears" aria-hidden="true"></i></span><div><h3>Mechanic Specializations</h3><p>Qualifications shared with Mechanic Master List and Job Orders.</p></div></div>
+            <div class="personnel-catalog-skill-toolbar"><button type="button" class="personnel-catalog-skill-edit-toggle" data-catalog-edit-skills><i class="fa-solid fa-pen"></i> Edit</button><button type="button" class="personnel-catalog-new-job" data-catalog-new-skill><i class="fa-solid fa-plus"></i> Add Specialization</button></div>
+        </div>
+        <form data-catalog-skill-form hidden class="personnel-catalog-skill-form" data-endpoint="{{ route('maintenance.personnel.mechanics.specializations.store') }}">
+            <label for="catalogSkillName">Specialization Name</label>
+            <div class="personnel-catalog-skill-input-row"><input id="catalogSkillName" name="name" required minlength="2" maxlength="100" placeholder="e.g. Hydraulics"><button type="submit" class="personnel-catalog-new-job">Save</button><button type="button" class="personnel-catalog-reset" data-catalog-cancel-skill>Cancel</button></div>
+            <p data-catalog-skill-feedback role="status" aria-live="polite"></p>
+        </form>
+        <label class="personnel-catalog-search-label" for="catalogSkillSearch"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" id="catalogSkillSearch" data-catalog-skill-search placeholder="Search specializations..."></label>
+        <div class="personnel-catalog-skills-grid" data-catalog-skills-grid>
+            @foreach($specializationOptions as $specialization)
+            <div class="personnel-catalog-skill-card" data-catalog-skill-entry>
+                <span class="personnel-catalog-skill-icon"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i></span><strong>{{ $specialization }}</strong>
+                @if(auth()->user()?->hasSystemPermission('maintenance','approve') && $customSpecializationIds->has($specialization))
+                    <button type="button" class="personnel-catalog-remove-skill" data-catalog-remove-skill hidden data-skill-name="{{ $specialization }}" data-delete-url="{{ route('maintenance.personnel.mechanics.specializations.destroy', $customSpecializationIds->get($specialization)) }}" aria-label="Remove specialization {{ $specialization }}" title="Remove unused specialization"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+                @endif
+            </div>
+            @endforeach
+        </div>
+        <p data-catalog-skill-empty hidden>No matching specializations.</p>
+        <div class="personnel-catalog-skill-edit-actions" data-catalog-skill-edit-actions hidden><span data-catalog-pending-count>0 selected for removal</span><button type="button" class="personnel-catalog-reset" data-catalog-cancel-skills>Cancel</button><button type="button" class="personnel-catalog-new-job" data-catalog-save-skills>Save Changes</button></div>
+    </section>
+</dialog>
+@endif
+
 @if($canEditMechanic)
 <div class="personnel-modal-overlay" data-personnel-modal data-open-on-error="{{ $errors->any() ? 'true' : 'false' }}" aria-hidden="true">
     <div class="personnel-modal personnel-modal-mechanic" role="dialog" aria-modal="true" aria-labelledby="personnelModalTitle">
@@ -211,6 +300,40 @@
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
+
+        {{-- Dedicated read-only profile. Add/Edit continue using the original form. --}}
+        <section class="mechanic-profile-view" data-mechanic-profile-view hidden aria-label="Mechanic profile">
+            <div class="mechanic-profile-hero">
+                <span class="mechanic-profile-avatar"><i class="fa-solid fa-user-gear" aria-hidden="true"></i></span>
+                <div class="mechanic-profile-identity">
+                    <span class="mechanic-profile-eyebrow">Mechanic Profile</span>
+                    <h3 data-mechanic-profile="mechanic_name">—</h3>
+                    <span class="mechanic-profile-code" data-mechanic-profile="mechanic_id">—</span>
+                </div>
+                <span class="mechanic-profile-status" data-mechanic-profile="employment_status">—</span>
+            </div>
+            <div class="mechanic-profile-grid">
+                <div class="mechanic-profile-detail">
+                    <span><i class="fa-solid fa-id-card" aria-hidden="true"></i> Mechanic ID</span>
+                    <strong data-mechanic-profile="id_detail">—</strong>
+                </div>
+                <div class="mechanic-profile-detail">
+                    <span><i class="fa-solid fa-phone" aria-hidden="true"></i> Contact Number</span>
+                    <strong data-mechanic-profile="contact_number">—</strong>
+                </div>
+            </div>
+            <section class="mechanic-profile-skills" aria-label="Specializations">
+                <div class="mechanic-profile-section-head">
+                    <div><h4><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Specializations</h4>
+                    <p>Vehicle systems this mechanic is qualified to service</p></div>
+                    <span class="mechanic-profile-skills-count" data-mechanic-skills-count>0 skills</span>
+                </div>
+                <div class="mechanic-profile-skills-list" data-mechanic-profile-skills></div>
+            </section>
+            <div class="mechanic-profile-footer">
+                <button type="button" class="mechanic-profile-close" data-close-personnel-modal><i class="fa-solid fa-xmark" aria-hidden="true"></i> Close</button>
+            </div>
+        </section>
 
         <form method="POST" action="{{ route($mechanicRouteNames['store'], [], false) }}" data-personnel-form data-store-url="{{ route($mechanicRouteNames['store'], [], false) }}" class="personnel-modal-form personnel-mechanic-form">
             @csrf
@@ -241,19 +364,6 @@
             </label>
 
             <label class="personnel-input-field">
-                <span>Default Shift <span class="personnel-required">*</span></span>
-                <div class="personnel-input-shell">
-                    <i class="fa-regular fa-clock" aria-hidden="true"></i>
-                    <select name="shift" required>
-                        <option value="">Select shift</option>
-                        @foreach(['Morning'] as $shift)
-                            <option value="{{ $shift }}" @selected(old('shift') === $shift)>{{ $shift }}</option>
-                        @endforeach
-                    </select>
-                </div>
-            </label>
-
-            <label class="personnel-input-field">
                 <span>Contact Number</span>
                 <div class="personnel-input-shell">
                     <i class="fa-solid fa-phone" aria-hidden="true"></i>
@@ -270,10 +380,6 @@
                         </div>
                     </div>
 
-                    <div class="personnel-specialization-search">
-                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                        <input type="search" placeholder="Search specializations..." data-specialization-search autocomplete="off">
-                    </div>
                 </div>
 
                 <input type="hidden" name="specialization" value="{{ old('specialization') }}" data-specialization-value>

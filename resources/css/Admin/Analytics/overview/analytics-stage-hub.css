@@ -61,7 +61,7 @@
 .analytics-domain-toolbar {
     display: flex;
     align-items: end;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 18px;
     padding: 12px;
     margin-bottom: 16px;
@@ -81,7 +81,7 @@
     padding: 0 14px;
     border: 1px solid #e0e8f3;
     border-radius: 10px;
-    background: #fff;
+    background: light-dark(#fff, var(--gct-theme-surface));
     color: #536277;
     font-size: 11px;
     font-weight: 800;
@@ -104,6 +104,7 @@
 .analytics-stage-filters {
     display: flex;
     align-items: end;
+    flex-wrap: wrap;
     gap: 9px;
 }
 
@@ -126,7 +127,7 @@
     padding: 0 32px 0 11px;
     border: 1px solid #d7e1ee;
     border-radius: 9px;
-    background: #fff;
+    background: light-dark(#fff, var(--gct-theme-surface));
     color: #152238;
     font-size: 11px;
     font-weight: 700;
@@ -158,7 +159,7 @@
     padding: 16px;
     border: 1px solid var(--stage-border);
     border-radius: 16px;
-    background: #fff;
+    background: light-dark(#fff, var(--gct-theme-surface));
     box-shadow: 0 4px 16px rgba(15, 35, 71, .055);
 }
 
@@ -311,23 +312,9 @@
 }
 
 @media (max-width: 760px) {
-    .analytics-domain-tabs {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .analytics-domain-tabs a:first-child {
-        grid-column: 1 / -1;
-    }
-
     .analytics-stage-filters {
         display: grid;
         grid-template-columns: 1fr 1fr;
-    }
-
-    .analytics-stage-filters button {
-        grid-column: 1 / -1;
-        justify-content: center;
     }
 
     .analytics-domain-heading {

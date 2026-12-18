@@ -78,95 +78,44 @@
                 @if ($user->must_change_password)
                     <div class="account-alert account-alert-success">
                         <i class="fa-solid fa-route"></i>
-                        <span><strong>First login — Step 1 of 2:</strong> Change your temporary password. After a successful update, you will continue automatically to <strong>Welcome to GCT</strong> for your profile confirmation and department tutorial.</span>
+                        <span><strong>Security requirement:</strong> Change your temporary password before accessing your account.</span>
                     </div>
                 @endif
 
-                @if (session('success'))
-                    <div class="account-alert account-alert-success">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ session('success') }}</span>
-                        <button type="button" class="account-alert-close" onclick="this.parentElement.remove()">&times;</button>
-                    </div>
-                @endif
-
-                {{-- Hero Identity Card --}}
-                <div class="account-hero-card">
-                    <div class="account-hero-identity">
-                        <a
-                            href="{{ route('account.profile', [], false) }}"
-                            class="account-avatar-wrapper account-avatar-trigger"
-                            aria-label="Open profile photo settings"
-                        >
-                            <span class="account-avatar-large">
-                                @if ($profilePhotoUrl)
-                                    <img src="{{ $profilePhotoUrl }}" alt="{{ $user->name }} profile photo">
-                                @else
-                                    <span>{{ $initials }}</span>
-                                @endif
-                            </span>
-                            <span class="account-avatar-edit" aria-hidden="true">
-                                <i class="fa-solid fa-camera"></i>
-                            </span>
-                            <span class="account-avatar-status-dot" title="Active Account"></span>
-                        </a>
-                        <div class="account-hero-copy">
-                            <h2>{{ $user->name }}</h2>
-                            <div class="account-hero-badges">
-                                <span class="account-badge account-badge-dept">
-                                    <i class="fa-solid {{ $icon }}"></i>
-                                    {{ $department }}
-                                </span>
-                                <span class="account-badge account-badge-role">
-                                    <i class="fa-solid fa-user-shield"></i>
-                                    {{ $displayRole }}
-                                </span>
-                                <x-ui.status-badge
-                                    :status="$user->status ?: 'Active'"
-                                    class="account-badge account-badge-status"
-                                />
+                {{-- Security Center: distinguish account safety from the My Profile identity page. --}}
+                <header class="account-security-hero" aria-labelledby="accountSecurityHeading">
+                    <div class="account-security-intro">
+                        <span class="account-security-emblem" aria-hidden="true"><i class="fa-solid fa-shield-halved"></i></span>
+                        <div class="account-security-heading">
+                            <span class="account-security-eyebrow">ACCOUNT PROTECTION</span>
+                            <h2 id="accountSecurityHeading">Account Security</h2>
+                            <p>Manage your password and protect your GCT account.</p>
+                            <div class="account-security-identity">
+                                <span>{{ $user->name }}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{{ $displayRole }}</span>
                             </div>
                         </div>
                     </div>
-
-                    <div class="account-hero-meta">
-                        <div class="account-hero-meta-item">
-                            <div class="account-hero-meta-icon">
-                                <i class="fa-solid fa-id-badge"></i>
-                            </div>
-                            <div class="account-hero-meta-text">
-                                <span>System ID</span>
-                                <strong>{{ $displayUserId }}</strong>
-                            </div>
+                    <div class="account-security-highlights">
+                        <div class="account-security-highlight">
+                            <i class="fa-solid fa-key" aria-hidden="true"></i>
+                            <span><small>Authentication</small><strong>Password</strong></span>
                         </div>
-                        <div class="account-hero-meta-item">
-                            <div class="account-hero-meta-icon">
-                                <i class="fa-solid fa-shield-halved"></i>
-                            </div>
-                            <div class="account-hero-meta-text">
-                                <span>Security Level</span>
-                                <strong>Standard Credential</strong>
-                            </div>
-                        </div>
-                        <div class="account-hero-meta-item">
-                            <div class="account-hero-meta-icon">
-                                <i class="fa-solid fa-clock-rotate-left"></i>
-                            </div>
-                            <div class="account-hero-meta-text">
-                                <span>Last Activity</span>
-                                <strong>{{ $user->last_login_at?->format('M d, Y h:i A') ?? 'Current Session' }}</strong>
-                            </div>
+                        <div class="account-security-highlight">
+                            <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+                            <span><small>Last Recorded Login</small><strong>{{ $user->last_login_at?->format('M d, Y h:i A') ?? 'Not recorded' }}</strong></span>
                         </div>
                     </div>
-                </div>
+                </header>
 
                 {{-- Unified Module Tabs --}}
-                <nav class="account-nav-tabs">
+                <nav class="account-nav-tabs account-security-tabs" aria-label="Account navigation">
                     <a href="{{ route('account.profile') }}" class="account-nav-tab">
                         <i class="fa-solid fa-user-gear"></i>
                         <span>My Profile</span>
                     </a>
-                    <a href="{{ route('account.settings') }}" class="account-nav-tab active">
+                    <a href="{{ route('account.settings') }}" class="account-nav-tab active" aria-current="page">
                         <i class="fa-solid fa-shield-halved"></i>
                         <span>Security & Password</span>
                     </a>
@@ -178,7 +127,7 @@
                     @endif
                 </nav>
 
-                <div class="account-settings-grid">
+                <div class="account-settings-grid account-security-grid">
                     {{-- Change Password Form --}}
                     <section class="account-card">
                         <div class="account-card-header">
@@ -323,7 +272,7 @@
                     </section>
 
                     {{-- Security Recommendations & Access Sidebar --}}
-                    <aside class="account-card account-summary-card">
+                    <aside class="account-card account-summary-card account-security-recommendations">
                         <div class="account-card-header">
                             <div class="account-card-header-copy">
                                 <h3>Security Best Practices</h3>
@@ -334,31 +283,60 @@
                             </div>
                         </div>
 
-                        <section class="account-appearance-setting" aria-labelledby="appearanceSettingTitle">
-                            <div class="account-appearance-icon" aria-hidden="true">
-                                <i class="fa-solid fa-moon"></i>
-                            </div>
-                            <div class="account-appearance-copy">
-                                <div class="account-appearance-heading">
-                                    <strong id="appearanceSettingTitle">Dark Mode</strong>
-                                    <span>Coming soon</span>
+                        <a href="{{ route('account.personalization', [], false) }}" class="account-security-appearance">
+                            <span class="account-security-appearance-icon" aria-hidden="true"><i class="fa-solid fa-circle-half-stroke"></i></span>
+                            <span><strong>Appearance Preferences</strong><small>Choose Light, Dark, or System theme in Personalization.</small></span>
+                            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                        </a>
+
+                        {{-- Development-only, visual role preview: never alters authentication or permissions. --}}
+                        @if (app()->environment('local')
+                            && strtolower((string) $user->department) === 'admin'
+                            && strtolower((string) $user->role) === 'head')
+                            <section class="account-rbac-preview" data-rbac-preview aria-labelledby="accountRbacPreviewTitle">
+                                <div class="account-rbac-preview-header">
+                                    <div>
+                                        <strong id="accountRbacPreviewTitle"><i class="fa-solid fa-user-shield" aria-hidden="true"></i> RBAC Interface Preview</strong>
+                                        <p>Local development only. Review departmental navigation without changing permissions.</p>
+                                    </div>
+                                    <label class="account-rbac-preview-toggle">
+                                        <input type="checkbox" data-rbac-preview-toggle aria-controls="accountRbacPreviewDetails">
+                                        <span>Enable preview</span>
+                                    </label>
                                 </div>
-                                <p>Switch between light and dark appearance when theme support becomes available.</p>
-                            </div>
-                            <div class="account-theme-control">
-                                <span>Off</span>
-                                <button
-                                    type="button"
-                                    class="account-theme-switch"
-                                    role="switch"
-                                    aria-checked="false"
-                                    aria-label="Dark mode is not available yet"
-                                    disabled
-                                >
-                                    <span></span>
-                                </button>
-                            </div>
-                        </section>
+                                <div id="accountRbacPreviewDetails" data-rbac-preview-details hidden>
+                                    <label for="accountRbacPreviewDepartment">Department interface</label>
+                                    <select id="accountRbacPreviewDepartment" data-rbac-preview-select>
+                                        <option value="maintenance">Maintenance</option>
+                                        <option value="operation">Operations</option>
+                                        <option value="warehouse">Warehouse</option>
+                                        <option value="purchase">Purchasing</option>
+                                        <option value="admin">Administration</option>
+                                    </select>
+                                    <div class="account-rbac-preview-panel" data-rbac-preview-panel="maintenance">
+                                        <strong>Maintenance navigation</strong>
+                                        <p>Dashboard · Job Orders · Mechanic Management · Item Requests · Purchase Requisitions · Fuel Reports</p>
+                                    </div>
+                                    <div class="account-rbac-preview-panel" data-rbac-preview-panel="operation" hidden>
+                                        <strong>Operations navigation</strong>
+                                        <p>Dashboard · Trip Scheduling · Driver &amp; Bus Assignment · Trip Records · DDR · Incidents</p>
+                                    </div>
+                                    <div class="account-rbac-preview-panel" data-rbac-preview-panel="warehouse" hidden>
+                                        <strong>Warehouse navigation</strong>
+                                        <p>Dashboard · Inventory · Stock Movements · Part Requests · Incoming Deliveries</p>
+                                    </div>
+                                    <div class="account-rbac-preview-panel" data-rbac-preview-panel="purchase" hidden>
+                                        <strong>Purchasing navigation</strong>
+                                        <p>Dashboard · Maintenance Requests · Inventory Restock · Purchase Orders</p>
+                                    </div>
+                                    <div class="account-rbac-preview-panel" data-rbac-preview-panel="admin" hidden>
+                                        <strong>Administration navigation</strong>
+                                        <p>Dashboard · Account Management · Roles &amp; Permissions · System Monitoring · Analytics · Settings</p>
+                                    </div>
+                                    <p class="account-rbac-preview-note"><i class="fa-solid fa-lock" aria-hidden="true"></i> Preview only. Your actual account role, sidebar, routes, API authorization, and approval rules remain enforced.</p>
+                                </div>
+                            </section>
+                        @endif
 
                         <ul class="account-tips-list">
                             <li class="account-tip-item">
@@ -386,13 +364,14 @@
                                     <i class="fa-solid fa-shield-halved"></i>
                                 </div>
                                 <div class="account-tip-text">
-                                    <strong>Activity Logging Active</strong>
-                                    <span>All sign-ins and password updates are automatically recorded in system audit logs.</span>
+                                    <strong>Protect Verification Codes</strong>
+                                    <span>Never share account verification codes or password-reset links.</span>
                                 </div>
                             </li>
                         </ul>
 
-                        <div class="account-tile-list" style="margin-top: 14px;">
+                        <h4 class="account-security-access-title">Account Information</h4>
+                        <div class="account-tile-list account-security-access" >
                             <div class="account-meta-tile">
                                 <div class="account-meta-tile-icon">
                                     <i class="fa-solid fa-user-check"></i>
@@ -400,6 +379,20 @@
                                 <div class="account-meta-tile-copy">
                                     <span>Signed In As</span>
                                     <strong>{{ $user->email }}</strong>
+                                </div>
+                            </div>
+                            <div class="account-meta-tile">
+                                <div class="account-meta-tile-icon"><i class="fa-solid fa-id-badge" aria-hidden="true"></i></div>
+                                <div class="account-meta-tile-copy">
+                                    <span>System ID</span>
+                                    <strong>{{ $displayUserId }}</strong>
+                                </div>
+                            </div>
+                            <div class="account-meta-tile">
+                                <div class="account-meta-tile-icon"><i class="fa-solid {{ $icon }}" aria-hidden="true"></i></div>
+                                <div class="account-meta-tile-copy">
+                                    <span>Department</span>
+                                    <strong>{{ $department }}</strong>
                                 </div>
                             </div>
                         </div>

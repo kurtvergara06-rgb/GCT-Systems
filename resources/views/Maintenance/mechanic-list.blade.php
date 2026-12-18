@@ -25,7 +25,7 @@
         <x-ui.summary-card
           label="Total Mechanics"
           value="{{ $totalMechanics ?? 0 }}"
-          small="Attendance records"
+          small="Active mechanic records"
           icon="fa-users-gear"
           color="blue"
         />
@@ -41,15 +41,15 @@
         <x-ui.summary-card
           label="Not Available"
           value="{{ $notAvailableMechanics ?? 0 }}"
-          small="Assigned, absent, or on leave"
+          small="Absent, on leave, or no attendance"
           icon="fa-user-clock"
           color="red"
         />
 
         <x-ui.summary-card
-          label="On Duty"
+          label="Working"
           value="{{ $onDutyMechanics ?? 0 }}"
-          small="Mechanics with an active Job Order"
+          small="Repair started; parts issued if required"
           icon="fa-screwdriver-wrench"
           color="blue"
         />
@@ -72,15 +72,25 @@
           <span class="availability-live-badge">Live assignment status</span>
         </div>
 
-        <x-ui.table-toolbar action="{{ route('mechanic-list') }}" search-label="Search Mechanic Availability" search-placeholder="Search mechanic, JO, bus, maintenance type, or issue..." :filter-count="(int) (request()->filled('date_filter') && request('date_filter') !== 'All Dates') + (int) (request()->filled('availability') && request('availability') !== 'All Types')" filter-title="Filter Mechanic Availability" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'shift' => 'Shift', 'employment_status' => 'Employment Status']" default-sort="mechanic_name">
+        <x-ui.table-toolbar action="{{ route('mechanic-list') }}" search-label="Search Mechanic Availability" search-placeholder="Search mechanic, JO, bus, maintenance type, or issue..." :filter-count="(int) (request()->filled('date_filter') && request('date_filter') !== 'All Dates') + (int) (request()->filled('availability') && request('availability') !== 'All Types')" filter-title="Filter Mechanic Availability" :sort-options="['mechanic_name' => 'Mechanic Name', 'mechanic_id' => 'Mechanic ID', 'employment_status' => 'Employment Status']" default-sort="mechanic_name">
           <x-slot:filters>
             <x-ui.table-toolbar-field label="Date Range" name="date_filter" default="All Dates">@foreach(['All Dates','Today','This Week'] as $dateFilter)<option value="{{ $dateFilter }}" @selected(request('date_filter', 'All Dates') === $dateFilter)>{{ $dateFilter }}</option>@endforeach</x-ui.table-toolbar-field>
-            <x-ui.table-toolbar-field label="Availability" name="availability" default="All Types"><option value="All Types">All Availability</option><option value="Available" @selected(request('availability') === 'Available')>Available</option><option value="Not Available" @selected(request('availability') === 'Not Available')>Not Available</option></x-ui.table-toolbar-field>
+            <x-ui.table-toolbar-field label="Availability" name="availability" default="All Types"><option value="All Types">All Availability</option><option value="Available" @selected(request('availability') === 'Available')>Available</option><option value="Assigned" @selected(request('availability') === 'Assigned')>Assigned</option><option value="Working" @selected(request('availability') === 'Working')>Working</option><option value="Not Available" @selected(request('availability') === 'Not Available')>Not Available</option></x-ui.table-toolbar-field>
           </x-slot:filters>
         </x-ui.table-toolbar>
 
-        <div class="table-wrap">
+        <div class="table-wrap mechanic-availability-table-wrap gct-master-scroll-10" role="region" tabindex="0" aria-label="Mechanic Availability records, scrollable">
           <table class="mechanic-attendance-style-table">
+            <colgroup>
+              <col style="width: 11%">
+              <col style="width: 18%">
+              <col style="width: 24%">
+              <col style="width: 10%">
+              <col style="width: 8%">
+              <col style="width: 8%">
+              <col style="width: 9%">
+              <col style="width: 12%">
+            </colgroup>
             <thead>
               <tr>
                 <th>ID</th>
@@ -89,7 +99,8 @@
                 <th>Date</th>
                 <th>Time-In</th>
                 <th>Time-Out</th>
-                <th>Status</th>
+                <th>Attendance</th>
+                <th>Availability</th>
               </tr>
             </thead>
 
@@ -97,7 +108,8 @@
               @forelse($mechanics as $mechanic)
                 @php
                   $activeJob = $mechanic->active_job;
-                  $effectiveStatus = $mechanic->effective_status ?? $mechanic->status;
+                  $effectiveStatus = $mechanic->status;
+                  $assignmentStatus = $mechanic->assignment_status ?? 'Not Available';
                   $statusClass = strtolower(str_replace([' ', '/'], ['-', '-'], $effectiveStatus));
                   $initials = collect(explode(' ', $mechanic->mechanic_name))
                     ->filter()
@@ -106,9 +118,9 @@
                     ->implode('');
                 @endphp
 
-                <tr class="{{ $activeJob ? 'row-on-duty' : '' }}">
+                <tr class="{{ $assignmentStatus === 'Working' ? 'row-on-duty' : '' }}">
                   <td>
-                    <span class="mechanic-id-pill">{{ $mechanic->mechanic_id }}</span>
+                    <x-ui.id-badge :value="$mechanic->mechanic_id" size="small" tone="neutral" class="mechanic-id-pill" />
                   </td>
 
                   <td>
@@ -117,7 +129,7 @@
 
                       <div class="mechanic-profile-meta">
                         <strong>{{ $mechanic->mechanic_name }}</strong>
-                        <small>{{ $mechanic->shift ?: 'Mechanic' }}</small>
+                        <small>Mechanic</small>
                       </div>
                     </div>
                   </td>
@@ -131,7 +143,7 @@
                             {{ $activeJob->job_order_no }}
                           </span>
 
-                          <x-ui.status-badge :status="$activeJob->status" class="assigned-job-state" />
+                          <x-ui.status-badge :status="$activeJob->display_status" class="assigned-job-state" />
                         </div>
 
                         <div class="assigned-job-main">
@@ -187,10 +199,11 @@
                   <td>
                     <x-ui.status-badge :status="$effectiveStatus" class="attendance-badge {{ $statusClass }}" />
                   </td>
+                  <td><x-ui.status-badge :status="$assignmentStatus" class="mechanic-availability-status-box" /></td>
                 </tr>
               @empty
                 <x-ui.empty-row
-                  colspan="7"
+                  colspan="8"
                   icon="fa-wrench"
                   message="No Mechanic Records Found"
                   description="No mechanics match your search or availability filter."

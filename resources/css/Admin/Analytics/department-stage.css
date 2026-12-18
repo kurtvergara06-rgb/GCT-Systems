@@ -1,0 +1,49 @@
+/* Department-only layout; colors inherit the existing Admin Analytics design system. */
+.department-analytics-page { min-width:0; }
+/* Shared Admin stage toolbar: date-range variant only. All standard navigation
+   and card styling remains owned by the Admin Analytics design system. */
+.department-analytics-page .analytics-stage-controls__filters input[type="date"] {
+    min-height: 38px;
+    padding: 7px 10px;
+    border: 1px solid var(--ds-border);
+    border-radius: 8px;
+    color: var(--ds-text);
+    background: var(--ds-surface);
+    font: inherit;
+}
+.department-analytics-page .analytics-stage-controls__apply,
+.department-analytics-page .analytics-stage-controls__reset {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+}
+.department-analytics-page .analytics-stage-controls__apply { border: 0; color: #fff; background: #2563eb; cursor: pointer; }
+.department-analytics-page .analytics-stage-controls__reset { color: light-dark(#1d4ed8,#bfdbfe); text-decoration: none; }
+.department-analytics-page .analytics-stage-controls :focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
+.department-analytics-page .department-descriptive-stats { grid-template-columns: repeat(auto-fit, minmax(210px,1fr)); }
+.department-analytics-notice { display:flex; gap:11px; padding:14px 16px; margin:0 0 16px; border:1px solid light-dark(#f5dc98,#6a5325); border-radius:12px; background:light-dark(#fffbeb,#302818); color:light-dark(#854d0e,#fde68a); }
+.department-analytics-notice > i { margin-top:2px; }
+.department-analytics-notice strong { font-size:13px; }
+.department-analytics-notice p { margin-top:4px; font-size:12px; line-height:1.6; }
+/* Additional department-only notices and advanced-stage panels.
+   Admin Descriptive cards, grids, charts, and status lists use Admin CSS. */
+.department-analytics-panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:14px; margin-bottom:16px; }
+.department-analytics-page .department-descriptive-stats { grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); }
+.department-analytics-page .status-name-desc strong { color:var(--ds-text); }
+.department-analytics-page .status-name-desc small,
+.department-analytics-page .fleet-health-right small { color:var(--ds-muted); }
+.department-analytics-page .chart-kpi-pill { color:var(--ds-text); border-color:var(--ds-border); }
+.department-analytics-page .dashboard-card-header { border-bottom-color:var(--ds-border); }
+.department-analytics-page .fleet-health-status-stack { min-width:0; }
+.department-analytics-page .recent-descriptive-item .item-details-row { color:var(--ds-muted); font-size:12px; }
+.department-model-status { display:grid; gap:6px; font-size:12px; }
+.department-model-status dt { color:var(--ds-muted); margin-top:6px; }
+.department-model-status dd { margin:0; color:var(--ds-text); }
+@media (max-width:900px) { .department-analytics-chart-grid { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:700px) { .department-analytics-page .analytics-stage-controls__filters { flex-wrap: wrap; } }

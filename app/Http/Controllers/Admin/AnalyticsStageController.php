@@ -4,6 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Maintenance\Bus;
+use App\Models\Maintenance\FuelReport;
+use App\Models\Maintenance\PurchaseRequest;
+use App\Models\Operation\Driver;
+use App\Models\Operation\Incident;
+use App\Models\Operation\IncidentReplacement;
+use App\Models\Operation\ShuttleRoute;
+use App\Models\Operation\TripAssignment;
+use App\Models\Operation\TripSchedule;
 use App\Models\Warehouse\InventoryItem;
 use App\Services\EtaPredictionService;
 use App\Services\FleetTripPredictionService;
@@ -29,6 +37,8 @@ class AnalyticsStageController extends Controller
         'fuel',
         'bus-health',
         'inventory',
+        'operations',
+        'restocking',
     ];
 
     public function show(
@@ -38,10 +48,47 @@ class AnalyticsStageController extends Controller
         EtaPredictionService $etaService
     ): View {
         abort_unless(array_key_exists($stage, self::STAGES), 404);
+        $user = $request->user();
+        abort_unless($user, 403);
+        $isAdmin = strtolower(trim((string) $user->department)) === 'admin'
+            && in_array(strtolower(trim((string) $user->role)), ['head', 'system admin'], true);
+        if (! $isAdmin) {
+            abort_unless($user->hasSystemPermission('analytics', 'view')
+                && $user->hasSystemPermission('analytics', match ($stage) { 'diagnostic' => 'diagnostic', 'predictive' => 'predictive', 'prescriptive' => 'recommendations', default => 'view' }), 403);
+            $department = strtolower(trim((string) $user->department));
+            abort_unless(in_array($department, ['maintenance', 'operation', 'warehouse', 'purchase'], true), 403);
+            if ($department === 'maintenance') {
+                return view('Admin.Analytics.'.$stage.'.layout', [
+                    'maintenanceAnalytics' => app(\App\Services\MaintenanceAnalyticsService::class)->report($request),
+                    'stage' => $stage, 'department' => $department, 'departmentScoped' => true,
+                ]);
+            }
+            // Preserve other departments' existing safe, scoped stage content.
+            $dates = $request->validate([
+                'from' => ['nullable', 'date_format:Y-m-d'],
+                'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            ]);
+            $from = $dates['from'] ?? now()->startOfMonth()->subMonths(5)->toDateString();
+            $to = $dates['to'] ?? now()->toDateString();
+            abort_if($from > $to || Carbon::parse($from)->diffInDays(Carbon::parse($to)) > 366, 422,
+                'Choose a date range of at most one year.');
+            return view('Admin.Analytics.department-stage', array_merge(
+                app(\App\Services\DepartmentAnalyticsService::class)->summary($department, $from, $to),
+                compact('department', 'stage'),
+                ['modelReadiness' => $stage === 'predictive' ? app(\App\Services\DepartmentAnalyticsService::class)->modelReadiness($department) : []]
+            ));
+        }
+
 
         $domain = strtolower(trim((string) $request->input('domain', 'all')));
         if (! in_array($domain, self::DOMAINS, true)) {
             $domain = 'all';
+        }
+
+        // The predictive landing page begins with Trip Delay & ETA.
+        // Retired combined-overview URLs continue to show the fleet-trip page.
+        if ($stage === 'predictive' && $domain === 'all') {
+            $domain = 'fleet-trip';
         }
 
         $fleet = app(FleetTripAnalyticsController::class)->data($request, $predictionService, $etaService);
@@ -52,10 +99,19 @@ class AnalyticsStageController extends Controller
             ->orderBy('parts_name')
             ->get();
         $inventoryTotal = $inventoryItems->count();
-        $inventoryLow = $inventoryItems
-            ->filter(fn (InventoryItem $item) => $item->on_hand > 0 && $item->on_hand <= (int) $item->reorder_level)
-            ->count();
-        $inventoryCritical = $inventoryItems->where('on_hand', '<=', 0)->count();
+        // Use Warehouse's effective threshold, including verified issuance
+        // history. A missing threshold is not automatically low stock.
+        $thresholdCalculator = app(\App\Services\Warehouse\InventoryThresholdCalculator::class);
+        $inventoryStates = $inventoryItems->map(function (InventoryItem $item) use ($thresholdCalculator): string {
+            $usage = $thresholdCalculator->calculate($item);
+            return $thresholdCalculator->stockStatus(
+                (int) $item->on_hand,
+                0,
+                $thresholdCalculator->effectiveReorderPoint($item, $usage)
+            );
+        });
+        $inventoryLow = $inventoryStates->filter(fn ($status) => $status === 'Low Stock')->count();
+        $inventoryCritical = $inventoryStates->filter(fn ($status) => $status === 'Critical')->count();
 
         $inventory = (object) [
             'total' => $inventoryTotal,
@@ -103,6 +159,12 @@ class AnalyticsStageController extends Controller
             'stage' => $stage,
             'stageLabel' => self::STAGES[$stage],
             'domain' => $domain,
+            'activeDiagnosticView' => in_array($domain, ['fuel'], true) ? 'fuel' : 'incident',
+            'incidentDiagnostics' => $diagnostic?->incident ?? null,
+            'fuelDiagnostics' => $diagnostic?->fuel ?? null,
+            'activePrescriptiveView' => in_array($domain, ['inventory', 'restocking'], true) ? 'restocking' : 'operations',
+            'operationsPrescriptive' => $prescriptive?->operations ?? null,
+            'restockingPrescriptive' => $prescriptive?->restocking ?? null,
             'fleet' => $fleet,
             'fuel' => $fuel,
             'inventory' => $inventory,
@@ -201,9 +263,11 @@ class AnalyticsStageController extends Controller
             ->sortByDesc('attention_score')
             ->values();
 
-        $inventoryRows = $inventoryItems->map(function (InventoryItem $item): object {
+        $thresholdCalculator = app(\App\Services\Warehouse\InventoryThresholdCalculator::class);
+        $inventoryRows = $inventoryItems->map(function (InventoryItem $item) use ($thresholdCalculator): object {
             $onHand = (int) $item->on_hand;
-            $reorder = max(0, (int) $item->reorder_level);
+            $usage = $thresholdCalculator->calculate($item);
+            $reorder = $thresholdCalculator->effectiveReorderPoint($item, $usage) ?? 0;
             $state = $onHand <= 0 ? 'Out of Stock' : (($reorder > 0 && $onHand <= $reorder) ? 'Low Stock' : 'Well Stocked');
             $severity = $state === 'Out of Stock' ? 3 : ($state === 'Low Stock' ? 2 : 0);
 
@@ -213,6 +277,8 @@ class AnalyticsStageController extends Controller
                 'category' => trim((string) $item->category) ?: 'Uncategorized',
                 'on_hand' => $onHand,
                 'reorder_level' => $reorder,
+                'usage_status' => $usage['status'],
+                'monthly_demand' => $usage['status'] === 'calculated' ? $usage['average_monthly_usage'] : null,
                 'state' => $state,
                 'severity' => $severity,
                 'gap' => max(0, $reorder - $onHand),
@@ -281,16 +347,8 @@ class AnalyticsStageController extends Controller
                 'average_trip_duration' => (float) ($fleet['averageTripDuration'] ?? 0),
                 'average_speed' => (float) ($fleet['averageSpeed'] ?? 0),
             ],
-            'fuel' => (object) [
-                'total_fuel' => (float) ($fuel['totalFuel'] ?? 0),
-                'total_distance' => (float) ($fuel['totalDistance'] ?? 0),
-                'fleet_average' => (float) ($fuel['fleetAverage'] ?? 0),
-                'bus_summaries' => collect($fuel['busSummaries'] ?? []),
-                'review_units' => $fuelReviewUnits,
-                'high_idling_units' => $highIdlingUnits,
-                'trend' => collect($fuel['trend'] ?? []),
-                'idling_median' => (float) ($fuel['idlingMedian'] ?? 0),
-            ],
+            'incident' => $this->buildIncidentDiagnosticData($request, $buses),
+            'fuel' => $this->enrichFuelDiagnosticData($request, $fuel, $buses),
             'bus_health' => (object) [
                 'buses' => $buses,
                 'total' => $buses->count(),
@@ -312,6 +370,280 @@ class AnalyticsStageController extends Controller
                 'critical' => $inventory->critical,
             ],
         ];
+    }
+
+    /**
+     * Build Thesis Objective 6.2.1 Incident & Replacement Diagnostic Data.
+     */
+    private function buildIncidentDiagnosticData(Request $request, Collection $buses): object
+    {
+        $selectedBus = strtoupper(trim((string) $request->input('bus', 'all')));
+        $period = (string) $request->input('period', 'this-month');
+        [$start, $end] = $this->resolveDatePeriod($period);
+
+        $incidentsQuery = Incident::query()
+            ->with([
+                'bus',
+                'replacement.replacementBus',
+                'replacement.originalBus',
+                'tripSchedule.shuttleRoute',
+                'maintenanceReferral.jobOrder',
+            ])
+            ->where(function ($q) use ($start, $end): void {
+                $q->whereBetween('incident_reported_at', [$start, $end])
+                  ->orWhere(function ($q2) use ($start, $end): void {
+                      $q2->whereNull('incident_reported_at')->whereBetween('created_at', [$start, $end]);
+                  });
+            });
+
+        if ($selectedBus !== '' && $selectedBus !== 'ALL') {
+            $incidentsQuery->whereHas('bus', fn ($q) => $q->whereRaw('UPPER(TRIM(bus_no)) = ?', [$selectedBus]));
+        }
+
+        $realIncidents = $incidentsQuery->orderByDesc('incident_reported_at')->get();
+        $realCount = $realIncidents->count();
+
+        // Live Operational Records
+        $totalIncidents = $realCount;
+        $replacementsCount = $realIncidents->filter(fn ($i) => $i->replacement !== null || $i->status === 'Replacement Bus Dispatched')->count();
+        $breakdownsCount = $realIncidents->where('incident_type', 'Bus Breakdown')->count();
+        $resolvedCount = $realIncidents->where('status', 'Resolved')->count();
+
+        // Calculate Average Downtime / Replacement Dispatch Interval in minutes
+        $downtimeDurations = $realIncidents->map(function (Incident $i) {
+            if ($i->replacement?->dispatched_at && $i->incident_reported_at) {
+                return (int) $i->incident_reported_at->diffInMinutes($i->replacement->dispatched_at);
+            }
+            if ($i->resolved_at && $i->incident_reported_at) {
+                return (int) $i->incident_reported_at->diffInMinutes($i->resolved_at);
+            }
+            return null;
+        })->filter(fn ($val) => $val !== null && $val > 0);
+
+        $avgDowntimeMinutes = $downtimeDurations->isNotEmpty() ? round($downtimeDurations->average(), 1) : 0.0;
+        $avgDowntimeFormatted = $avgDowntimeMinutes > 0 ? ($avgDowntimeMinutes >= 60 ? round($avgDowntimeMinutes / 60, 1).' hrs' : $avgDowntimeMinutes.' mins') : 'N/A';
+
+        // Root Causes Grouping
+        $causesGrouped = $realIncidents->groupBy(fn ($i) => $i->incident_type ?: 'Other')
+            ->map(fn ($group, $key) => [
+                'label' => $key,
+                'count' => $group->count(),
+                'pct' => round(($group->count() / max(1, $totalIncidents)) * 100, 1),
+            ])->sortByDesc('count')->values();
+
+        $causeColorPalette = ['#ef4444', '#f59e0b', '#3b82f6', '#8b5cf6', '#10b981', '#64748b'];
+        $causeDistribution = $causesGrouped->map(function ($item, $idx) use ($causeColorPalette) {
+            return (object) [
+                'label' => $item['label'],
+                'count' => $item['count'],
+                'pct' => $item['pct'],
+                'color' => $causeColorPalette[$idx % count($causeColorPalette)],
+            ];
+        });
+
+        $mostCommonCause = $causeDistribution->first()?->label ?? 'None Recorded';
+
+        // Replacement Dispatch Response Categories
+        $rapidDispatch = 0;
+        $standardDispatch = 0;
+        $extendedDowntime = 0;
+        $noReplacement = 0;
+        $unknownResponseTime = 0;
+
+        foreach ($realIncidents as $i) {
+            if ($i->replacement) {
+                // Missing timestamps must not be invented as a 30-minute response.
+                if (! $i->incident_reported_at || ! $i->replacement->dispatched_at) {
+                    $unknownResponseTime++;
+                    continue;
+                }
+                $mins = $i->incident_reported_at->diffInMinutes($i->replacement->dispatched_at);
+                if ($mins < 30) {
+                    $rapidDispatch++;
+                } elseif ($mins <= 60) {
+                    $standardDispatch++;
+                } else {
+                    $extendedDowntime++;
+                }
+            } else {
+                $noReplacement++;
+            }
+        }
+
+        $replacementDistribution = collect([
+            (object) ['category' => '< 30m (Rapid Dispatch)', 'count' => $rapidDispatch, 'pct' => round(($rapidDispatch / max(1, $totalIncidents)) * 100), 'color' => '#10b981'],
+            (object) ['category' => '30 - 60m (Standard)', 'count' => $standardDispatch, 'pct' => round(($standardDispatch / max(1, $totalIncidents)) * 100), 'color' => '#3b82f6'],
+            (object) ['category' => '> 60m (Extended Bay)', 'count' => $extendedDowntime, 'pct' => round(($extendedDowntime / max(1, $totalIncidents)) * 100), 'color' => '#ef4444'],
+            (object) ['category' => 'On-Site / No Swap', 'count' => $noReplacement, 'pct' => round(($noReplacement / max(1, $totalIncidents)) * 100), 'color' => '#94a3b8'],
+            (object) ['category' => 'Dispatch Time Unrecorded', 'count' => $unknownResponseTime, 'pct' => round(($unknownResponseTime / max(1, $totalIncidents)) * 100), 'color' => '#a78bfa'],
+        ]);
+
+        // Trend over days in period
+        $daysInPeriod = max(1, $start->diffInDays($end));
+        $step = max(1, (int) ceil($daysInPeriod / 7));
+        $trend = collect();
+        $cursor = $start->copy();
+        while ($cursor <= $end) {
+            $bucketStart = $cursor->copy()->startOfDay();
+            $bucketEnd = $cursor->copy()->addDays($step - 1)->endOfDay();
+            if ($bucketEnd > $end) {
+                $bucketEnd = $end->copy()->endOfDay();
+            }
+
+            $incInBucket = $realIncidents->filter(function ($i) use ($bucketStart, $bucketEnd): bool {
+                $ts = $i->incident_reported_at ?: $i->created_at;
+                return $ts && $ts->betweenIncluded($bucketStart, $bucketEnd);
+            })->count();
+
+            $repInBucket = $realIncidents->filter(function ($i) use ($bucketStart, $bucketEnd): bool {
+                $ts = $i->replacement?->dispatched_at ?: ($i->incident_reported_at ?: $i->created_at);
+                return ($i->replacement !== null) && $ts && $ts->betweenIncluded($bucketStart, $bucketEnd);
+            })->count();
+
+            $trend->push((object) [
+                'label' => $bucketStart->format('M j'),
+                'incidents' => $incInBucket,
+                'replacements' => $repInBucket,
+            ]);
+
+            $cursor->addDays($step);
+        }
+
+        // Formatted Records
+        $records = $realIncidents->map(function (Incident $i) {
+            $mins = null;
+            if ($i->replacement?->dispatched_at && $i->incident_reported_at) {
+                $mins = $i->incident_reported_at->diffInMinutes($i->replacement->dispatched_at);
+            }
+            return (object) [
+                'incident_no' => $i->incident_no,
+                'bus_no' => $i->bus?->bus_no ?? 'Bus N/A',
+                'driver_name' => $i->driver_name ?: 'Unassigned Driver',
+                'incident_type' => $i->incident_type ?: 'General Incident',
+                'description' => $i->description ?: 'No narrative recorded.',
+                'replacement_bus_no' => $i->replacement?->replacementBus?->bus_no,
+                'downtime_minutes' => $mins,
+                'downtime_formatted' => $mins !== null ? ($mins >= 60 ? round($mins / 60, 1).'h' : $mins.'m') : '—',
+                'status' => $i->status ?: 'Reported',
+                'route_name' => $i->tripSchedule?->shuttleRoute?->route_name ?? 'Scheduled Route',
+                'job_order_no' => $i->maintenanceReferral?->jobOrder?->job_order_no,
+                'reported_at' => ($i->incident_reported_at ?: $i->created_at)?->format('M d, Y h:i A'),
+                'is_demo' => false,
+            ];
+        });
+
+        return (object) [
+            'is_demo' => false,
+            'real_count' => $realCount,
+            'total_incidents' => $totalIncidents,
+            'replacements_count' => $replacementsCount,
+            'breakdowns_count' => $breakdownsCount,
+            'resolved_count' => $resolvedCount,
+            'average_downtime_minutes' => $avgDowntimeMinutes,
+            'average_downtime_formatted' => $avgDowntimeFormatted,
+            'most_common_cause' => $mostCommonCause,
+            'cause_distribution' => $causeDistribution,
+            'replacement_distribution' => $replacementDistribution,
+            'incident_trend' => $trend,
+            'records' => $records,
+            'safety_score' => max(0, min(100, 100 - ($totalIncidents * 4))),
+        ];
+    }
+
+    /**
+     * Enrich Fuel Diagnostic Data with Thesis Objective 6.2.2 Baseline Anomaly Detection.
+     */
+    private function enrichFuelDiagnosticData(Request $request, array $fuel, Collection $buses): object
+    {
+        $selectedBus = strtoupper(trim((string) $request->input('bus', 'all')));
+        $period = (string) $request->input('period', 'this-month');
+        $totalFuel = (float) ($fuel['totalFuel'] ?? 0);
+        $totalDistance = (float) ($fuel['totalDistance'] ?? 0);
+        $fleetAverage = (float) ($fuel['fleetAverage'] ?? 0);
+        $busSummaries = collect($fuel['busSummaries'] ?? []);
+        $reviewUnits = collect($fuel['reviewUnits'] ?? []);
+        $highIdlingUnits = collect($fuel['highIdlingUnits'] ?? []);
+        $trend = collect($fuel['trend'] ?? []);
+        $idlingMedian = (float) ($fuel['idlingMedian'] ?? 0);
+
+        // Live Historical Baseline Anomaly Detection (Objective 6.2.2)
+        // Rule: requires vehicle-specific historical baseline with >= 3 prior valid measurements and >= 20% drop.
+        $enrichedSummaries = $busSummaries->map(function ($unit) {
+            $busNo = $unit->bus_no;
+            $priorReports = FuelReport::query()
+                ->where('bus_no', $busNo)
+                ->where('distance_km', '>', 0)
+                ->where('fuel_liters', '>', 0)
+                ->orderByDesc('report_date')
+                ->take(10)
+                ->get();
+
+            $priorCount = $priorReports->count();
+            $hasBaseline = $priorCount >= 3;
+            $baselineEfficiency = $hasBaseline
+                ? ($priorReports->sum('distance_km') / max(0.001, $priorReports->sum('fuel_liters')))
+                : 0.0;
+
+            $currentEfficiency = (float) ($unit->km_per_liter ?? 0);
+            $dropPercent = ($hasBaseline && $baselineEfficiency > 0 && $currentEfficiency > 0)
+                ? (($currentEfficiency - $baselineEfficiency) / $baselineEfficiency) * 100
+                : 0.0;
+
+            $isAnomaly = $hasBaseline && $dropPercent <= -20.0;
+
+            return (object) array_merge((array) $unit, [
+                'prior_measurements_count' => $priorCount,
+                'has_baseline' => $hasBaseline,
+                'baseline_efficiency' => round($baselineEfficiency, 2),
+                'drop_percent' => round($dropPercent, 1),
+                'is_objective_622_anomaly' => $isAnomaly,
+                'status' => $isAnomaly ? 'Confirmed Anomaly' : ($unit->status ?? 'Normal'),
+            ]);
+        });
+
+        $anomaliesCount = $enrichedSummaries->where('is_objective_622_anomaly', true)->count();
+        $idleLossLiters = $highIdlingUnits->sum(fn ($u) => ((float) ($u->idling_minutes ?? 0) / 60) * 1.5);
+
+        $optimalCount = $enrichedSummaries->filter(fn ($u) => $u->km_per_liter >= 6.5)->count();
+        $standardCount = $enrichedSummaries->filter(fn ($u) => $u->km_per_liter >= 5.0 && $u->km_per_liter < 6.5)->count();
+        $lowCount = $enrichedSummaries->filter(fn ($u) => $u->km_per_liter < 5.0)->count();
+        $totalUnits = max(1, $enrichedSummaries->count());
+
+        $efficiencyDistribution = collect([
+            (object) ['label' => 'Optimal (≥ 6.5 km/L)', 'count' => $optimalCount, 'pct' => round(($optimalCount / $totalUnits) * 100), 'color' => '#10b981'],
+            (object) ['label' => 'Standard (5.0 - 6.4 km/L)', 'count' => $standardCount, 'pct' => round(($standardCount / $totalUnits) * 100), 'color' => '#3b82f6'],
+            (object) ['label' => 'Sub-Baseline (< 5.0 km/L)', 'count' => $lowCount, 'pct' => round(($lowCount / $totalUnits) * 100), 'color' => '#ef4444'],
+        ]);
+
+        return (object) [
+            'is_demo' => false,
+            'real_fuel' => $totalFuel,
+            'total_fuel' => $totalFuel,
+            'total_distance' => $totalDistance,
+            'fleet_average' => $fleetAverage,
+            'anomalies_count' => $anomaliesCount,
+            'idle_loss_liters' => round($idleLossLiters, 1),
+            'bus_summaries' => $enrichedSummaries,
+            'review_units' => $enrichedSummaries->where('is_objective_622_anomaly', true)->values(),
+            'high_idling_units' => $highIdlingUnits,
+            'trend' => $trend,
+            'efficiency_distribution' => $efficiencyDistribution,
+            'idling_median' => $idlingMedian,
+        ];
+    }
+
+    private function resolveDatePeriod(string $period, ?string $timezone = null): array
+    {
+        $today = now($timezone);
+        $end = $today->copy()->endOfDay();
+        $start = match ($period) {
+            'last-30-days' => $today->copy()->subDays(29)->startOfDay(),
+            'last-3-months', 'last-90-days' => $today->copy()->subDays(89)->startOfDay(),
+            'this-year', 'last-12-months' => $today->copy()->startOfYear()->startOfDay(),
+            default => $today->copy()->startOfMonth()->startOfDay(),
+        };
+
+        return [$start, $end];
     }
 
     private function buildPredictiveData(
@@ -336,12 +668,10 @@ class AnalyticsStageController extends Controller
         $tripsAtRisk = (int) ($fleetDiag->review_count ?? 0);
 
         $predictedRecords = collect($fleetPred->predictions ?? []);
-        $averageDelayRiskPct = $predictedRecords->isNotEmpty()
-            ? (float) $predictedRecords->avg('delay_risk_percent')
-            : 0.0;
+        // No trip observations means no defensible completion-rate forecast.
         $completionForecast = $tripCount > 0
             ? max(0.0, min(100.0, 100.0 - (($tripsAtRisk / $tripCount) * 100)))
-            : ($tripsAtRisk === 0 ? 100.0 : 50.0);
+            : null;
 
         $fuelSummaries = $fuelDiag->bus_summaries;
         $fuelReviewUnits = $fuelDiag->review_units;
@@ -375,15 +705,15 @@ class AnalyticsStageController extends Controller
 
         $issueCandidates = collect([
             (object) [
-                'title' => 'Trip delay risk',
-                'description' => 'Trips predicted to deviate from route baselines.',
+                'title' => 'Recorded delay indicators',
+                'description' => 'Observed trip deviations from route baselines, not predictions.',
                 'icon' => 'fa-clock',
                 'count' => $delayRisk,
                 'unit' => 'trips',
             ],
             (object) [
-                'title' => 'High idle risk',
-                'description' => 'Buses predicted to exceed expected idle thresholds.',
+                'title' => 'Recorded high-idle indicators',
+                'description' => 'Observed high-idle records, not future forecasts.',
                 'icon' => 'fa-clock-rotate-left',
                 'count' => $highIdleRisk,
                 'unit' => 'buses',
@@ -545,59 +875,38 @@ class AnalyticsStageController extends Controller
         $fuelTrendLabels = $fuelTrend->map(function ($bucket): string {
             return is_array($bucket) ? (string) ($bucket['label'] ?? '') : (string) ($bucket->label ?? '');
         })->values();
-        $fuelTrendActual = $fuelTrend
-            ->map(function ($bucket): float {
-                return is_array($bucket) ? (float) ($bucket['fuel_liters'] ?? 0) : (float) ($bucket->fuel_liters ?? 0);
-            })
-            ->values();
+        // Missing reporting days are unknown, not zero-consumption observations.
+        // Trend data is report-date anchored by FuelAnalyticsController.
+        $fuelTrendActual = $fuelTrend->map(function ($bucket): ?float {
+            $value = data_get($bucket, 'fuel_liters');
 
-        $activeActuals = $fuelTrendActual->filter(fn (float $v) => $v > 0);
-        $avgDailyFuel = $activeActuals->isNotEmpty() ? $activeActuals->avg() : 12.8;
+            return $value === null ? null : round((float) $value, 2);
+        })->values();
 
-        $fuelTrendForecast = $fuelTrend
-            ->map(function ($bucket, $index) use ($fuelChange, $avgDailyFuel): float {
-                $value = is_array($bucket) ? (float) ($bucket['fuel_liters'] ?? 0) : (float) ($bucket->fuel_liters ?? 0);
-                if ($value > 0) {
-                    $adjustment = max(-0.25, min(0.25, $fuelChange / 100));
-                    return round($value * (1 + $adjustment), 1);
-                }
-                $variance = 1 + (sin($index + 1) * 0.08);
-                return round($avgDailyFuel * $variance, 1);
-            })
-            ->values();
+        $fuelTrendEfficiency = $fuelTrend->map(function ($bucket): ?float {
+            $value = data_get($bucket, 'efficiency');
 
-        $fuelTrendEfficiency = $fuelTrend
-            ->map(function ($bucket): float {
-                $value = is_array($bucket) ? (float) ($bucket['efficiency'] ?? 0) : (float) ($bucket->efficiency ?? 0);
-                return round($value, 2);
-            })
-            ->values();
-        $fuelBaselineEfficiency = $fuelTrendEfficiency
-            ->filter(fn (float $value) => $value > 0)
-            ->avg();
+            // An absent or zero efficiency reading is not a valid measured km/L.
+            // Do not display it as a zero-efficiency observation on the chart.
+            return is_numeric($value) && (float) $value > 0
+                ? round((float) $value, 2)
+                : null;
+        })->values();
 
-        $fuelTrendEfficiencyForecast = $fuelTrendEfficiency
-            ->map(function (float $value, $index) use ($fuelBaselineEfficiency, $fuelAverage): float {
-                if ((float) $value > 0) {
-                    return $value;
-                }
-                $base = $fuelBaselineEfficiency > 0 ? $fuelBaselineEfficiency : ($fuelAverage > 0 ? $fuelAverage : 3.59);
-                $variance = 1 + (cos($index + 2) * 0.04);
-                return round($base * $variance, 2);
-            })
-            ->values();
+        // A valid consumption projection requires at least four recorded days
+        // in the observed window. Never synthesize points using sine/cosine.
+        $validFuelObservations = $fuelTrendActual->filter(fn ($value) => $value !== null && $value > 0);
+        $hasFuelTrendForecast = $validFuelObservations->count() >= 4;
+        $fuelTrendForecast = $fuelTrendActual->map(
+            fn ($value) => $hasFuelTrendForecast && $value !== null
+                ? round((float) $value * (1 + max(-0.25, min(0.25, $fuelChange / 100))), 2)
+                : null
+        )->values();
+
+        // Do not present a manufactured efficiency trend as an ML forecast.
+        $fuelTrendEfficiencyForecast = $fuelTrendEfficiency->map(fn ($value) => null)->values();
 
         $busRiskRow = [];
-        $components = [
-            'Braking System & Pads',
-            'Transmission & Clutch',
-            'Alternator & Belts',
-            'Cooling & Radiator',
-            'Engine Lubrication',
-            'Suspension Bushings',
-            'Electrical & Wiring',
-        ];
-        $compIndex = 0;
         foreach ($buses as $bus) {
             $busNo = strtoupper(trim((string) $bus->bus_no));
             $attention = collect($busAttention)->first(
@@ -608,25 +917,11 @@ class AnalyticsStageController extends Controller
             $score = (int) ($attention?->attention_score ?? 0);
             $level = $overdue > 0 ? 'High' : ($open > 0 ? 'Medium' : 'Low');
 
-            // Health Score: 100 base, penalize for open and overdue orders
-            $healthScore = max(18, min(100, 100 - ($score * 3) - ($overdue * 5)));
-            if (strtolower((string) $bus->status) === 'under maintenance') {
-                $healthScore = min(35, $healthScore);
-            } elseif (strtolower((string) $bus->status) === 'inactive') {
-                $healthScore = min(50, $healthScore);
-            }
-
-            $predictedComponent = ($overdue > 0 || $open > 0)
-                ? $components[$compIndex % count($components)]
-                : 'System Clearance';
-            $compIndex++;
-
-            $estBreakdown = match (true) {
-                $overdue >= 5 || strtolower((string) $bus->status) === 'under maintenance' => '< 24h / Grounded',
-                $overdue > 0 => '~2–4 Days',
-                $open > 0 => '~5–7 Days',
-                default => 'Clear (>15 Days)',
-            };
+            // No failure probability or component life can be inferred from
+            // current job order counts alone.
+            $healthScore = null;
+            $predictedComponent = 'Not determined';
+            $estBreakdown = 'Not estimated';
 
             $busRiskRow[] = [
                 0 => $bus->bus_no,
@@ -672,24 +967,23 @@ class AnalyticsStageController extends Controller
                 $gap = max(0, (int) ($row->gap ?? 0));
                 $bufferPct = $reorder > 0 ? (int) min(100, max(0, round(($onHand / $reorder) * 100))) : ($onHand > 0 ? 100 : 0);
 
+                // Coverage is based on signed issuance demand, not reorder ratios.
+                $monthlyDemand = $row->monthly_demand ?? null;
                 if ($onHand <= 0) {
-                    $runout = '< 24h / Grounded';
+                    $runout = 'Out of Stock';
                     $runoutTone = 'danger';
-                } elseif ($reorder > 0 && ($onHand / $reorder) <= 0.4) {
-                    $runout = '~2–4 Days';
-                    $runoutTone = 'danger';
-                } elseif ($reorder > 0 && ($onHand / $reorder) <= 0.75) {
-                    $runout = '~5–7 Days';
-                    $runoutTone = 'warning';
-                } elseif ($reorder > 0 && $onHand <= $reorder) {
-                    $runout = '~8–14 Days';
-                    $runoutTone = 'warning';
+                } elseif ($monthlyDemand === null || $monthlyDemand <= 0) {
+                    $runout = 'Insufficient History';
+                    $runoutTone = 'neutral';
                 } else {
-                    $runout = '> 15 Days';
-                    $runoutTone = 'success';
+                    $coverageDays = (int) floor(($onHand / $monthlyDemand) * 30);
+                    $runout = $coverageDays . ' Days (Estimated)';
+                    $runoutTone = $coverageDays <= 7 ? 'danger' : ($coverageDays <= 14 ? 'warning' : 'success');
                 }
 
-                $recommendedOrder = $gap > 0 ? (int) ($gap + max(5, (int) ceil($reorder * 0.2))) : 0;
+                // Advisory shortfall only. Do not invent a minimum five-unit buffer.
+                // Prescriptive replenishment separately considers reservations and incoming PO lines.
+                $recommendedOrder = $gap;
 
                 return [
                     0 => $row->item_code ?? '—',
@@ -715,6 +1009,8 @@ class AnalyticsStageController extends Controller
                     'runout' => $runout,
                     'runout_tone' => $runoutTone,
                     'recommended_order' => $recommendedOrder,
+                    'monthly_demand' => $monthlyDemand,
+                    'usage_status' => $row->usage_status ?? 'insufficient_history',
                 ];
             });
 
@@ -722,9 +1018,9 @@ class AnalyticsStageController extends Controller
             (object) [
                 'domain' => 'Fleet & Trip',
                 'basis' => number_format($tripCount) . ' trips',
-                'signal' => number_format($tripsAtRisk) . ' at risk',
+                'signal' => number_format($tripsAtRisk) . ' flagged',
                 'level' => $riskLevel($delayRisk + $highIdleRisk, 4, 1),
-                'status' => $fleetPred->available === true ? 'ML forecast' : 'Derived from trend',
+                'status' => $fleetPred->available === true ? 'Statistical trip estimate' : 'No eligible trip estimate',
                 'icon' => 'fa-route',
             ],
             (object) [
@@ -740,7 +1036,7 @@ class AnalyticsStageController extends Controller
                 'basis' => number_format($buses->count()) . ' buses',
                 'signal' => number_format($overdueOrders->count()) . ' overdue',
                 'level' => $riskLevel($busAttention->count(), 3, 1),
-                'status' => 'Job order records',
+                'status' => 'Rule-based job order signals',
                 'icon' => 'fa-screwdriver-wrench',
             ],
             (object) [
@@ -748,7 +1044,7 @@ class AnalyticsStageController extends Controller
                 'basis' => number_format($inventoryDiag->total) . ' items',
                 'signal' => number_format($inventoryAttentionRows->count()) . ' attention',
                 'level' => $riskLevel($inventoryDiag->critical, 1, 0),
-                'status' => 'Reorder exposure',
+                'status' => 'Rule-based inventory thresholds',
                 'icon' => 'fa-boxes-stacked',
             ],
         ]);
@@ -779,11 +1075,11 @@ class AnalyticsStageController extends Controller
         return (object) [
             'all' => (object) [
                 'kpis' => [
-                    ['label' => 'Trips at Risk', 'value' => number_format($tripsAtRisk), 'icon' => 'fa-triangle-exclamation', 'tone' => 'danger', 'caption' => $tripCount > 0 ? sprintf('%.0f%% of processed trips', $tripCount > 0 ? ($tripsAtRisk / $tripCount) * 100 : 0) : 'No processed trips'],
-                    ['label' => 'Predicted Delays', 'value' => number_format($delayRisk), 'icon' => 'fa-clock', 'tone' => 'warning', 'caption' => number_format($averageDelayRiskPct, 0) . '% avg. delay risk'],
-                    ['label' => 'Utilization Forecast', 'value' => number_format($fleetAvailability, 1) . '%', 'icon' => 'fa-chart-line', 'tone' => 'success', 'caption' => 'Availability from fleet status'],
+                    ['label' => 'GPS Records Flagged', 'value' => number_format($tripsAtRisk), 'icon' => 'fa-triangle-exclamation', 'tone' => 'danger', 'caption' => $tripCount > 0 ? sprintf('%.0f%% of processed trips', $tripCount > 0 ? ($tripsAtRisk / $tripCount) * 100 : 0) : 'No processed trips'],
+                    ['label' => 'Recorded Delay Indicators', 'value' => number_format($delayRisk), 'icon' => 'fa-clock', 'tone' => 'warning', 'caption' => 'Historical GPS flags, not future predictions'],
+                    ['label' => 'Active Fleet Share', 'value' => number_format($fleetAvailability, 1) . '%', 'icon' => 'fa-chart-line', 'tone' => 'success', 'caption' => 'Availability from fleet status'],
                     ['label' => 'Fuel Review Units', 'value' => number_format($fuelReviewUnits->count()), 'icon' => 'fa-gas-pump', 'tone' => 'warning', 'caption' => number_format($fuelHighIdlingUnits->count()) . ' high-idle units'],
-                    ['label' => 'Completion Forecast', 'value' => number_format($completionForecast, 1) . '%', 'icon' => 'fa-circle-check', 'tone' => 'purple', 'caption' => $tripCount > 0 ? 'Based on trip history' : 'No history yet'],
+                    ['label' => 'Historical Unflagged Share', 'value' => $completionForecast !== null ? number_format($completionForecast, 1) . '%' : '—', 'icon' => 'fa-circle-check', 'tone' => 'purple', 'caption' => $tripCount > 0 ? 'Share of GPS records with no review flags' : 'No history yet'],
                 ],
                 'overview' => (object) [
                     'labels' => ['Fleet & Trip', 'Fuel', 'Bus Health', 'Inventory'],
@@ -805,7 +1101,7 @@ class AnalyticsStageController extends Controller
                     (object) [
                         'icon' => 'fa-chart-line',
                         'tone' => 'blue',
-                        'title' => 'Top forecast area',
+                        'title' => 'Top recorded attention area',
                         'text' => $highestDomain
                             ? sprintf('%s leads forecast signal volume with %s.', $highestDomain->domain, $highestDomain->signal)
                             : 'No forecast signals are present in the selected records.',
@@ -815,8 +1111,8 @@ class AnalyticsStageController extends Controller
                         'tone' => 'green',
                         'title' => 'Prediction engine',
                         'text' => $fleetPred->available === true
-                            ? 'Fleet & Trip ML forecasting is live for upcoming scheduled trips.'
-                            : 'Python prediction service is offline; forecasts fall back to recorded-trend calculations.',
+                            ? 'Historical route-based trip estimates are available; ETA ML status is independent.'
+                            : 'No eligible trip estimates are available; recorded diagnostics are still shown.',
                     ],
                     (object) [
                         'icon' => 'fa-gas-pump',
@@ -832,7 +1128,7 @@ class AnalyticsStageController extends Controller
                         'title' => 'Stock exposure',
                         'text' => $inventoryAttentionRows->isNotEmpty()
                             ? sprintf('%d stock items need restocking attention.', $inventoryAttentionRows->count())
-                            : 'All inventory items are above reorder level.',
+                            : ($inventoryDiag->total > 0 ? 'Recorded items have no reorder-threshold alerts.' : 'No inventory records are available.'),
                     ],
                 ]),
             ],
@@ -842,7 +1138,7 @@ class AnalyticsStageController extends Controller
                     'predictedDelays' => $delayRisk,
                     'utilization' => round($fleetAvailability, 1),
                     'highIdleRisk' => $highIdleRisk,
-                    'completionForecast' => round($completionForecast, 1),
+                    'completionForecast' => $completionForecast !== null ? round($completionForecast, 1) : null,
                 ],
                 'issues' => $fleetIssues,
                 'predictions' => $predictionRows,
@@ -850,8 +1146,8 @@ class AnalyticsStageController extends Controller
             ],
             'fuel' => (object) [
                 'kpis' => [
-                    ['label' => 'Consumption Forecast', 'value' => number_format($projectedLiters, 0) . ' L', 'icon' => 'fa-gas-pump', 'tone' => 'blue', 'caption' => ($fuelChange <= -90 || $fuelChange >= 200) ? 'Fleet baseline projection' : sprintf('%+.1f%% projected change', $fuelChange)],
-                    ['label' => 'Efficiency Forecast', 'value' => $fuelAverage > 0 ? number_format($fuelAverage, 2) . ' km/L' : '—', 'icon' => 'fa-chart-line', 'tone' => 'green', 'caption' => 'Fleet baseline'],
+                    ['label' => 'Recorded Fuel Used', 'value' => number_format((float) ($fuel['totalFuel'] ?? 0), 1) . ' L', 'icon' => 'fa-gas-pump', 'tone' => 'blue', 'caption' => 'Actual consumption in selected period'],
+                    ['label' => 'Recorded Fuel Efficiency', 'value' => $fuelAverage > 0 ? number_format($fuelAverage, 2) . ' km/L' : '—', 'icon' => 'fa-chart-line', 'tone' => 'green', 'caption' => 'Distance divided by reported fuel'],
                     ['label' => 'Below Fleet Average', 'value' => number_format($belowFleetAverage) . ' buses', 'icon' => 'fa-arrow-down', 'tone' => 'purple', 'caption' => sprintf('of %d recorded units', $fuelSummaries->count())],
                     ['label' => 'Review Units', 'value' => number_format($fuelReviewUnits->count()) . ' buses', 'icon' => 'fa-triangle-exclamation', 'tone' => 'warning', 'caption' => 'Fuel review signal'],
                     ['label' => 'High Idle Units', 'value' => number_format($fuelHighIdlingUnits->count()) . ' buses', 'icon' => 'fa-hourglass-half', 'tone' => 'warning', 'caption' => 'Idling intensity signal'],
@@ -887,36 +1183,37 @@ class AnalyticsStageController extends Controller
                 'rows' => $busRiskRows,
                 'horizons' => [
                     'immediate' => (object) [
-                        'label' => 'Critical / In Shop (< 24 Hours)',
-                        'badge' => 'CRITICAL',
-                        'count' => max(2, (int) $healthDiag->maintenance + collect($busAttention)->filter(fn ($r) => (int) ($r->overdue_orders ?? 0) >= 5)->count()),
+                        'label' => 'Under Maintenance',
+                        'badge' => 'GROUNDED',
+                        'count' => $healthDiag->maintenance,
                         'tone' => 'danger',
-                        'description' => 'Severe overdue work or currently grounded in shop',
-                        'sample' => 'GCT-108, GCT-101',
+                        'description' => 'Current recorded bus status (not a failure forecast)',
+                        'sample' => $buses->filter(fn ($bus) => strtolower((string) $bus->status) === 'under maintenance')->pluck('bus_no')->take(3)->implode(', '),
                     ],
                     'high' => (object) [
-                        'label' => 'High Risk Wear (3–5 Days)',
-                        'badge' => 'HIGH RISK',
-                        'count' => max(2, collect($busAttention)->filter(fn ($r) => (int) ($r->overdue_orders ?? 0) < 5 && (int) ($r->open_orders ?? 0) > 0)->count()),
+                        'label' => 'Overdue Job Orders',
+                        'badge' => 'OVERDUE',
+                        'count' => $busAttention->filter(fn ($row) => (int) ($row->overdue_orders ?? 0) > 0)->count(),
                         'tone' => 'warning',
-                        'description' => 'Active job orders; wear accelerating on key components',
-                        'sample' => 'GCT-107, GCT-112',
+                        'description' => 'Buses with overdue maintenance records; no failure time inferred',
+                        'sample' => $busAttention->filter(fn ($row) => (int) ($row->overdue_orders ?? 0) > 0)->pluck('bus_no')->take(3)->implode(', '),
                     ],
                     'routine' => (object) [
-                        'label' => 'PMS Window (6–14 Days)',
-                        'badge' => 'SCHEDULED',
-                        'count' => max(1, (int) $healthDiag->inactive),
+                        'label' => 'Open Job Orders',
+                        'badge' => 'REVIEW',
+                        'count' => $busAttention->filter(fn ($row) => (int) ($row->open_orders ?? 0) > 0)->count(),
                         'tone' => 'info',
-                        'description' => 'Approaching periodic preventive maintenance interval',
-                        'sample' => 'GCT-114',
+                        'description' => 'Current open maintenance workload, not a wear forecast',
+                        'sample' => $busAttention->filter(fn ($row) => (int) ($row->open_orders ?? 0) > 0)->pluck('bus_no')->take(3)->implode(', '),
                     ],
                     'safe' => (object) [
-                        'label' => 'Healthy Operating State (15+ Days)',
-                        'badge' => 'HEALTHY',
-                        'count' => max(1, (int) $healthDiag->active - 2),
+                        'label' => 'Active Without Open Orders',
+                        'badge' => 'NO JO FLAGS',
+                        'count' => $buses->filter(fn ($bus) => strtolower((string) $bus->status) === 'active'
+                            && ! $busAttention->contains(fn ($row) => (string) $row->bus_no === (string) $bus->bus_no && (int) ($row->open_orders ?? 0) > 0))->count(),
                         'tone' => 'success',
-                        'description' => 'Optimal diagnostic metrics; fully cleared for dispatch',
-                        'sample' => 'GCT-102, GCT-103',
+                        'description' => 'Still subject to required pre-trip checks',
+                        'sample' => '',
                     ],
                 ],
                 'issues' => collect([
@@ -931,7 +1228,7 @@ class AnalyticsStageController extends Controller
                     ['label' => 'Well Stocked', 'value' => number_format($inventoryDiag->healthy), 'icon' => 'fa-circle-check', 'tone' => 'success', 'caption' => 'Above reorder level'],
                     ['label' => 'Low Stock', 'value' => number_format($inventoryDiag->low), 'icon' => 'fa-triangle-exclamation', 'tone' => 'warning', 'caption' => 'At or near reorder level'],
                     ['label' => 'Out of Stock', 'value' => number_format($inventoryDiag->critical), 'icon' => 'fa-ban', 'tone' => 'danger', 'caption' => 'No on-hand quantity'],
-                    ['label' => 'Stockout Risk', 'value' => number_format($inventoryDiag->total > 0 ? ($inventoryAttentionRows->count() / $inventoryDiag->total) * 100 : 0, 0) . '%', 'icon' => 'fa-chart-line', 'tone' => 'purple', 'caption' => 'Share requiring restock'],
+                    ['label' => 'Items Needing Restock',  'value' => number_format($inventoryDiag->total > 0 ? ($inventoryAttentionRows->count() / $inventoryDiag->total) * 100 : 0, 0) . '%', 'icon' => 'fa-chart-line', 'tone' => 'purple', 'caption' => 'Share requiring restock'],
                 ],
                 'rows' => $inventoryRowsList,
                 'categories' => $inventoryCategories->take(6)->values(),
@@ -942,31 +1239,31 @@ class AnalyticsStageController extends Controller
                 'critical' => $inventoryDiag->critical,
                 'horizons' => [
                     'immediate' => (object) [
-                        'label' => 'Critical (< 48 Hours)',
+                        'label' => 'Out of Stock',
                         'badge' => 'CRITICAL',
                         'count' => $inventoryDiag->critical,
                         'tone' => 'danger',
-                        'description' => 'Zero stock; parts needed for scheduled bus PMS/trips',
+                        'description' => 'On-hand quantity is zero; no runout time is inferred',
                         'sample' => $inventoryRows->where('on_hand', '<=', 0)->pluck('item_code')->take(2)->implode(', '),
                     ],
                     'high' => (object) [
-                        'label' => 'Depleting (3–7 Days)',
+                        'label' => 'Below Half Reorder Point',
                         'badge' => 'HIGH RISK',
                         'count' => $inventoryRows->filter(fn ($r) => $r->on_hand > 0 && $r->reorder_level > 0 && ($r->on_hand / $r->reorder_level) <= 0.5)->count(),
                         'tone' => 'warning',
-                        'description' => 'Less than 50% safety buffer remaining',
+                        'description' => 'Current on-hand quantity is at or below half the reorder point',
                         'sample' => $inventoryRows->filter(fn ($r) => $r->on_hand > 0 && $r->reorder_level > 0 && ($r->on_hand / $r->reorder_level) <= 0.5)->pluck('item_code')->take(2)->implode(', '),
                     ],
                     'restock' => (object) [
-                        'label' => 'Reorder Buffer (8–14 Days)',
+                        'label' => 'At or Below Reorder Point',
                         'badge' => 'RESTOCK',
                         'count' => $inventoryRows->filter(fn ($r) => $r->on_hand > 0 && $r->reorder_level > 0 && ($r->on_hand / $r->reorder_level) > 0.5 && $r->on_hand <= $r->reorder_level)->count(),
                         'tone' => 'info',
-                        'description' => 'At or approaching reorder threshold; vendor lead time reorder needed',
+                        'description' => 'Current on-hand quantity is at or below the reorder point',
                         'sample' => $inventoryRows->filter(fn ($r) => $r->on_hand > 0 && $r->reorder_level > 0 && ($r->on_hand / $r->reorder_level) > 0.5 && $r->on_hand <= $r->reorder_level)->pluck('item_code')->take(2)->implode(', '),
                     ],
                     'safe' => (object) [
-                        'label' => 'Well Stocked (15+ Days)',
+                        'label' => 'Above Reorder Point',
                         'badge' => 'HEALTHY',
                         'count' => $inventoryDiag->healthy,
                         'tone' => 'success',
@@ -990,356 +1287,756 @@ class AnalyticsStageController extends Controller
         ?object $diagnostic,
         ?object $predictive
     ): object {
-        $tripCount = (int) ($fleet['tripCount'] ?? 0);
-        $totalBuses = (int) ($fleet['totalBuses'] ?? 0);
-        $activeBuses = (int) ($fleet['activeBuses'] ?? 0);
-
-        $predAll = $predictive?->all;
-        $predFleet = $predictive?->fleet;
-        $predFuel = $predictive?->fuel;
-        $predHealth = $predictive?->bus_health;
-        $predInventory = $predictive?->inventory;
-
-        $overdueOrdersCount = (int) ($diagnostic?->bus_health?->overdue_orders?->count() ?? 12);
-        $lowStockCount = (int) ($diagnostic?->inventory?->attention_rows?->count() ?? 10);
-        $fuelReviewCount = (int) ($diagnostic?->fuel?->review_units?->count() ?? 3);
-        $delayRiskCount = (int) ($predFleet?->stats['predictedDelays'] ?? 1);
-
-        // 1. ALL DOMAIN PRESCRIPTIVE
-        $allPrescriptive = (object) [
-            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
-            'kpis' => [
-                ['label' => 'Immediate Action Items', 'value' => '7', 'icon' => 'fa-bolt', 'tone' => 'danger', 'caption' => 'Critical operational tasks pending'],
-                ['label' => 'Projected Fuel Recovery', 'value' => '168 L/mo', 'icon' => 'fa-gas-pump', 'tone' => 'success', 'caption' => 'Idle cutoff + injector tuning'],
-                ['label' => 'On-Time Recovery Potential', 'value' => '+5.8%', 'icon' => 'fa-clock', 'tone' => 'blue', 'caption' => 'Target: 98.2% on-time dispatch'],
-                ['label' => 'Turnaround Acceleration', 'value' => '-36 Hours', 'icon' => 'fa-gauge-high', 'tone' => 'purple', 'caption' => 'Expediting mechanical repair queue'],
-                ['label' => 'Prescriptive Execution Rate', 'value' => '82.4%', 'icon' => 'fa-circle-check', 'tone' => 'success', 'caption' => '14 of 17 playbooks adopted'],
-            ],
-            'queue' => collect([
-                [
-                    'rank' => 1,
-                    'title' => 'Emergency Reorder for 10 Depleted Parts',
-                    'domain' => 'Inventory',
-                    'impact' => 'Prevents grounded units due to zero brake pads & oil filters',
-                    'urgency' => 'Critical (< 24h)',
-                    'savings' => 'Zero stockout risk',
-                    'badge' => 'danger',
-                    'action_label' => 'Generate PO',
-                    'action_url' => route('analytics.stage', ['stage' => 'prescriptive', 'domain' => 'inventory'], false),
-                    'icon' => 'fa-boxes-stacked',
-                ],
-                [
-                    'rank' => 2,
-                    'title' => 'Expedite Overdue PMS on GCT-108 & GCT-101',
-                    'domain' => 'Bus Health',
-                    'impact' => 'Mitigate 92% breakdown risk on morning high-volume routes',
-                    'urgency' => 'High (< 48h)',
-                    'savings' => '2 Breakdowns Prevented',
-                    'badge' => 'danger',
-                    'action_label' => 'Assign Bay 2',
-                    'action_url' => route('analytics.stage', ['stage' => 'prescriptive', 'domain' => 'bus-health'], false),
-                    'icon' => 'fa-screwdriver-wrench',
-                ],
-                [
-                    'rank' => 3,
-                    'title' => 'Enforce 10-Minute Idle Cutoff on Flagged Units',
-                    'domain' => 'Fuel',
-                    'impact' => 'Eliminates 42 L/wk wasted fuel across Bus 07, 12, and 14 (168 L/mo)',
-                    'urgency' => 'Medium (3-5 Days)',
-                    'savings' => '42 L / week Saved',
-                    'badge' => 'warning',
-                    'action_label' => 'Issue Policy',
-                    'action_url' => route('analytics.stage', ['stage' => 'prescriptive', 'domain' => 'fuel'], false),
-                    'icon' => 'fa-gas-pump',
-                ],
-                [
-                    'rank' => 4,
-                    'title' => 'Stagger Route 3 Headway & Stage Standby Bus',
-                    'domain' => 'Fleet & Trip',
-                    'impact' => 'Recovers 18 mins peak congestion delay on Ayala–SM City',
-                    'urgency' => 'Medium (3-5 Days)',
-                    'savings' => '+5.8% on-time dispatch',
-                    'badge' => 'warning',
-                    'action_label' => 'Adjust Schedule',
-                    'action_url' => route('analytics.stage', ['stage' => 'prescriptive', 'domain' => 'fleet-trip'], false),
-                    'icon' => 'fa-route',
-                ],
-            ]),
-            'table_rows' => collect([
-                (object) [
-                    'domain' => 'Fleet & Trip',
-                    'icon' => 'fa-route',
-                    'prescriptions' => 'Stage 1 Standby Bus • Stagger 07:30 Headway',
-                    'expected_gain' => '+5.8% on-time arrival',
-                    'level' => 'medium',
-                    'status' => 'Ready to Deploy',
-                    'slug' => 'fleet-trip',
-                ],
-                (object) [
-                    'domain' => 'Fuel',
-                    'icon' => 'fa-gas-pump',
-                    'prescriptions' => 'Idle Limiter Advisory • Injector Calibration (3 units)',
-                    'expected_gain' => 'Save 168 L / mo',
-                    'level' => 'medium',
-                    'status' => 'Pending Calibration',
-                    'slug' => 'fuel',
-                ],
-                (object) [
-                    'domain' => 'Bus Health',
-                    'icon' => 'fa-screwdriver-wrench',
-                    'prescriptions' => 'Reassign Bay 2 Mechanics • Expedite 12 Job Orders',
-                    'expected_gain' => '-36 Hours turnaround recovery',
-                    'level' => 'high',
-                    'status' => 'Urgent Action',
-                    'slug' => 'bus-health',
-                ],
-                (object) [
-                    'domain' => 'Inventory',
-                    'icon' => 'fa-boxes-stacked',
-                    'prescriptions' => 'Emergency PO for 10 Items • Recalibrate Safety Buffer',
-                    'expected_gain' => 'Zero stockout exposure',
-                    'level' => 'high',
-                    'status' => 'Immediate Procurement',
-                    'slug' => 'inventory',
-                ],
-            ]),
-            'execution_stats' => (object) [
-                'completed' => 8,
-                'in_progress' => 5,
-                'pending' => 7,
-                'total' => 20,
-            ],
-            'savings_chart' => (object) [
-                'labels' => ['Fleet Dispatch', 'Fuel Efficiency', 'PMS Uptime', 'Inventory Buffer'],
-                'current' => [82, 74, 76, 68],
-                'prescriptive' => [96, 91, 95, 94],
-            ],
-        ];
-
-        // 2. FLEET & TRIP PRESCRIPTIVE
-        $fleetPrescriptive = (object) [
-            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
-            'kpis' => [
-                ['label' => 'Active Prescriptions', 'value' => '4 Plans', 'icon' => 'fa-clipboard-list', 'tone' => 'blue', 'caption' => 'Headway & standby allocation'],
-                ['label' => 'Delay Recovery Potential', 'value' => '24 mins', 'icon' => 'fa-clock-rotate-left', 'tone' => 'success', 'caption' => 'Estimated peak schedule recovery'],
-                ['label' => 'Standby Bus Readiness', 'value' => '2 Units', 'icon' => 'fa-bus', 'tone' => 'purple', 'caption' => 'Staged at North Terminal'],
-                ['label' => 'Corridor Flow Index', 'value' => '91.4%', 'icon' => 'fa-chart-line', 'tone' => 'success', 'caption' => '+6.2% optimized trajectory'],
-            ],
-            'actions' => collect([
-                [
-                    'route' => 'Route 3 - Ayala - SM City',
-                    'issue' => 'Peak Congestion (+18m delay at 07:30)',
-                    'prescribed_action' => 'Add 5-min stagger offset and stage standby bus GCT-104 at Ayala depot',
-                    'impact' => 'Reduces peak departure delay by 14 mins',
-                    'priority' => 'High',
-                    'status' => 'Recommended',
-                    'action_url' => route('trip-schedule'),
-                ],
-                [
-                    'route' => 'Route 5 - Talisay - Parkmall',
-                    'issue' => 'Extended Layover Variance (22 mins avg idle)',
-                    'prescribed_action' => 'Enforce dynamic turnaround clock; shorten turnaround window to 12 mins',
-                    'impact' => 'Saves 10 mins per rotation cycle',
-                    'priority' => 'Medium',
-                    'status' => 'Pending Approval',
-                    'action_url' => route('trip-schedule'),
-                ],
-                [
-                    'route' => 'Route 2 - Fuente - Ayala',
-                    'issue' => 'Slow Transit Speed (16.2 km/h bottleneck)',
-                    'prescribed_action' => 'Reroute via Osmeña Blvd bypass during 17:00–19:00 evening window',
-                    'impact' => 'Recovers +8 km/h travel velocity',
-                    'priority' => 'Medium',
-                    'status' => 'Recommended',
-                    'action_url' => route('trip-schedule'),
-                ],
-                [
-                    'route' => 'Route 1 - Talamban - IT Park',
-                    'issue' => 'Morning Student Surge (Headway Deficit)',
-                    'prescribed_action' => 'Inject short-turn shuttle service from Banilad flyover to IT Park terminal',
-                    'impact' => 'Eliminates 35-passenger terminal queues',
-                    'priority' => 'Low',
-                    'status' => 'Scheduled',
-                    'action_url' => route('trip-schedule'),
-                ],
-            ]),
-        ];
-
-        // 3. FUEL PRESCRIPTIVE
-        $fuelPrescriptive = (object) [
-            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
-            'kpis' => [
-                ['label' => 'Prescribed Savings Target', 'value' => '168 L/mo', 'icon' => 'fa-gas-pump', 'tone' => 'green', 'caption' => '42 L/week across 4 flagged units'],
-                ['label' => 'Idle Mitigation Potential', 'value' => '-42 mins/day', 'icon' => 'fa-clock', 'tone' => 'blue', 'caption' => 'Across top 5 idling units'],
-                ['label' => 'Injector Calibration', 'value' => '3 Buses', 'icon' => 'fa-wrench', 'tone' => 'warning', 'caption' => 'Operating below 3.2 km/L baseline'],
-                ['label' => 'Fleet Eco-Score Target', 'value' => '89.5', 'icon' => 'fa-leaf', 'tone' => 'green', 'caption' => 'From current 76.2 baseline'],
-            ],
-            'actions' => collect([
-                [
-                    'bus_no' => 'Bus 07 (GCT-107)',
-                    'issue' => 'Frequent Idling (38m idle per shift)',
-                    'prescription' => 'Activate 10-minute auto-engine shutoff timer & install driver idle buzzer',
-                    'savings' => '14.0 L / week Saved',
-                    'priority' => 'High',
-                    'status' => 'Policy Ready',
-                ],
-                [
-                    'bus_no' => 'Bus 12 (GCT-112)',
-                    'issue' => 'Low Efficiency (2.85 km/L vs 3.59 baseline)',
-                    'prescription' => 'Schedule high-pressure fuel injector ultrasonic cleaning and intake air filter replacement',
-                    'savings' => '16.0 L / week Saved',
-                    'priority' => 'High',
-                    'status' => 'Service Order Pending',
-                ],
-                [
-                    'bus_no' => 'Bus 05 (GCT-105)',
-                    'issue' => 'Rapid Acceleration & Braking (Telemetry flag)',
-                    'prescription' => 'Assign 1-on-1 Eco-Driving refresher course with lead operations trainer',
-                    'savings' => '7.0 L / week Saved',
-                    'priority' => 'Medium',
-                    'status' => 'Training Assigned',
-                ],
-                [
-                    'bus_no' => 'Bus 03 (GCT-103)',
-                    'issue' => 'AC Compressor Constant Load',
-                    'prescription' => 'Inspect AC thermostat sensor and seal cabin insulation strips',
-                    'savings' => '5.0 L / week Saved',
-                    'priority' => 'Low',
-                    'status' => 'Inspected',
-                ],
-            ]),
-        ];
-
-        // 4. BUS HEALTH PRESCRIPTIVE
-        $busHealthPrescriptive = (object) [
-            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
-            'kpis' => [
-                ['label' => 'Expedited Work Orders', 'value' => '12 Jobs', 'icon' => 'fa-screwdriver-wrench', 'tone' => 'danger', 'caption' => 'Preventing active fleet groundings'],
-                ['label' => 'Turnaround Compression', 'value' => '-36 Hours', 'icon' => 'fa-bolt', 'tone' => 'purple', 'caption' => 'Average repair cycle reduction'],
-                ['label' => 'Bay Allocation Efficiency', 'value' => '94.0%', 'icon' => 'fa-warehouse', 'tone' => 'success', 'caption' => 'Optimal lift & mechanic utilization'],
-                ['label' => 'Breakdown Prevention', 'value' => '96.2%', 'icon' => 'fa-shield-halved', 'tone' => 'blue', 'caption' => 'Estimated pre-failure interception'],
-            ],
-            'actions' => collect([
-                [
-                    'bus_no' => 'GCT-108',
-                    'component' => 'Braking System & Pads',
-                    'prescription' => 'Reassign 2 mechanics from Bay 4 to Bay 2; execute emergency brake pad replacement & drum machining within 12 hours',
-                    'bay' => 'Bay 2 (Heavy Lift)',
-                    'priority' => 'Critical (< 24h)',
-                    'status' => 'Queued for Lift',
-                ],
-                [
-                    'bus_no' => 'GCT-101',
-                    'component' => 'Cooling System & Radiator',
-                    'prescription' => 'Perform radiator flush, replace thermostat assembly, and pressure test coolant loop before next scheduled dispatch',
-                    'bay' => 'Bay 1 (Mechanical)',
-                    'priority' => 'Critical (< 24h)',
-                    'status' => 'Queued for Lift',
-                ],
-                [
-                    'bus_no' => 'GCT-110',
-                    'component' => 'Transmission & Clutch',
-                    'prescription' => 'Perform clutch fluid bleeding and adjust release fork clearance to prevent plate slip',
-                    'bay' => 'Bay 3 (Powertrain)',
-                    'priority' => 'High (2–3 Days)',
-                    'status' => 'Staged',
-                ],
-                [
-                    'bus_no' => 'GCT-104',
-                    'component' => 'Alternator & Drive Belts',
-                    'prescription' => 'Re-tension drive belt and test diode rectifier output under full electrical load',
-                    'bay' => 'Bay 4 (Electrical)',
-                    'priority' => 'Medium (3–5 Days)',
-                    'status' => 'Scheduled',
-                ],
-            ]),
-        ];
-
-        // 5. INVENTORY PRESCRIPTIVE
-        $inventoryPrescriptive = (object) [
-            'note' => 'Sample / demonstration values - illustrative planning baselines, not outputs from live production models.',
-            'kpis' => [
-                ['label' => 'Prescribed Purchase Orders', 'value' => '10 Parts', 'icon' => 'fa-cart-shopping', 'tone' => 'danger', 'caption' => 'Replenishing depleted reserves'],
-                ['label' => 'Total Reorder Volume', 'value' => '47 Qty', 'icon' => 'fa-boxes-stacked', 'tone' => 'blue', 'caption' => 'Consolidated replenishment batch'],
-                ['label' => 'Safety Buffer Adjustment', 'value' => '+15%', 'icon' => 'fa-shield', 'tone' => 'purple', 'caption' => 'Recalibrated for PMS demand surge'],
-                ['label' => 'Stockout Interception', 'value' => '100%', 'icon' => 'fa-circle-check', 'tone' => 'success', 'caption' => 'Full coverage of maintenance orders'],
-            ],
-            'po_batches' => collect([
-                [
-                    'item_code' => 'BRK-PAD-01',
-                    'item_name' => 'Heavy Duty Brake Pad Set',
-                    'category' => 'Brakes & Friction',
-                    'current_stock' => 0,
-                    'reorder_qty' => 12,
-                    'unit_of_measurement' => 'sets',
-                    'safety_buffer' => '5 sets',
-                    'storage_location' => 'Bay 2 - Rack A',
-                    'supplier' => 'Cebu Auto Supply Corp.',
-                    'lead_time' => '24–48 Hours',
-                    'priority' => 'Critical',
-                ],
-                [
-                    'item_code' => 'FLT-OIL-04',
-                    'item_name' => 'Diesel Engine Oil Filter',
-                    'category' => 'Filters',
-                    'current_stock' => 1,
-                    'reorder_qty' => 15,
-                    'unit_of_measurement' => 'pcs',
-                    'safety_buffer' => '8 pcs',
-                    'storage_location' => 'Bay 1 - Shelf B',
-                    'supplier' => 'Metro Fleet Parts Inc.',
-                    'lead_time' => '24 Hours',
-                    'priority' => 'Critical',
-                ],
-                [
-                    'item_code' => 'FLT-AIR-02',
-                    'item_name' => 'Primary Air Induction Filter',
-                    'category' => 'Filters',
-                    'current_stock' => 2,
-                    'reorder_qty' => 10,
-                    'unit_of_measurement' => 'pcs',
-                    'safety_buffer' => '6 pcs',
-                    'storage_location' => 'Bay 1 - Shelf B',
-                    'supplier' => 'Cebu Auto Supply Corp.',
-                    'lead_time' => '48 Hours',
-                    'priority' => 'High',
-                ],
-                [
-                    'item_code' => 'LUB-15W40-DR',
-                    'item_name' => '15W-40 Synthetic Blend Engine Oil (Drum)',
-                    'category' => 'Lubricants',
-                    'current_stock' => 0,
-                    'reorder_qty' => 2,
-                    'unit_of_measurement' => 'drums',
-                    'safety_buffer' => '2 drums',
-                    'storage_location' => 'Fluid Storage Bay',
-                    'supplier' => 'Petron Commercial Distribution',
-                    'lead_time' => '3–4 Days',
-                    'priority' => 'High',
-                ],
-                [
-                    'item_code' => 'CLT-R50-5L',
-                    'item_name' => 'Heavy Duty Radiator Coolant 5L',
-                    'category' => 'Cooling',
-                    'current_stock' => 2,
-                    'reorder_qty' => 8,
-                    'unit_of_measurement' => 'cans',
-                    'safety_buffer' => '4 cans',
-                    'storage_location' => 'Fluid Storage Bay',
-                    'supplier' => 'Metro Fleet Parts Inc.',
-                    'lead_time' => '2–3 Days',
-                    'priority' => 'Medium',
-                ],
-            ]),
-        ];
+        // Only evidence-backed Operations and Restocking domains are active.
+        // Retired sample KPIs, fictional failures, fuel savings, and suppliers
+        // are not constructed for production analytics.
+        $buses = Bus::query()->orderBy('bus_no')->get();
+        $inventoryItems = InventoryItem::query()->orderBy('category')->orderBy('parts_name')->get();
 
         return (object) [
-            'all' => $allPrescriptive,
-            'fleet' => $fleetPrescriptive,
-            'fuel' => $fuelPrescriptive,
-            'bus_health' => $busHealthPrescriptive,
-            'inventory' => $inventoryPrescriptive,
+            'operations' => $this->buildOperationsPrescriptiveData($request, $buses, $fleet),
+            'restocking' => $this->buildRestockingPrescriptiveData($request, $inventoryItems),
         ];
+    }
+
+        /**
+     * Build Thesis Objective 6.4.1 Operations Prescriptive Recommendations.
+     */
+    private function buildOperationsPrescriptiveData(Request $request, Collection $buses, array $fleet): object
+    {
+        $selectedBus = strtoupper(trim((string) $request->input('bus', 'all')));
+        $period = (string) $request->input('period', 'this-month');
+        // Explicit, read-only sample preview. Never activate by missing-data fallback.
+        $demoMode = app()->environment('local', 'testing') && $request->boolean('preview', false);
+
+        [$start, $end] = $this->resolveDatePeriod(
+            $period,
+            config('app.business_timezone', 'Asia/Manila')
+        );
+        // Unlike historical analytics, scheduling recommendations must include
+        // upcoming trips through the end of the selected calendar month.
+        if ($period === 'this-month') {
+            $end = $end->copy()->endOfMonth();
+        }
+
+        $tripQuery = TripSchedule::query()
+            ->with(['shuttleRoute', 'assignments.bus'])
+            ->where(function ($q) use ($start, $end) {
+                $q->whereBetween('trip_date', [$start->toDateString(), $end->toDateString()]);
+            });
+
+        if ($selectedBus !== '' && $selectedBus !== 'ALL') {
+            $tripQuery->whereHas('assignments.bus', fn ($q) => $q->whereRaw('UPPER(TRIM(bus_no)) = ?', [$selectedBus]));
+        }
+
+        $realTrips = $tripQuery->orderBy('trip_date')->orderBy('departure_time')->get();
+        $realCount = $realTrips->count();
+
+        $unassignedTrips = $realTrips->filter(fn (TripSchedule $trip): bool =>
+            in_array($trip->status, ['Scheduled', 'Ready'], true)
+            && ! $trip->hasDeparted()
+            && $trip->shuttleRoute?->status === 'Active'
+            && ! $trip->hasOperationalHistory()
+            && ! $trip->is_fully_assigned
+        )->values();
+
+        $eligibleDrivers = Driver::query()->with('authorizedBuses')
+            ->where('employment_status', 'Active')->orderBy('driver_name')->get();
+        $openJobBusNos = \App\Models\Maintenance\JobOrder::query()->blocksDispatch()
+            ->pluck('bus_no')->map(fn ($number) => strtoupper(trim((string) $number)));
+        $availableBuses = Bus::query()->with('operationClients')->where('status', 'Active')
+            ->where('fleet_purpose', 'Regular')->get()
+            ->reject(fn (Bus $bus) => $openJobBusNos->contains(strtoupper(trim((string) $bus->bus_no))))
+            ->sortBy('bus_no', SORT_NATURAL)->values();
+
+        // Conflict detection: 15-minute headway rule on same route & resource deficit
+        $conflicts = collect();
+        $groupedByRouteDate = $realTrips->groupBy(fn ($t) => ($t->shuttle_route_id ?? '0') . '_' . $t->trip_date?->toDateString());
+        foreach ($groupedByRouteDate as $group) {
+            $sorted = $group->sortBy('departure_time')->values();
+            for ($i = 0; $i < $sorted->count() - 1; $i++) {
+                $curr = $sorted[$i];
+                $next = $sorted[$i + 1];
+                if ($curr->departure_time && $next->departure_time) {
+                    $currTime = Carbon::parse($curr->departure_time);
+                    $nextTime = Carbon::parse($next->departure_time);
+                    $diffMins = abs($currTime->diffInMinutes($nextTime));
+                    if ($diffMins < 15) {
+                        $conflicts->push((object) [
+                            'title' => 'Corridor Headway Spacing Violation',
+                            'severity' => 'High',
+                            'affected' => sprintf('%s vs %s', $curr->trip_code, $next->trip_code),
+                            'description' => sprintf('Trips on route %s depart only %d mins apart (< 15 min minimum spacing standard).', $curr->route_code_snapshot ?? 'Route', $diffMins),
+                            'mitigation' => sprintf('Stagger %s departure by +%d minutes to maintain balanced passenger load.', $next->trip_code, 15 - $diffMins),
+                        ]);
+                    }
+                }
+            }
+        }
+
+        $resourceDeficit = max(0, $unassignedTrips->count() - min($eligibleDrivers->count(), $availableBuses->count()));
+        if ($resourceDeficit > 0) {
+            $conflicts->push((object) [
+                'title' => 'Resource Availability Deficit',
+                'severity' => 'Critical',
+                'affected' => sprintf('%d Scheduled Trip(s)', $resourceDeficit),
+                'description' => sprintf('Unassigned scheduled trips (%d) exceed available active drivers (%d) or buses (%d).', $unassignedTrips->count(), $eligibleDrivers->count(), $availableBuses->count()),
+                'mitigation' => 'Deploy standby drivers or clear pending PMS inspections to release additional fleet units.',
+            ]);
+        }
+
+        // Read-only recommendations; never synthesize missing operational records.
+        $existingAssignments = TripAssignment::query()->with('tripSchedule')
+            ->whereHas('tripSchedule', fn ($query) => $query
+                ->whereBetween('trip_date', [$start->copy()->subDay()->toDateString(), $end->copy()->addDay()->toDateString()])
+                ->whereNotIn('status', ['Cancelled', 'Completed']))
+            ->get();
+
+        $proposed = collect();
+        $scheduleRecommendations = $unassignedTrips->flatMap(function (TripSchedule $trip) use ($availableBuses, $eligibleDrivers, $existingAssignments, $proposed, $selectedBus) {
+            $remaining = max(0, (int) ($trip->required_buses ?? 1) - $trip->assigned_buses_count);
+            $startTime = $trip->departureDateTime();
+            $endTime = $trip->estimatedArrivalDateTime();
+            $busy = $existingAssignments->filter(fn (TripAssignment $assignment) =>
+                $assignment->tripSchedule && ($assignment->trip_schedule_id === $trip->id
+                    || ($startTime->lt($assignment->tripSchedule->estimatedArrivalDateTime())
+                        && $endTime->gt($assignment->tripSchedule->departureDateTime())))
+            );
+            $rows = collect();
+            for ($slot = 0; $slot < $remaining; $slot++) {
+                $bus = null;
+                $driver = null;
+                $client = mb_strtolower(trim((string) $trip->client_name));
+                $overlappingProposals = $proposed->filter(fn ($pair) =>
+                    $startTime->lt($pair['end']) && $endTime->gt($pair['start']));
+                foreach ($availableBuses as $candidateBus) {
+                    if ($selectedBus !== '' && $selectedBus !== 'ALL' && strtoupper(trim($candidateBus->bus_no)) !== $selectedBus) continue;
+                    $clients = $candidateBus->operationClients->pluck('name')->map(fn ($name) => mb_strtolower(trim($name)));
+                    if (($client === '' ? $clients->isNotEmpty() : ! $clients->contains($client))
+                        || $busy->contains(fn ($assignment) => (int) $assignment->bus_id === (int) $candidateBus->id)
+                        || $overlappingProposals->contains('bus_id', $candidateBus->id)) continue;
+                    $candidateDriver = $eligibleDrivers->first(fn (Driver $candidate) =>
+                        $candidate->authorizedBuses->contains('id', $candidateBus->id)
+                        && (! $candidate->license_expiration || $candidate->license_expiration->toDateString() >= $trip->trip_date->toDateString())
+                        && ! $busy->contains(fn ($assignment) => (string) $assignment->driver_id === (string) $candidate->driver_id || (int) $assignment->driver_master_id === (int) $candidate->id)
+                        && ! $overlappingProposals->contains('driver_id', $candidate->driver_id));
+                    if ($candidateDriver) {
+                        $bus = $candidateBus;
+                        $driver = $candidateDriver;
+                        $proposed->push(['bus_id' => $bus->id, 'driver_id' => $driver->driver_id, 'start' => $startTime, 'end' => $endTime]);
+                        break;
+                    }
+                }
+                $assignedBus = $bus?->bus_no ?? 'Needs selection';
+                $assignedDriver = $driver?->driver_name ?? 'Needs selection';
+            $duration = (int) ($trip->planned_duration_minutes ?: 0);
+            $depTime = $trip->departure_time ? Carbon::parse($trip->departure_time) : null;
+
+            $rows->push((object) [
+                'trip_code' => $trip->trip_code,
+                'route_code' => $trip->route_code_snapshot ?: ($trip->shuttleRoute?->route_code ?? 'Route'),
+                'route_name' => $trip->route_name_snapshot ?: ($trip->shuttleRoute?->route_name ?? 'Not recorded'),
+                'shift' => $trip->shift ?: 'Not recorded',
+                'trip_date' => $trip->trip_date?->format('M d, Y') ?? 'Not recorded',
+                'suggested_departure' => $depTime?->format('h:i A') ?? 'Not recorded',
+                'estimated_arrival' => $depTime && $duration > 0 ? $depTime->copy()->addMinutes($duration)->format('h:i A') : 'Not calculated',
+                'historical_duration' => $duration > 0 ? $duration.' planned mins' : 'Not recorded',
+                'recommended_bus' => $assignedBus,
+                'recommended_driver' => $assignedDriver,
+                'headway_gap' => 'Needs review',
+                'reason' => $bus && $driver ? 'Compatible regular pair; Operations approval required.' : 'No compatible regular pair found; review availability or Reserve options.',
+                'status' => $bus && $driver ? 'Pending Approval' : 'No compatible pair',
+            ]);
+            }
+            return $rows;
+        });
+
+        $driverRecommendations = $eligibleDrivers->take(8)->map(function (Driver $driver, int $index): object {
+            return (object) [
+                'driver_name' => $driver->driver_name,
+                'shift' => $driver->shift ?: 'Morning Shift',
+                'attendance_status' => 'After trip',
+                'bus_authorization' => $driver->authorizedBuses->pluck('bus_no')->implode(', ') ?: 'No authorized buses',
+                'duty_hours' => 'Not measured',
+                'eligibility' => 'Requires review',
+                'reason' => 'Active driver; confirm availability, bus authorization, and assignment conflicts.',
+            ];
+        });
+
+        $busRecommendations = $availableBuses->take(8)->map(function (Bus $bus): object {
+            return (object) [
+                'bus_no' => $bus->bus_no,
+                'plate_no' => $bus->plate_no ?: 'Not recorded',
+                'status' => $bus->status ?: 'Active',
+                'pms_headroom' => 'No open JO recorded',
+                'capacity' => (int) $bus->capacity,
+                'fleet_purpose' => $bus->fleet_purpose,
+                'eligibility' => 'Requires review',
+                'reason' => 'Active status and no open Job Order recorded; verify PMS and pre-trip checklist.',
+            ];
+        });
+
+        // Group by actual departure clock time; Operations does not use shifts.
+        $departureSlots = [
+            '00:00–05:59' => [0, 6],
+            '06:00–11:59' => [6, 12],
+            '12:00–17:59' => [12, 18],
+            '18:00–23:59' => [18, 24],
+        ];
+        $departureHour = static function (TripSchedule $trip): ?int {
+            $value = trim((string) $trip->departure_time);
+            if (! preg_match('/^(\\d{1,2}):[0-5]\\d/', $value, $match)) {
+                return null;
+            }
+            $hour = (int) $match[1];
+
+            return $hour >= 0 && $hour <= 23 ? $hour : null;
+        };
+        $departureCounts = collect($departureSlots)->map(
+            fn (array $range) => $realTrips->filter(function (TripSchedule $trip) use ($departureHour, $range): bool {
+                $hour = $departureHour($trip);
+
+                return $hour !== null && $hour >= $range[0] && $hour < $range[1];
+            })->count()
+        )->values()->all();
+        $unassignedDepartureCounts = collect($departureSlots)->map(
+            fn (array $range) => $unassignedTrips->filter(function (TripSchedule $trip) use ($departureHour, $range): bool {
+                $hour = $departureHour($trip);
+
+                return $hour !== null && $hour >= $range[0] && $hour < $range[1];
+            })->count()
+        )->values()->all();
+
+        return (object) [
+            'is_demo' => false,
+            'real_count' => $realCount,
+            'trips_needing_assignment' => $unassignedTrips->count(),
+            'eligible_drivers_count' => $eligibleDrivers->count(),
+            'available_buses_count' => $availableBuses->count(),
+            'conflicts_count' => $conflicts->count(),
+            'total_scheduled_trips' => $realCount,
+            'assigned_trips_count' => $realTrips->filter(fn (TripSchedule $trip) => $trip->is_fully_assigned)->count(),
+            'schedule_recommendations' => $scheduleRecommendations,
+            'driver_recommendations' => $driverRecommendations,
+            'bus_recommendations' => $busRecommendations,
+            'conflicts' => $conflicts,
+            'shift_distribution' => (object) [
+                'labels' => array_keys($departureSlots),
+                'scheduled' => $departureCounts,
+                'recommended' => $unassignedDepartureCounts,
+            ],
+            'readiness_distribution' => collect([
+                (object) ['label' => 'Active Bus Candidates', 'count' => $availableBuses->count(), 'color' => '#16a34a'],
+                (object) ['label' => 'Unassigned Trips', 'count' => $unassignedTrips->count(), 'color' => '#2563eb'],
+                (object) ['label' => 'Headway / Overlap Review', 'count' => $conflicts->count(), 'color' => '#ea580c'],
+                (object) ['label' => 'Buses with Open JO', 'count' => $openJobBusNos->unique()->count(), 'color' => '#dc2626'],
+            ]),
+        ];
+    }
+
+    /**
+     * Provide realistic demonstration dataset for Objective 6.4.1 Operations Prescriptive Analytics.
+     */
+    private function getDemoOperationsPrescriptiveData(string $period, string $selectedBus, int $realCount): object
+    {
+        $recommendations = collect([
+            (object) [
+                'trip_code' => 'T-2026-0101',
+                'route_code' => 'R-NORTH-01',
+                'route_name' => 'North Terminal - Industrial Park',
+                'shift' => 'Morning',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '06:30 AM',
+                'estimated_arrival' => '07:15 AM',
+                'historical_duration' => '45 mins',
+                'recommended_bus' => 'GCT-101',
+                'recommended_driver' => 'Juan Dela Cruz',
+                'headway_gap' => '20m after preceding trip',
+                'reason' => 'Morning worker surge; staggered 20 mins after T-0100 to prevent passenger platform overcrowding.',
+                'status' => 'Recommended',
+            ],
+            (object) [
+                'trip_code' => 'T-2026-0102',
+                'route_code' => 'R-SOUTH-02',
+                'route_name' => 'South Hub - Commercial Arcade',
+                'shift' => 'Morning',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '07:00 AM',
+                'estimated_arrival' => '07:40 AM',
+                'historical_duration' => '40 mins',
+                'recommended_bus' => 'GCT-104',
+                'recommended_driver' => 'Dennis Alforque',
+                'headway_gap' => '15m minimum standard met',
+                'reason' => 'Regular corridor rotation; Driver Alforque attendance logged at 06:15 AM with clean rest interval.',
+                'status' => 'Recommended',
+            ],
+            (object) [
+                'trip_code' => 'T-2026-0103',
+                'route_code' => 'R-EXPR-03',
+                'route_name' => 'Ayala Center - IT Techno Park',
+                'shift' => 'Morning',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '07:30 AM',
+                'estimated_arrival' => '08:20 AM',
+                'historical_duration' => '50 mins',
+                'recommended_bus' => 'GCT-107',
+                'recommended_driver' => 'Rodel Penaso',
+                'headway_gap' => '15m headway spacing',
+                'reason' => 'Peak IT corridor rush; GCT-107 has 4,200 km PMS headroom and highest passenger cabin capacity (54 seats).',
+                'status' => 'Recommended',
+            ],
+            (object) [
+                'trip_code' => 'T-2026-0104',
+                'route_code' => 'R-LOOP-04',
+                'route_name' => 'Cebu City Loop Shuttle',
+                'shift' => 'Afternoon',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '01:15 PM',
+                'estimated_arrival' => '02:05 PM',
+                'historical_duration' => '50 mins',
+                'recommended_bus' => 'GCT-102',
+                'recommended_driver' => 'Roy Cantuangco',
+                'headway_gap' => '18m headway spacing',
+                'reason' => 'Mid-day student/shopper circulation; Driver Cantuangco afternoon shift verified.',
+                'status' => 'Recommended',
+            ],
+            (object) [
+                'trip_code' => 'T-2026-0105',
+                'route_code' => 'R-NORTH-01',
+                'route_name' => 'North Terminal - Industrial Park',
+                'shift' => 'Afternoon',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '04:45 PM',
+                'estimated_arrival' => '05:35 PM',
+                'historical_duration' => '50 mins',
+                'recommended_bus' => 'GCT-105',
+                'recommended_driver' => 'Allan Tingson',
+                'headway_gap' => '15m minimum standard met',
+                'reason' => 'Evening factory shift change; departure timed 15 mins before industrial shift bell to stage empty bus.',
+                'status' => 'Recommended',
+            ],
+            (object) [
+                'trip_code' => 'T-2026-0106',
+                'route_code' => 'R-EXPR-03',
+                'route_name' => 'Ayala Center - IT Techno Park',
+                'shift' => 'Evening',
+                'trip_date' => now()->format('M d, Y'),
+                'suggested_departure' => '06:00 PM',
+                'estimated_arrival' => '06:55 PM',
+                'historical_duration' => '55 mins',
+                'recommended_bus' => 'GCT-109',
+                'recommended_driver' => 'Efren Bautista',
+                'headway_gap' => '25m off-peak headway',
+                'reason' => 'Evening rush hour homeward bound; standby driver activated with 6.0 hours accumulated rest.',
+                'status' => 'Recommended',
+            ],
+        ]);
+
+        $driverRecs = collect([
+            (object) ['driver_name' => 'Juan Dela Cruz', 'shift' => 'Morning Shift', 'attendance_status' => 'Present', 'bus_authorization' => 'Aircon & Regular Bus', 'duty_hours' => '3.5 / 8.0 hrs', 'eligibility' => 'Eligible - Optimal Fit', 'reason' => 'Clocked in 06:00 AM; zero violations in past 30 days.'],
+            (object) ['driver_name' => 'Dennis Alforque', 'shift' => 'Morning Shift', 'attendance_status' => 'Present', 'bus_authorization' => 'All Fleet Categories', 'duty_hours' => '4.0 / 8.0 hrs', 'eligibility' => 'Eligible - Optimal Fit', 'reason' => 'Cleared for R-SOUTH corridor; rest compliance verified.'],
+            (object) ['driver_name' => 'Rodel Penaso', 'shift' => 'Morning Shift', 'attendance_status' => 'Present', 'bus_authorization' => 'High-Capacity Aircon', 'duty_hours' => '3.0 / 8.0 hrs', 'eligibility' => 'Eligible - Optimal Fit', 'reason' => 'Senior route master; excellent on-time dispatch rating (98.2%).'],
+            (object) ['driver_name' => 'Roy Cantuangco', 'shift' => 'Afternoon Shift', 'attendance_status' => 'On Duty', 'bus_authorization' => 'Regular & City Loop', 'duty_hours' => '2.5 / 8.0 hrs', 'eligibility' => 'Eligible - Optimal Fit', 'reason' => 'Assigned afternoon block; rested 14 hours since previous shift.'],
+            (object) ['driver_name' => 'Allan Tingson', 'shift' => 'Afternoon Shift', 'attendance_status' => 'Present', 'bus_authorization' => 'All Fleet Categories', 'duty_hours' => '2.0 / 8.0 hrs', 'eligibility' => 'Eligible - Optimal Fit', 'reason' => 'Available for industrial corridor transit.'],
+            (object) ['driver_name' => 'Efren Bautista', 'shift' => 'Evening Shift', 'attendance_status' => 'On Duty', 'bus_authorization' => 'Express Shuttles', 'duty_hours' => '1.5 / 8.0 hrs', 'eligibility' => 'Eligible - Standby Pool', 'reason' => 'Primary backup driver designated for evening overload.'],
+        ]);
+
+        $busRecs = collect([
+            (object) ['bus_no' => 'GCT-101', 'plate_no' => 'NBC-1010', 'status' => 'Active', 'pms_headroom' => '4,850 km to PMS', 'capacity' => 50, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'Mechanical audit passed; tires and brake pads at 92% life.'],
+            (object) ['bus_no' => 'GCT-102', 'plate_no' => 'NBC-1020', 'status' => 'Active', 'pms_headroom' => '3,200 km to PMS', 'capacity' => 50, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'Pre-trip air compressor and cooling test normal.'],
+            (object) ['bus_no' => 'GCT-104', 'plate_no' => 'NBC-1040', 'status' => 'Active', 'pms_headroom' => '6,100 km to PMS', 'capacity' => 50, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'Fresh PMS oil change completed 48 hours ago.'],
+            (object) ['bus_no' => 'GCT-105', 'plate_no' => 'NBC-1050', 'status' => 'Active', 'pms_headroom' => '2,800 km to PMS', 'capacity' => 52, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'High-capacity unit suited for industrial shift rotation.'],
+            (object) ['bus_no' => 'GCT-107', 'plate_no' => 'NBC-1070', 'status' => 'Active', 'pms_headroom' => '4,200 km to PMS', 'capacity' => 54, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'Equipped with dual AC compressors for peak daylight runs.'],
+            (object) ['bus_no' => 'GCT-109', 'plate_no' => 'NBC-1090', 'status' => 'Active', 'pms_headroom' => '5,400 km to PMS', 'capacity' => 50, 'eligibility' => 'Cleared for Dispatch', 'reason' => 'Standby reserve unit staged at central depot.'],
+        ]);
+
+        $conflicts = collect([
+            (object) [
+                'title' => 'Corridor Headway Spacing Warning',
+                'severity' => 'Medium',
+                'affected' => 'T-2026-0103 vs Unscheduled Extra',
+                'description' => 'Unscheduled chartered shuttle proposed departure at 07:38 AM violates 15-minute minimum headway with T-0103 on Route 3.',
+                'mitigation' => 'Hold chartered shuttle release until 07:50 AM to maintain clear lane transit and avoid bunching.',
+            ],
+            (object) [
+                'title' => 'Driver Shift Duty Boundary',
+                'severity' => 'Warning',
+                'affected' => 'Juan Dela Cruz (Morning Shift)',
+                'description' => 'Continuous dispatch will hit the 8-hour maximum driving limit by 02:00 PM.',
+                'mitigation' => 'Schedule mandatory relief handover to Roy Cantuangco at South Hub terminal by 01:15 PM.',
+            ],
+        ]);
+
+        return (object) [
+            'is_demo' => true,
+            'real_count' => $realCount,
+            'trips_needing_assignment' => 6,
+            'eligible_drivers_count' => 11,
+            'available_buses_count' => 9,
+            'conflicts_count' => 2,
+            'total_scheduled_trips' => 18,
+            'assigned_trips_count' => 12,
+            'schedule_recommendations' => $recommendations,
+            'driver_recommendations' => $driverRecs,
+            'bus_recommendations' => $busRecs,
+            'conflicts' => $conflicts,
+            'shift_distribution' => (object) [
+                'labels' => ['Morning', 'Afternoon', 'Evening'],
+                'scheduled' => [8, 6, 4],
+                'recommended' => [3, 2, 1],
+            ],
+            'readiness_distribution' => collect([
+                (object) ['label' => 'Ready for Dispatch', 'count' => 9, 'color' => '#16a34a'],
+                (object) ['label' => 'Pending Driver Assignment', 'count' => 6, 'color' => '#2563eb'],
+                (object) ['label' => 'Headway / Overlap Review', 'count' => 2, 'color' => '#ea580c'],
+                (object) ['label' => 'Under Maintenance', 'count' => 3, 'color' => '#dc2626'],
+            ]),
+        ];
+    }
+
+    /**
+     * Build Thesis Objective 6.4.2 Restocking Prescriptive Recommendations.
+     */
+    private function buildRestockingPrescriptiveData(Request $request, Collection $inventoryItems): object
+    {
+        $period = (string) $request->input('period', 'this-month');
+        // Explicit, read-only sample preview. Never activate by missing-data fallback.
+        $demoMode = app()->environment('local', 'testing') && $request->boolean('preview', false);
+
+        $totalItems = $inventoryItems->count();
+        $thresholdCalculator = app(\App\Services\Warehouse\InventoryThresholdCalculator::class);
+        $thresholds = $inventoryItems->mapWithKeys(fn (InventoryItem $item) => [
+            $item->getKey() => $thresholdCalculator->effectiveReorderPoint($item),
+        ]);
+        $needsReorder = fn (InventoryItem $item): bool =>
+            ($thresholds->get($item->getKey()) !== null)
+            && $item->on_hand <= $thresholds->get($item->getKey());
+        $lowStockItems = $inventoryItems->filter(fn (InventoryItem $item) => $item->on_hand > 0 && $needsReorder($item))->values();
+        $outOfStockItems = $inventoryItems->filter(fn (InventoryItem $item) => $item->on_hand <= 0)->values();
+        $attentionItems = $inventoryItems->filter($needsReorder)->values();
+
+        // Check if demo simulation should be active
+        $isDemo = $demoMode;
+        if ($isDemo) {
+            return $this->getDemoRestockingPrescriptiveData($period, $totalItems);
+        }
+
+        // Reservations reduce free stock but do not deduct physical inventory.
+        $reservedByItem = DB::table('job_order_part_reservations')
+            ->select('inventory_item_id', DB::raw('SUM(quantity) as reserved'))
+            ->groupBy('inventory_item_id')
+            ->pluck('reserved', 'inventory_item_id');
+
+        // Only explicitly coded, unreceived PO lines can be credited to an item.
+        // Description-only lines are deliberately not matched by fuzzy names.
+        $incomingByCode = collect();
+        $openOrders = \App\Models\Purchase\PurchaseOrder::query()
+            ->whereIn('status', ['Ordered', 'For Delivery', 'For Pick-up'])
+            ->whereNull('inventory_posted_at')
+            ->get(['items', 'received_quantities']);
+        foreach ($openOrders as $order) {
+            foreach (($order->items ?? []) as $index => $line) {
+                $code = strtoupper(trim((string) ($line['inventory_item_code'] ?? $line['item_code'] ?? '')));
+                if ($code === '') continue;
+                $remaining = max(0, (int) ($line['quantity'] ?? 0) - (int) ($order->received_quantities[$index] ?? 0));
+                $incomingByCode->put($code, (int) $incomingByCode->get($code, 0) + $remaining);
+            }
+        }
+
+        // Build live recommendation rows
+        $restockItems = $attentionItems->map(function (InventoryItem $item) use ($thresholds, $thresholdCalculator, $reservedByItem, $incomingByCode): object {
+            $onHand = (int) ($item->on_hand ?? $item->quantity_available ?? 0);
+            $reorderLevel = (int) ($thresholds->get($item->getKey()) ?? 0);
+            $usage = $thresholdCalculator->calculate($item);
+            $reserved = max(0, (int) $reservedByItem->get($item->getKey(), 0));
+            $freeStock = max(0, $onHand - $reserved);
+            $incoming = max(0, (int) $incomingByCode->get(strtoupper(trim((string) $item->item_code)), 0));
+            // Conservative advisory estimate: unreceived, explicitly coded PO stock
+            // reduces the gap. No PR/PO is created or approved here.
+            $suggestedQty = max(0, $reorderLevel - $freeStock - $incoming);
+
+            $priority = match (true) {
+                $onHand <= 0 => 'Critical',
+                $onHand > 0 && $reorderLevel > 0 && $onHand <= ($reorderLevel / 2) => 'High',
+                $onHand <= $reorderLevel => 'Medium',
+                default => 'Normal',
+            };
+
+            $priorityBadge = match ($priority) {
+                'Critical' => 'danger',
+                'High' => 'warning',
+                'Medium' => 'info',
+                default => 'neutral',
+            };
+
+            $action = match ($priority) {
+                'Critical' => sprintf('Review %s: no on-hand stock is recorded. Confirm demand and incoming supply before a PR.', $item->parts_name),
+                'High', 'Medium' => sprintf('Review %d %s after reservations and coded open-PO supply; confirm uncoded PO lines before a PR.', $suggestedQty, $item->unit_of_measurement ?: 'units'),
+                default => 'Review current stock and the configured reorder threshold.',
+            };
+
+            return (object) [
+                'part_code' => $item->item_code,
+                'part_name' => $item->parts_name ?: $item->item_name,
+                'category' => $item->category ?: 'General Spares',
+                'available_stock' => $freeStock,
+                'reserved_stock' => $reserved,
+                'monthly_demand' => $usage['status'] === 'calculated' ? $usage['average_monthly_usage'] : null,
+                'incoming_supply' => $incoming,
+                'reorder_level' => $reorderLevel,
+                'reorder_point' => $reorderLevel,
+                'suggested_qty' => $suggestedQty,
+                'priority' => $priority,
+                'priority_badge' => $priorityBadge,
+                'suggested_action' => $action,
+                'shortage_risk' => $onHand <= 0 ? 'Out of stock' : 'At or below reorder point',
+                'lead_time' => null,
+            ];
+        });
+
+        $totalSuggestedQty = $restockItems->sum('suggested_qty');
+
+        $byCategory = $restockItems->groupBy('category')->map(function (Collection $rows, string $cat): object {
+            return (object) [
+                'category' => $cat,
+                'quantity' => $rows->sum('suggested_qty'),
+                'color' => '#2563eb',
+            ];
+        })->values();
+
+        $criticalCount = $restockItems->where('priority', 'Critical')->count();
+        $highCount = $restockItems->where('priority', 'High')->count();
+        $mediumCount = $restockItems->where('priority', 'Medium')->count();
+        $normalCount = max(0, $totalItems - $criticalCount - $highCount - $mediumCount);
+
+        return (object) [
+            'is_demo' => false,
+            'real_count' => $totalItems,
+            'inventory_items_count' => $totalItems,
+            'low_stock_count' => $lowStockItems->count(),
+            'out_of_stock_count' => $outOfStockItems->count(),
+            'recommended_restock_qty' => $totalSuggestedQty,
+            'restock_items' => $restockItems,
+            'category_replenishment' => $byCategory,
+            'stock_coverage' => (object) [
+                'labels' => $restockItems->take(5)->pluck('part_name')->toArray(),
+                'on_hand' => $restockItems->take(5)->pluck('available_stock')->toArray(),
+                'reorder_point' => $restockItems->take(5)->pluck('reorder_point')->toArray(),
+                'suggested_restock' => $restockItems->take(5)->pluck('suggested_qty')->toArray(),
+            ],
+            'priority_distribution' => collect([
+                (object) ['label' => 'Critical (0 Stock)', 'count' => $criticalCount, 'color' => '#dc2626'],
+                (object) ['label' => 'High (≤ Half Reorder Point)', 'count' => $highCount, 'color' => '#ea580c'],
+                (object) ['label' => 'Medium (Reorder Point)', 'count' => $mediumCount, 'color' => '#eab308'],
+                (object) ['label' => 'Normal (Adequate Stock)', 'count' => $normalCount, 'color' => '#16a34a'],
+            ]),
+            'key_recommendations' => $restockItems->sortByDesc('suggested_qty')->take(4)->map(fn ($row) => (object) [
+                'title' => $row->part_name.' stock review',
+                'severity' => $row->priority,
+                'summary' => sprintf('%s: %d available, reorder point %d. Advisory replenishment is %d units after coded incoming stock; verify uncoded orders before a PR.', $row->part_code, $row->available_stock, $row->reorder_level, $row->suggested_qty),
+                'action_label' => 'Review inventory',
+                'badge' => $row->priority_badge,
+            ])->values(),
+            'timeline_plan' => $this->getPrescriptiveTimelinePlan(),
+        ];
+    }
+
+    /**
+     * Provide realistic demonstration dataset for Objective 6.4.2 Restocking Prescriptive Analytics.
+     */
+    private function getDemoRestockingPrescriptiveData(string $period, int $realCount): object
+    {
+        $items = collect([
+            (object) [
+                'part_code' => 'BRK-PAD-01',
+                'part_name' => 'Heavy Duty Brake Pad Set',
+                'category' => 'Brakes & Friction',
+                'available_stock' => 0,
+                'monthly_demand' => 24,
+                'incoming_supply' => 0,
+                'suggested_qty' => 25,
+                'priority' => 'Critical',
+                'priority_badge' => 'danger',
+                'suggested_action' => 'Immediate PR: 0 stock on-hand poses grounding risk for 4 upcoming PMS brake overhauls.',
+                'shortage_risk' => 'Stockout Active (100%)',
+                'lead_time' => '24 Hours',
+            ],
+            (object) [
+                'part_code' => 'FLT-OIL-04',
+                'part_name' => 'Diesel Engine Oil Filter',
+                'category' => 'Filters',
+                'available_stock' => 2,
+                'monthly_demand' => 30,
+                'incoming_supply' => 10,
+                'suggested_qty' => 20,
+                'priority' => 'High',
+                'priority_badge' => 'warning',
+                'suggested_action' => 'Prepare PR for 20 pcs; 10 pcs already in transit via PO-2026-0003.',
+                'shortage_risk' => 'High Risk (85%)',
+                'lead_time' => '24–48 Hours',
+            ],
+            (object) [
+                'part_code' => 'FLT-AIR-02',
+                'part_name' => 'Primary Air Induction Filter',
+                'category' => 'Filters',
+                'available_stock' => 3,
+                'monthly_demand' => 18,
+                'incoming_supply' => 0,
+                'suggested_qty' => 15,
+                'priority' => 'High',
+                'priority_badge' => 'warning',
+                'suggested_action' => 'Prepare PR for 15 pcs to prevent engine air starvation on dusty expressway corridors.',
+                'shortage_risk' => 'High Risk (75%)',
+                'lead_time' => '48 Hours',
+            ],
+            (object) [
+                'part_code' => 'LUB-SYN-15W',
+                'part_name' => 'Fully Synthetic 15W-40 Oil (20L Drum)',
+                'category' => 'Fluids & Lubricants',
+                'available_stock' => 4,
+                'monthly_demand' => 20,
+                'incoming_supply' => 5,
+                'suggested_qty' => 15,
+                'priority' => 'Medium',
+                'priority_badge' => 'info',
+                'suggested_action' => 'Replenish 15 drums; current buffer covers only 8 days of fleet PMS oil drains.',
+                'shortage_risk' => 'Moderate Risk (55%)',
+                'lead_time' => '2–3 Days',
+            ],
+            (object) [
+                'part_code' => 'ELC-ALT-BLT',
+                'part_name' => 'Heavy Duty Alternator V-Belt',
+                'category' => 'Electrical',
+                'available_stock' => 1,
+                'monthly_demand' => 8,
+                'incoming_supply' => 0,
+                'suggested_qty' => 10,
+                'priority' => 'High',
+                'priority_badge' => 'warning',
+                'suggested_action' => 'Prepare PR for 10 pcs; 3 active buses approaching belt replacement interval.',
+                'shortage_risk' => 'High Risk (80%)',
+                'lead_time' => '24 Hours',
+            ],
+            (object) [
+                'part_code' => 'LUB-BRK-DOT4',
+                'part_name' => 'DOT-4 Hydraulic Brake Fluid 1L',
+                'category' => 'Fluids & Lubricants',
+                'available_stock' => 5,
+                'monthly_demand' => 15,
+                'incoming_supply' => 0,
+                'suggested_qty' => 12,
+                'priority' => 'Medium',
+                'priority_badge' => 'info',
+                'suggested_action' => 'Batch reorder of 12 bottles to restore 30-day maintenance safety threshold.',
+                'shortage_risk' => 'Moderate Risk (45%)',
+                'lead_time' => '48 Hours',
+            ],
+            (object) [
+                'part_code' => 'COL-RAD-5050',
+                'part_name' => 'Coolant Long Life 50/50 Premix (4L)',
+                'category' => 'Cooling',
+                'available_stock' => 0,
+                'monthly_demand' => 16,
+                'incoming_supply' => 0,
+                'suggested_qty' => 20,
+                'priority' => 'Critical',
+                'priority_badge' => 'danger',
+                'suggested_action' => 'Immediate PR: 0 stock during radiator maintenance surge poses thermal risk.',
+                'shortage_risk' => 'Stockout Active (100%)',
+                'lead_time' => '24 Hours',
+            ],
+            (object) [
+                'part_code' => 'ELC-LGT-LED',
+                'part_name' => 'LED Exterior Headlight Assembly',
+                'category' => 'Electrical',
+                'available_stock' => 4,
+                'monthly_demand' => 6,
+                'incoming_supply' => 0,
+                'suggested_qty' => 6,
+                'priority' => 'Normal',
+                'priority_badge' => 'neutral',
+                'suggested_action' => 'Routine buffer replenishment; current stock satisfies minimum 14-day demand.',
+                'shortage_risk' => 'Low Risk (20%)',
+                'lead_time' => '3–5 Days',
+            ],
+        ]);
+
+        $categoryRep = collect([
+            (object) ['category' => 'Brakes & Friction', 'quantity' => 25, 'color' => '#dc2626'],
+            (object) ['category' => 'Filters', 'quantity' => 35, 'color' => '#2563eb'],
+            (object) ['category' => 'Fluids & Lubricants', 'quantity' => 27, 'color' => '#16a34a'],
+            (object) ['category' => 'Electrical', 'quantity' => 16, 'color' => '#9333ea'],
+            (object) ['category' => 'Cooling', 'quantity' => 20, 'color' => '#ea580c'],
+        ]);
+
+        return (object) [
+            'is_demo' => true,
+            'real_count' => $realCount,
+            'inventory_items_count' => 38,
+            'low_stock_count' => 6,
+            'out_of_stock_count' => 2,
+            'recommended_restock_qty' => 123,
+            'restock_items' => $items,
+            'category_replenishment' => $categoryRep,
+            'stock_coverage' => (object) [
+                'labels' => ['Brake Pads', 'Oil Filters', 'Air Filters', 'Synthetic Oil', 'Alt Belts'],
+                'on_hand' => [0, 2, 3, 4, 1],
+                'reorder_point' => [8, 10, 8, 10, 5],
+                'suggested_restock' => [25, 20, 15, 15, 10],
+            ],
+            'priority_distribution' => collect([
+                (object) ['label' => 'Critical (0 Stock)', 'count' => 2, 'color' => '#dc2626'],
+                (object) ['label' => 'High (≤ Half Reorder Point)', 'count' => 3, 'color' => '#ea580c'],
+                (object) ['label' => 'Medium (Reorder Point)', 'count' => 2, 'color' => '#eab308'],
+                (object) ['label' => 'Normal (Adequate Stock)', 'count' => 1, 'color' => '#16a34a'],
+            ]),
+            'key_recommendations' => $this->getPrescriptiveRestockPlaybooks(),
+            'timeline_plan' => $this->getPrescriptiveTimelinePlan(),
+        ];
+    }
+
+    private function getPrescriptiveRestockPlaybooks(): Collection
+    {
+        return collect([
+            (object) [
+                'title' => 'Urgent Brake System Restock',
+                'severity' => 'Critical',
+                'summary' => 'Issue electronic PR for 25 sets of Heavy Duty Brake Pads. Stock is depleted with 4 pending brake pad replacements scheduled in Maintenance.',
+                'action_label' => 'Review PR Draft',
+                'badge' => 'danger',
+            ],
+            (object) [
+                'title' => 'Consolidated PMS Filter Batch',
+                'severity' => 'High',
+                'summary' => 'Combine Diesel Oil and Air induction filters into single supplier order to reduce freight lead time from 48h to 24h.',
+                'action_label' => 'Batch Order',
+                'badge' => 'warning',
+            ],
+            (object) [
+                'title' => 'Bulk Fluid Buffer Recalibration',
+                'severity' => 'Medium',
+                'summary' => 'Increase 15W-40 Synthetic Oil reorder threshold by 15% due to 3 newly integrated long-distance shuttle routes.',
+                'action_label' => 'Adjust Buffer',
+                'badge' => 'info',
+            ],
+            (object) [
+                'title' => 'Pending PO-2026-0004 Expedited Receiving',
+                'severity' => 'Normal',
+                'summary' => 'Coordinate with Purchasing for expected delivery of 10 battery units tomorrow afternoon to clear Bay 3 work orders.',
+                'action_label' => 'Track PO',
+                'badge' => 'neutral',
+            ],
+        ]);
+    }
+
+    private function getPrescriptiveTimelinePlan(): Collection
+    {
+        return collect([
+            (object) ['step' => 'Step 1', 'title' => 'Warehouse Head Review & PR Creation', 'desc' => 'Validate recommended replenishment quantities against real job order reservations and generate electronic PR with digital signature.'],
+            (object) ['step' => 'Step 2', 'title' => 'Purchasing Supplier Canvas & Quotation', 'desc' => 'Purchasing staff requests and reviews quotations from accredited parts vendors; delivery timing depends on confirmed offers.'],
+            (object) ['step' => 'Step 3', 'title' => 'Purchase Order Issuance & Approval', 'desc' => 'Admin and Purchase Head approve Purchase Order and transmit PO reference to supplier.'],
+            (object) ['step' => 'Step 4', 'title' => 'Warehouse Receiving, QC & Stock Entry', 'desc' => 'Inspect delivered goods, verify against PO quantities, and record positive stock movement into active inventory.'],
+        ]);
     }
 
     private function buildAnalyticsAlert(

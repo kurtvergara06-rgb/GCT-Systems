@@ -39,18 +39,22 @@ class MaintenanceDashboardController extends Controller
         // 1. JOB ORDERS (Active, Breakdown, Overdue, Recent)
         // ---------------------------------------------------------------------
         $allJobOrders = JobOrder::query()
-            ->with(['maintenanceReferral.incident', 'incident'])
+            ->with(['maintenanceReferral.incident', 'incident', 'mechanicAssignments.mechanic'])
             ->latest('updated_at')
             ->get();
 
         $activeJobOrders = $allJobOrders->filter(function (JobOrder $jo) {
-            return in_array($jo->status, ['On Going', 'On Hold'], true);
+            return in_array($jo->status, ['On Going', 'On Hold'], true)
+                && ! in_array($jo->review_status, ['Rejected'], true);
         });
 
         $totalActiveJobOrders = $activeJobOrders->count();
         $ongoingCount = $activeJobOrders->where('status', 'On Going')->count();
         $onHoldCount = $activeJobOrders->where('status', 'On Hold')->count();
-        $completedCount = $allJobOrders->where('status', 'Completed')->count();
+        $completedCount = $allJobOrders
+            ->where('status', 'Completed')
+            ->where('review_status', 'Approved')
+            ->count();
 
         // Breakdown repairs: active JOs linked to a referral or breakdown incident
         $breakdownRepairs = $activeJobOrders->filter(function (JobOrder $jo) {
@@ -91,13 +95,10 @@ class MaintenanceDashboardController extends Controller
 
         foreach ($allPmsSchedules as $schedule) {
             $normalizedBusNo = strtoupper(trim($schedule->bus_no));
-            $gps = $gpsByBus->get($normalizedBusNo);
-
             $assessment = $this->pmsStatusService->assess(
                 $schedule,
-                $gps
+                $gpsByBus->get($normalizedBusNo)
             );
-
             $status = $assessment['status'];
 
             if ($status === 'Overdue') {
@@ -135,20 +136,46 @@ class MaintenanceDashboardController extends Controller
         // ---------------------------------------------------------------------
         // 3. WORKFORCE: MECHANIC ATTENDANCE & AVAILABILITY
         // ---------------------------------------------------------------------
-        $activeAssignedMechanics = $activeJobOrders
-            ->whereNotNull('assigned_mechanic')
-            ->filter(fn (JobOrder $jo) => trim((string)$jo->assigned_mechanic) !== '')
-            ->keyBy(fn (JobOrder $jo) => Str::lower(trim($jo->assigned_mechanic)));
+        // Match assigned mechanics by stable master ID. Legacy JOs without
+        // assignment rows retain their comma-separated name snapshots.
+        // A grouped name string is never a valid per-mechanic lookup key.
+        $assignmentsById = collect();
+        $legacyAssignmentsByName = collect();
+        $activeJobOrders->each(function (JobOrder $jobOrder) use (&$assignmentsById, &$legacyAssignmentsByName): void {
+            foreach ($jobOrder->mechanicAssignments as $assignment) {
+                if ($assignment->mechanic_id !== null) {
+                    $assignmentsById->put((int) $assignment->mechanic_id, $jobOrder);
+                }
+            }
+            if ($jobOrder->mechanicAssignments->isNotEmpty()) {
+                return;
+            }
+            foreach (preg_split('/\s*,\s*/u', (string) $jobOrder->assigned_mechanic) ?: [] as $name) {
+                $key = Str::lower(trim($name));
+                if ($key !== '') {
+                    $legacyAssignmentsByName->put($key, $jobOrder);
+                }
+            }
+        });
 
+        $businessDate = now(config('app.business_timezone', 'Asia/Manila'))->toDateString();
         $todayAttendance = MechanicAttendance::query()
-            ->whereDate('attendance_date', now(config('app.business_timezone', 'Asia/Manila'))->toDateString())
+            ->whereDate('attendance_date', $businessDate)
             ->latest('id')
             ->get()
-            ->unique('mechanic_id')
-            ->keyBy(fn (MechanicAttendance $att) => Str::lower(trim($att->mechanic_name)));
+            ->unique(fn (MechanicAttendance $attendance) => trim((string) $attendance->mechanic_id) !== ''
+                ? 'id:'.$attendance->mechanic_id
+                : 'name:'.Str::lower(trim($attendance->mechanic_name)));
+
+        $attendanceById = $todayAttendance
+            ->filter(fn (MechanicAttendance $attendance) => trim((string) $attendance->mechanic_id) !== '')
+            ->keyBy('mechanic_id');
+        $attendanceByLegacyName = $todayAttendance
+            ->filter(fn (MechanicAttendance $attendance) => trim((string) $attendance->mechanic_id) === '')
+            ->keyBy(fn (MechanicAttendance $attendance) => Str::lower(trim($attendance->mechanic_name)));
 
         $allMechanics = Mechanic::query()
-            ->where('employment_status', '!=', 'Inactive')
+            ->where('employment_status', 'Active')
             ->orderBy('mechanic_name')
             ->get();
 
@@ -158,42 +185,36 @@ class MaintenanceDashboardController extends Controller
 
         foreach ($allMechanics as $mechanic) {
             $nameKey = Str::lower(trim($mechanic->mechanic_name));
-            $attendance = $todayAttendance->get($nameKey);
-            $activeJob = $activeAssignedMechanics->get($nameKey);
+            $attendance = $attendanceById->get($mechanic->mechanic_id)
+                ?? $attendanceByLegacyName->get($nameKey);
+            $activeJob = $assignmentsById->get((int) $mechanic->id)
+                ?? $legacyAssignmentsByName->get($nameKey);
 
             $status = $attendance?->status ?? 'No Attendance';
             $isPresentOrLate = in_array($status, ['Present', 'Late', 'On Duty'], true);
+            $details = [
+                'mechanic' => $mechanic,
+                'name' => $mechanic->mechanic_name,
+                'mechanic_id' => $mechanic->mechanic_id,
+                'active_jo_no' => $activeJob?->job_order_no,
+                'bus_no' => $activeJob?->bus_no,
+                'shift' => $mechanic->shift ?? 'Day',
+            ];
 
-            if ($activeJob) {
-                $onDutyMechanicsList->push((object) [
-                    'mechanic' => $mechanic,
-                    'name' => $mechanic->mechanic_name,
-                    'mechanic_id' => $mechanic->mechanic_id,
-                    'status' => 'On Duty',
-                    'active_jo_no' => $activeJob->job_order_no,
-                    'bus_no' => $activeJob->bus_no,
-                    'shift' => $mechanic->shift ?? 'Day',
-                ]);
+            if ($activeJob && $activeJob->status === 'On Going' && $isPresentOrLate) {
+                $onDutyMechanicsList->push((object) array_merge($details, ['status' => 'On Duty']));
+            } elseif ($activeJob) {
+                // Reserved for work, or not verified Present; never offer an
+                // already-assigned mechanic as free for another JO.
+                $otherMechanicsList->push((object) array_merge($details, [
+                    'status' => $isPresentOrLate ? 'Assigned / On Hold' : $status,
+                ]));
             } elseif ($isPresentOrLate) {
-                $availableMechanicsList->push((object) [
-                    'mechanic' => $mechanic,
-                    'name' => $mechanic->mechanic_name,
-                    'mechanic_id' => $mechanic->mechanic_id,
+                $availableMechanicsList->push((object) array_merge($details, [
                     'status' => $status === 'Late' ? 'Late' : 'Available',
-                    'active_jo_no' => null,
-                    'bus_no' => null,
-                    'shift' => $mechanic->shift ?? 'Day',
-                ]);
+                ]));
             } else {
-                $otherMechanicsList->push((object) [
-                    'mechanic' => $mechanic,
-                    'name' => $mechanic->mechanic_name,
-                    'mechanic_id' => $mechanic->mechanic_id,
-                    'status' => $status,
-                    'active_jo_no' => null,
-                    'bus_no' => null,
-                    'shift' => $mechanic->shift ?? 'Day',
-                ]);
+                $otherMechanicsList->push((object) array_merge($details, ['status' => $status]));
             }
         }
 
@@ -205,81 +226,68 @@ class MaintenanceDashboardController extends Controller
         // ---------------------------------------------------------------------
         // 4. MAINTENANCE REFERRALS (Operation -> Maintenance)
         // ---------------------------------------------------------------------
-        $allReferrals = MaintenanceReferral::query()
+        // Count all referral statuses in SQL while loading only five recent details.
+        $referralCounts = MaintenanceReferral::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $referralPendingCount = (int) ($referralCounts['Pending'] ?? 0);
+        $referralApprovedCount = (int) ($referralCounts['Approved'] ?? 0);
+        $referralRejectedCount = (int) ($referralCounts['Rejected'] ?? 0);
+        $referralJobCreatedCount = (int) ($referralCounts['Job Order Created'] ?? 0);
+
+        $recentReferrals = MaintenanceReferral::query()
             ->with(['incident.bus', 'jobOrder'])
             ->latest('created_at')
+            ->limit(5)
             ->get();
-
-        $referralPendingCount = $allReferrals->where('status', 'Pending')->count();
-        $referralApprovedCount = $allReferrals->where('status', 'Approved')->count();
-        $referralRejectedCount = $allReferrals->where('status', 'Rejected')->count();
-        $referralJobCreatedCount = $allReferrals->where('status', 'Job Order Created')->count();
-
-        $recentReferrals = $allReferrals->take(5);
 
         // ---------------------------------------------------------------------
         // 5. PARTS & PURCHASE REQUESTS (Bottleneck Tracker)
         // ---------------------------------------------------------------------
-        $allPurchaseRequests = PurchaseRequest::query()->get();
+        // The dashboard only needs grouped counts, not every historical PR model.
+        $purchaseRequestCounts = PurchaseRequest::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
 
         $prPipeline = [
-            'Submitted' => $allPurchaseRequests->where('status', 'Submitted')->count(),
-            'Approved' => $allPurchaseRequests->where('status', 'Approved')->count(),
-            'For Purchase' => $allPurchaseRequests->where('status', 'For Purchase')->count(),
-            'Ordered' => $allPurchaseRequests->where('status', 'Ordered')->count(),
-            'In Transit' => $allPurchaseRequests->filter(fn ($pr) => in_array($pr->status, ['For Delivery', 'For Pick-up']))->count(),
-            'Delivered' => $allPurchaseRequests->filter(fn ($pr) => in_array($pr->status, ['Delivered', 'Picked Up']))->count(),
-            'Issued' => $allPurchaseRequests->where('status', 'Issued')->count(),
+            'Submitted' => (int) ($purchaseRequestCounts['Submitted'] ?? 0),
+            'Approved' => (int) ($purchaseRequestCounts['Approved'] ?? 0),
+            'For Purchase' => (int) ($purchaseRequestCounts['For Purchase'] ?? 0),
+            'Ordered' => (int) ($purchaseRequestCounts['Ordered'] ?? 0),
+            'In Transit' => (int) ($purchaseRequestCounts['For Delivery'] ?? 0) + (int) ($purchaseRequestCounts['For Pick-up'] ?? 0),
+            'Delivered' => (int) ($purchaseRequestCounts['Delivered'] ?? 0) + (int) ($purchaseRequestCounts['Picked Up'] ?? 0),
+            'Issued' => (int) ($purchaseRequestCounts['Issued'] ?? 0),
         ];
 
         // Blocked repairs: active job orders waiting for parts
-        $blockedJobOrders = $activeJobOrders->filter(function (JobOrder $jo) {
-            return !empty($jo->part_needed)
-                && in_array($jo->part_status, [
-                    'Requested',
-                    'Approved',
-                    'Ordered',
-                    'Waiting Approval',
-                    'Waiting Purchase',
-                    'Waiting Delivery',
-                    'Ready for Issue',
-                    'Delivered'
-                ], true);
+        $blockedJobOrders = $activeJobOrders->filter(function (JobOrder $jo): bool {
+            // Actual JO workflow: repairs are blocked while On Hold and
+            // required parts have not been fully issued. IR and PR statuses
+            // change independently and must not be inferred from old labels.
+            return $jo->status === 'On Hold'
+                && trim((string) $jo->part_needed) !== ''
+                && $jo->part_status !== 'Issued';
         })->take(5);
 
         // ---------------------------------------------------------------------
         // 6. FLEET READINESS
         // ---------------------------------------------------------------------
-        // Bus master status is the authoritative source of readiness. An active
-        // job order alone must not silently mark an otherwise Active bus as
-        // unavailable, and an Inactive bus must never count as operational.
-        //
-        // This query intentionally lives here rather than in the PMS section.
-        // PMS status now uses processed GPS records, while fleet readiness uses
-        // the Bus master record. Keeping the sources separate prevents one
-        // refactor from silently removing data required by the other.
-        $buses = Bus::query()->get();
+        // Fleet KPIs need status totals, not every Bus model.
+        $busStatusCounts = Bus::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+        $totalBuses = (int) $busStatusCounts->sum();
+        $activeBusesCount = (int) ($busStatusCounts['Active'] ?? 0);
+        $inactiveBusesCount = (int) ($busStatusCounts['Inactive'] ?? 0);
+        $underMaintenanceBusesCount = (int) ($busStatusCounts['Under Maintenance'] ?? 0);
 
-        $totalBuses = $buses->count();
-        $activeBusesCount = $buses->filter(
-            fn (Bus $bus) => strcasecmp(trim((string) $bus->status), 'Active') === 0
-        )->count();
-        $underMaintenanceBusesCount = $buses->filter(
-            fn (Bus $bus) => strcasecmp(trim((string) $bus->status), 'Under Maintenance') === 0
-        )->count();
-        $inactiveBusesCount = $buses->filter(
-            fn (Bus $bus) => strcasecmp(trim((string) $bus->status), 'Inactive') === 0
-        )->count();
-
-        // Keep this separately for repair-bay workload context. It is not used
-        // to calculate fleet readiness because JO assignment and bus readiness
-        // are different operational concepts.
-        $busesInRepairBay = $activeJobOrders
-            ->pluck('bus_no')
-            ->filter()
-            ->map(fn ($busNo) => strtoupper(trim((string) $busNo)))
-            ->unique()
-            ->count();
+        // A planned PMS may be approved but not physically started.
+        // Use the bus's Maintenance-controlled status as the source of truth.
+        $busesInRepairBay = $underMaintenanceBusesCount;
 
         $operationalRate = $totalBuses > 0
             ? round(($activeBusesCount / $totalBuses) * 100)
@@ -312,6 +320,63 @@ class MaintenanceDashboardController extends Controller
                 'has_data' => true,
             ];
         }
+
+        // The dashboard charts use the same saved JO and bus records as the KPIs.
+        // Only approved JOs with a recorded completion date enter the completed series.
+        $datedCompletions = $allJobOrders->filter(fn (JobOrder $jobOrder) =>
+            $jobOrder->status === 'Completed'
+            && $jobOrder->review_status === 'Approved'
+            && $jobOrder->completion_date !== null
+        );
+
+        $workloadTrend = function (string $grouping, int $buckets) use ($allJobOrders, $datedCompletions): array {
+            $points = [];
+            for ($offset = $buckets - 1; $offset >= 0; $offset--) {
+                $start = match ($grouping) {
+                    'weekly' => now()->startOfWeek()->subWeeks($offset),
+                    'monthly' => now()->startOfMonth()->subMonths($offset),
+                    default => now()->startOfDay()->subDays($offset),
+                };
+                $end = match ($grouping) {
+                    'weekly' => $start->copy()->endOfWeek(),
+                    'monthly' => $start->copy()->endOfMonth(),
+                    default => $start->copy()->endOfDay(),
+                };
+                $points[] = [
+                    'label' => match ($grouping) {
+                        'weekly' => 'Wk '.$start->format('W'),
+                        'monthly' => $start->format('M'),
+                        default => $start->format('D'),
+                    },
+                    'full_label' => match ($grouping) {
+                        'weekly' => $start->format('M j').' - '.$end->format('M j'),
+                        'monthly' => $start->format('M Y'),
+                        default => $start->format('M j, Y'),
+                    },
+                    'created' => $allJobOrders->filter(fn (JobOrder $jobOrder) =>
+                        $jobOrder->created_at?->betweenIncluded($start, $end) ?? false
+                    )->count(),
+                    'completed' => $datedCompletions->filter(fn (JobOrder $jobOrder) =>
+                        $jobOrder->completion_date->betweenIncluded($start, $end)
+                    )->count(),
+                ];
+            }
+
+            return $points;
+        };
+
+        $workloadDailyTrend = $workloadTrend('daily', 7);
+        $workloadWeeklyTrend = $workloadTrend('weekly', 6);
+        $workloadMonthlyTrend = $workloadTrend('monthly', 6);
+        $fleetHealthDistribution = [
+            'labels' => ['Active Ready Fleet', 'Under Maintenance', 'Inactive / Restricted'],
+            'values' => [$activeBusesCount, $underMaintenanceBusesCount, $inactiveBusesCount],
+            'colors' => ['#10b981', '#f59e0b', '#ef4444'],
+        ];
+        $totalWorkOrdersCount = $allJobOrders->count();
+        $overallCompletionRate = $totalWorkOrdersCount > 0
+            ? (int) round(($completedCount / $totalWorkOrdersCount) * 100)
+            : 0;
 
         return [
             // Top KPIs
@@ -355,13 +420,21 @@ class MaintenanceDashboardController extends Controller
             // Fleet Readiness
             'totalBuses' => $totalBuses,
             'activeBusesCount' => $activeBusesCount,
-            'underMaintenanceBusesCount' => $underMaintenanceBusesCount,
             'inactiveBusesCount' => $inactiveBusesCount,
+            'underMaintenanceBusesCount' => $underMaintenanceBusesCount,
             'busesInRepairBay' => $busesInRepairBay,
             'operationalRate' => $operationalRate,
 
             // Fuel
             'fuelSummary' => $fuelSummary,
+
+            // Recorded chart data
+            'workloadDailyTrend' => $workloadDailyTrend,
+            'workloadWeeklyTrend' => $workloadWeeklyTrend,
+            'workloadMonthlyTrend' => $workloadMonthlyTrend,
+            'fleetHealthDistribution' => $fleetHealthDistribution,
+            'totalWorkOrdersCount' => $totalWorkOrdersCount,
+            'overallCompletionRate' => $overallCompletionRate,
         ];
     }
 }

@@ -25,13 +25,17 @@ class MechanicAttendanceController extends Controller
         $user = $request->user();
         $module = $this->moduleFor($request);
 
+        abort_unless(in_array(strtolower(trim((string) $user?->department)), ['maintenance', 'admin'], true), 403);
         abort_unless(
             $user?->hasSystemPermission($module, 'view'),
             403,
             "Your role does not have permission to view {$module} records."
         );
 
-        $query = MechanicAttendance::query();
+        $showVoided = $request->query('records') === 'voided';
+        $query = $showVoided
+            ? MechanicAttendance::onlyTrashed()->with('voidedBy:id,name')
+            : MechanicAttendance::query();
 
         if ($request->filled('search')) {
             $search = trim($request->search);
@@ -72,12 +76,22 @@ class MechanicAttendanceController extends Controller
                 ->values();
 
             if ($names->isNotEmpty()) {
-                $activeJobsByMechanic = JobOrder::query()
+                $activeJobsByMechanic = JobOrder::query()->with('mechanicAssignments')
                     ->where('status', 'On Going')
-                    ->whereIn('assigned_mechanic', $names)
+                    ->where('review_status', 'Approved')
                     ->orderByDesc('id')
-                    ->get(['assigned_mechanic', 'job_order_no'])
-                    ->groupBy(fn ($job) => mb_strtolower(trim((string) $job->assigned_mechanic)));
+                    ->get()
+                    ->flatMap(function (JobOrder $jobOrder) use ($names) {
+                        $assignedNames = $jobOrder->mechanicAssignments->pluck('mechanic_name');
+                        if ($assignedNames->isEmpty()) {
+                            $assignedNames = collect(preg_split('/\s*,\s*/', (string) $jobOrder->assigned_mechanic) ?: []);
+                        }
+
+                        return $assignedNames->filter(fn ($name) => $names->contains($name))->map(fn ($name) => (object) [
+                            'mechanic_name' => $name,
+                            'job_order_no' => $jobOrder->job_order_no,
+                        ]);
+                    })->groupBy(fn ($job) => mb_strtolower(trim((string) $job->mechanic_name)));
             }
         }
 
@@ -90,11 +104,7 @@ class MechanicAttendanceController extends Controller
 
         // Preload active JO names for permission-aware Edit buttons.
         $mechanicNames = $mechanicAttendances->getCollection()->pluck('mechanic_name')->filter()->unique();
-        $busyMechanicNames = $mechanicNames->isEmpty() ? collect() : JobOrder::query()
-            ->where('status', 'On Going')
-            ->whereIn('assigned_mechanic', $mechanicNames)
-            ->pluck('assigned_mechanic')
-            ->map(fn ($name) => mb_strtolower(trim((string) $name)));
+        $busyMechanicNames = $activeJobsByMechanic->keys();
         $mechanicAttendances->getCollection()->each(function (MechanicAttendance $attendance) use ($busyMechanicNames): void {
             $attendance->has_active_job = $busyMechanicNames->contains(mb_strtolower(trim((string) $attendance->mechanic_name)));
         });
@@ -116,7 +126,8 @@ class MechanicAttendanceController extends Controller
             'late',
             'onDuty',
             'nextMechanicId',
-            'summaryDate'
+            'summaryDate',
+            'showVoided'
         ));
     }
 
@@ -159,9 +170,26 @@ class MechanicAttendanceController extends Controller
             'status' => 'required|string|in:Present,Late,Absent,On Leave,On Duty',
         ]);
 
-        $mechanic = Mechanic::query()
-            ->where('mechanic_name', $validated['mechanic_name'])
-            ->first();
+        // Prefer the stable master-list ID when supplied. A name-only request
+        // is accepted only when it uniquely identifies one mechanic.
+        $mechanicId = trim((string) $request->input('mechanic_id', ''));
+        $matches = Mechanic::query()
+            ->when(
+                $mechanicId !== '',
+                fn ($query) => $query->where('mechanic_id', $mechanicId),
+                fn ($query) => $query->whereRaw(
+                    'LOWER(TRIM(mechanic_name)) = ?',
+                    [mb_strtolower(trim((string) $validated['mechanic_name']))]
+                )
+            )
+            ->limit(2)
+            ->get();
+        if ($matches->count() > 1) {
+            throw ValidationException::withMessages([
+                'mechanic_name' => 'Multiple mechanics have this name. Select the mechanic using their unique ID.',
+            ]);
+        }
+        $mechanic = $matches->first();
 
         if (! $mechanic) {
             if ($request->ajax() || $request->expectsJson()) {
@@ -224,7 +252,8 @@ class MechanicAttendanceController extends Controller
     {
         $this->authorizeModuleAction($request, 'edit');
         $this->normalizeAttendanceTimes($request);
-        if (JobOrder::query()->where('assigned_mechanic', $mechanicAttendance->mechanic_name)->where('status', 'On Going')->exists()) {
+        if (JobOrder::query()->assignedToMechanic($mechanicAttendance->mechanic_name, $mechanicAttendance->mechanic_id)
+            ->where('status', 'On Going')->where('review_status', 'Approved')->exists()) {
             throw ValidationException::withMessages([
                 'attendance' => 'Attendance is locked while this employee has an active assignment. Update assignments through their owning module.',
             ]);
@@ -263,8 +292,9 @@ class MechanicAttendanceController extends Controller
         // Prevent an ongoing Maintenance Job Order from being made unavailable
         // or moved to a different attendance day.
         if (JobOrder::query()
-            ->where('assigned_mechanic', $mechanicAttendance->mechanic_name)
+            ->assignedToMechanic($mechanicAttendance->mechanic_name, $mechanicAttendance->mechanic_id)
             ->where('status', 'On Going')
+            ->where('review_status', 'Approved')
             ->exists()
             && ($mechanicAttendance->attendance_date?->toDateString() !== $validated['attendance_date']
                 || in_array($validated['status'], ['Absent', 'On Leave'], true))) {
@@ -298,26 +328,57 @@ class MechanicAttendanceController extends Controller
             ->with('success', 'Mechanic attendance record updated successfully.');
     }
 
+    /**
+     * Controlled Void Attendance action. Preserve the original attendance
+     * and its timestamps for audit, instead of permanently deleting it.
+     */
     public function destroy(Request $request, MechanicAttendance $mechanicAttendance): JsonResponse|RedirectResponse
     {
-        $this->authorizeModuleAction($request, 'edit');
-        $deleted = DB::transaction(function () use ($mechanicAttendance): bool {
-            // Use the master mechanic lock consistently with attendance updates.
-            Mechanic::query()->where('mechanic_id', $mechanicAttendance->mechanic_id)->lockForUpdate()->firstOrFail();
-            $locked = MechanicAttendance::query()->lockForUpdate()->findOrFail($mechanicAttendance->id);
+        // Mechanic Attendance belongs to Maintenance. Only its Head (or
+        // an Admin Head) may void a historical record; a generic edit grant
+        // and Operation department approvals are insufficient.
+        $department = strtolower(trim((string) $request->user()?->department));
+        $role = strtolower(trim((string) $request->user()?->role));
+        abort_unless(
+            in_array($department, ['maintenance', 'admin'], true) && $role === 'head',
+            403,
+            'Only the Maintenance Head or Admin Head can void mechanic attendance.'
+        );
+        $this->authorizeModuleAction($request, 'approve');
+
+        $validated = $request->validate([
+            'void_reason' => ['required', 'string', 'min:10', 'max:1000'],
+        ]);
+
+        $voided = DB::transaction(function () use ($mechanicAttendance, $validated, $request): bool {
+            // Serialize against attendance edits and batch writes.
+            Mechanic::query()
+                ->where('mechanic_id', $mechanicAttendance->mechanic_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $locked = MechanicAttendance::query()
+                ->lockForUpdate()
+                ->findOrFail($mechanicAttendance->id);
+
             if (JobOrder::query()
-                ->where('assigned_mechanic', $locked->mechanic_name)
+                ->assignedToMechanic($locked->mechanic_name, $locked->mechanic_id)
                 ->where('status', 'On Going')
+                ->where('review_status', 'Approved')
                 ->exists()) {
                 return false;
             }
+
+            $locked->void_reason = trim($validated['void_reason']);
+            $locked->voided_by = $request->user()->getAuthIdentifier();
+            $locked->save();
             $locked->delete();
 
             return true;
         }, 5);
 
-        if (! $deleted) {
-            $message = 'This mechanic has an active Job Order. Attendance cannot be deleted.';
+        if (! $voided) {
+            $message = 'This mechanic has an active Job Order. Attendance cannot be voided.';
             if ($request->ajax() || $request->expectsJson()) {
                 return response()->json(['message' => $message], 422);
             }
@@ -326,14 +387,16 @@ class MechanicAttendanceController extends Controller
         }
 
         $this->broadcastSystemDataUpdated(
-            $this->moduleName($request), 'Attendance', 'deleted', $mechanicAttendance->id,
-            'A mechanic attendance record was deleted.'
+            $this->moduleName($request), 'Attendance', 'voided', $mechanicAttendance->id,
+            'Mechanic attendance record voided by an authorized approver.'
         );
+
+        $message = 'Mechanic attendance record voided. The original is preserved in Voided History.';
         if ($request->ajax() || $request->expectsJson()) {
-            return response()->json(['success' => true, 'message' => 'Mechanic attendance record deleted successfully.']);
+            return response()->json(['success' => true, 'message' => $message]);
         }
 
-        return redirect()->route('mechanic-attendance')->with('success', 'Mechanic attendance record deleted successfully.');
+        return redirect()->route('mechanic-attendance')->with('success', $message);
     }
 
     public function import(Request $request): RedirectResponse
@@ -393,7 +456,13 @@ class MechanicAttendanceController extends Controller
                     continue;
                 }
 
-                $mechanic = Mechanic::query()->where('mechanic_name', $name)->first();
+                // Legacy CSV rows have no stable ID: never guess among
+                // multiple employees who happen to share a name.
+                $matches = Mechanic::query()
+                    ->whereRaw('LOWER(TRIM(mechanic_name)) = ?', [mb_strtolower($name)])
+                    ->limit(2)
+                    ->get();
+                $mechanic = $matches->count() === 1 ? $matches->first() : null;
 
                 if (! $mechanic) {
                     $skipped++;
@@ -456,7 +525,8 @@ class MechanicAttendanceController extends Controller
     {
         $department = strtolower(trim((string) $request->user()?->department));
 
-        return in_array($department, ['operation', 'operations'], true) ? 'operation' : 'maintenance';
+        // Mechanic Attendance is owned by Maintenance regardless of URL.
+        return 'maintenance';
     }
 
     private function moduleName(Request $request): string
@@ -467,6 +537,7 @@ class MechanicAttendanceController extends Controller
     private function authorizeModuleAction(Request $request, string $action): void
     {
         $module = $this->moduleFor($request);
+        abort_unless(in_array(strtolower(trim((string) $request->user()?->department)), ['maintenance', 'admin'], true), 403);
 
         abort_unless(
             $request->user()?->hasSystemPermission($module, $action),

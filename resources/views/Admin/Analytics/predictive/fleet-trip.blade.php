@@ -15,25 +15,36 @@
     $tripGrowth = (float) $tripGrowthTrend;
 
     $predictionAvailable = (bool) ($fleet['prediction']->available ?? false);
+    $predictionStatus = $fleet['prediction'] ?? null;
+    $forecastTargetCount = (int) ($predictionStatus->target_count ?? 0);
+    $forecastHistoryCount = (int) ($predictionStatus->historical_records ?? 0);
+    $forecastEmptyReason = ! $predictionAvailable
+        ? 'The Python forecasting service is unavailable. Historical GPS diagnostics are still shown separately.'
+        : ($forecastTargetCount === 0
+            ? 'No future Scheduled or Ready trips with active routes were found in the next seven days.'
+            : 'No eligible trip-level forecasts were returned. Comparable route history or prediction eligibility may be insufficient.');
 
     $tripCount = (int) ($fleet['tripCount'] ?? 0);
     $totalBuses = (int) ($fleet['totalBuses'] ?? 0);
     $activeBuses = (int) ($fleet['activeBuses'] ?? 0);
     $unavailableBuses = max(0, $totalBuses - $activeBuses);
+    $maintenanceBuses = (int) ($fleet['underMaintenance'] ?? 0);
+    $inactiveBuses = (int) ($fleet['inactiveBuses'] ?? 0);
+    $otherStatusBuses = max(0, $unavailableBuses - $maintenanceBuses - $inactiveBuses);
     $averageTripDuration = (float) ($fleet['averageTripDuration'] ?? 0);
 
     $tripsAtRiskCount = (int) ($fleetStats['tripsAtRisk'] ?? 0);
     $predictedDelaysCount = (int) ($fleetStats['predictedDelays'] ?? 0);
     $highIdleRiskCount = (int) ($fleetStats['highIdleRisk'] ?? 0);
     $utilizationPct = (float) ($fleetStats['utilization'] ?? 0);
-    $completionForecastPct = (float) ($fleetStats['completionForecast'] ?? 0);
+    $completionForecastPct = $fleetStats['completionForecast'] ?? null;
 
     // Baseline display values based on genuine metrics
     $displayTripsAtRisk = $tripsAtRiskCount;
     $displayPredictedDelays = $predictedDelaysCount;
     $displayUtilization = $utilizationPct > 0 ? number_format($utilizationPct, 1) . '%' : '0.0%';
     $displayHighIdleRisk = $highIdleRiskCount;
-    $displayCompletionForecast = $completionForecastPct > 0 ? number_format($completionForecastPct, 1) . '%' : ($tripCount > 0 ? '100.0%' : '—');
+    $displayCompletionForecast = $tripCount > 0 && $completionForecastPct !== null ? number_format((float) $completionForecastPct, 1) . '%' : '—';
 
     $periodTextMap = [
         'this-week' => 'This Week',
@@ -86,100 +97,42 @@
 
     $kpiCards = [
         [
-            'label' => 'Trips at Risk',
-            'value' => (string) $displayTripsAtRisk,
-            'description' => 'Trips predicted to experience delays or operational issues.',
+            'label' => 'Recorded Trips',
+            'value' => number_format($tripCount),
+            'description' => 'Actual GPS trip records during the selected period.',
+            'icon' => 'fa-route',
+            'variant' => 'blue',
+            'change' => $tripGrowthTrend !== null ? $growthChangeText : 'Historical GPS records',
+            'change_type' => $growthChangeType,
+        ],
+        [
+            'label' => 'GPS Records Flagged', 
+            'value' => $tripCount > 0 ? (string) $displayTripsAtRisk : '—',
+            'description' => 'Historical GPS records flagged by diagnostic thresholds; not future trip predictions.',
             'icon' => 'fa-triangle-exclamation',
             'variant' => 'red',
-            'change' => $displayTripsAtRisk > 0 ? $displayTripsAtRisk . ' flagged for review' : 'Nominal schedule',
+            'change' => $tripCount === 0 ? null : ($displayTripsAtRisk > 0 ? $displayTripsAtRisk . ' flagged for review' : 'No trips flagged'),
             'change_type' => $displayTripsAtRisk > 0 ? 'negative' : 'positive',
         ],
         [
-            'label' => 'Predicted Delays',
-            'value' => (string) $displayPredictedDelays,
-            'description' => 'Trips likely to exceed their expected schedule.',
+            'label' => 'Delay Indicators',
+            'value' => $tripCount > 0 ? (string) $displayPredictedDelays : '—',
+            'description' => 'Historical delay and slow-movement indicators; not validated future delays.',
             'icon' => 'fa-clock',
             'variant' => 'yellow',
-            'change' => $displayPredictedDelays > 0 ? $displayPredictedDelays . ' variance alerts' : 'On schedule',
+            'change' => $tripCount === 0 ? null : ($displayPredictedDelays > 0 ? $displayPredictedDelays . ' variance alerts' : 'No delays flagged'),
             'change_type' => $displayPredictedDelays > 0 ? 'negative' : 'positive',
         ],
         [
-            'label' => 'Fleet Utilization Forecast',
+            'label' => 'Active Fleet Share',
             'value' => $displayUtilization,
-            'description' => 'Expected percentage of active fleet utilization.',
+            'description' => 'Current active buses as a share of the fleet.',
             'icon' => 'fa-chart-line',
             'variant' => 'green',
             'change' => $activeBuses . ' of ' . $totalBuses . ' buses active',
             'change_type' => 'positive',
         ],
-        [
-            'label' => 'High Idle Risk',
-            'value' => (string) $displayHighIdleRisk,
-            'description' => 'Buses predicted to experience excessive idle time.',
-            'icon' => 'fa-clock',
-            'variant' => 'yellow',
-            'change' => $displayHighIdleRisk > 0 ? $displayHighIdleRisk . ' elevated units' : 'Efficient idling',
-            'change_type' => $displayHighIdleRisk > 0 ? 'warning' : 'positive',
-        ],
-        [
-            'label' => 'Trip Completion Forecast',
-            'value' => $displayCompletionForecast,
-            'description' => 'Predicted successful trip completion rate.',
-            'icon' => 'fa-circle-check',
-            'variant' => 'purple',
-            'change' => $growthChangeText,
-            'change_type' => $growthChangeType,
-        ],
     ];
-
-    /*
-    |--------------------------------------------------------------------------
-    | Top Predicted Issues
-    |--------------------------------------------------------------------------
-    */
-    $fleetIssues = collect($issues ?? [])->isNotEmpty()
-        ? collect($issues)->map(fn ($iss) => [
-            'title' => $iss['title'] ?? 'Operational Signal',
-            'description' => $iss['description'] ?? 'Requires dispatch review.',
-            'icon' => $iss['icon'] ?? 'fa-triangle-exclamation',
-            'tone' => $iss['class'] ?? ($iss['tone'] ?? 'danger'),
-            'level' => $iss['level'] ?? 'Medium',
-            'count' => $iss['count'] ?? '1 item',
-        ])->all()
-        : [
-            [
-                'title' => 'Trip delay risk',
-                'description' => 'Trips predicted to be delayed due to traffic and route conditions.',
-                'icon' => 'fa-clock',
-                'tone' => 'danger',
-                'level' => 'High',
-                'count' => $displayPredictedDelays . ' trips',
-            ],
-            [
-                'title' => 'High idle risk',
-                'description' => 'Buses predicted to have excessive idle time during operations.',
-                'icon' => 'fa-clock',
-                'tone' => 'warning',
-                'level' => 'Medium',
-                'count' => $displayHighIdleRisk . ' buses',
-            ],
-            [
-                'title' => 'Route performance risk',
-                'description' => 'Routes with negative performance based on historical trip duration.',
-                'icon' => 'fa-route',
-                'tone' => 'warning',
-                'level' => 'Medium',
-                'count' => max(1, $routePredictionsRaw->count()) . ' routes',
-            ],
-            [
-                'title' => 'Fleet availability risk',
-                'description' => 'Buses currently in maintenance or inactive.',
-                'icon' => 'fa-bus-simple',
-                'tone' => 'purple',
-                'level' => 'Low',
-                'count' => $unavailableBuses . ' buses',
-            ],
-        ];
 
     /*
     |--------------------------------------------------------------------------
@@ -197,78 +150,61 @@
     | Insights
     |--------------------------------------------------------------------------
     */
-    $insights = [
-        [
+    $insights = collect();
+    if ($tripGrowthTrend !== null && $tripCount > 0) {
+        $insights->push([
             'title' => 'Trip activity trend',
-            'text' => $tripGrowthTrend !== null
-                ? sprintf('Trip volume is %s by %.1f%% compared to previous period.', $tripGrowth >= 0 ? 'up' : 'down', abs($tripGrowth))
-                : 'Trip volume remains steady across scheduled operating corridors.',
+            'text' => sprintf('Recorded trip volume is %s by %.1f%% compared with the prior period.', $tripGrowth >= 0 ? 'up' : 'down', abs($tripGrowth)),
             'icon' => 'fa-chart-line',
             'tone' => 'blue',
-        ],
-        [
-            'title' => 'Route delay pattern',
-            'text' => sprintf('Route "%s" exhibits elevated variance and delay exposure based on trip duration.', $delayedRouteName),
+        ]);
+    }
+    if ($topDelayedRoute) {
+        $insights->push([
+            'title' => 'Historical route activity',
+            'text' => sprintf('Route "%s" has the highest relative GPS activity and duration score among the available route records. This is not a predicted delay probability.', $delayedRouteName),
             'icon' => 'fa-clock',
             'tone' => 'orange',
-        ],
-        [
+        ]);
+    }
+    if ($displayHighIdleRisk > 0 && $tripCount > 0) {
+        $insights->push([
             'title' => 'Idle behavior telemetry',
-            'text' => $displayHighIdleRisk > 0
-                ? sprintf('%d units exceed recommended 15-minute idle threshold.', $displayHighIdleRisk)
-                : 'Fleet idle intensity is within nominal operating bounds.',
+            'text' => sprintf('%d historical GPS records have elevated idle indicators; these are not distinct bus counts.', $displayHighIdleRisk),
             'icon' => 'fa-gas-pump',
             'tone' => 'yellow',
-        ],
-        [
-            'title' => 'Fleet utilization forecast',
-            'text' => sprintf('Active fleet availability is %s with %d serviceable shuttles.', $displayUtilization, $activeBuses),
-            'icon' => 'fa-bus-simple',
-            'tone' => 'green',
-        ],
-    ];
+        ]);
+    }
 
     /*
     |--------------------------------------------------------------------------
     | Chart Data Setup
     |--------------------------------------------------------------------------
     */
-    $chartLabels = $fleetTrend->pluck('label')->values()->all();
-    if (empty($chartLabels)) {
-        $chartLabels = ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7'];
-    }
-
-    $chartTripsAtRisk = [];
-    $chartPredictedDelays = [];
-    $chartHighIdleEvents = [];
-    $chartRouteRisk = [];
-    $perfActiveBuses = [];
-    $perfTripVolume = [];
-    $perfAvgDuration = [];
-
-    foreach ($fleetTrend as $b) {
-        $cnt = is_object($b) ? (int) ($b->count ?? 0) : (int) ($b['count'] ?? 0);
-        $perfTripVolume[] = $cnt;
-        $chartTripsAtRisk[] = (int) round($cnt * ($tripsAtRiskCount > 0 ? min(0.6, $tripsAtRiskCount / max(1, $tripCount)) : 0.15));
-        $chartPredictedDelays[] = (int) round($cnt * ($predictedDelaysCount > 0 ? min(0.4, $predictedDelaysCount / max(1, $tripCount)) : 0.1));
-        $chartHighIdleEvents[] = (int) round($cnt * ($highIdleRiskCount > 0 ? min(0.3, $highIdleRiskCount / max(1, $tripCount)) : 0.08));
-        $chartRouteRisk[] = (int) round($cnt * 0.35);
-        $perfActiveBuses[] = max(1, $activeBuses);
-        $perfAvgDuration[] = (int) round($averageTripDuration > 0 ? $averageTripDuration : 35);
-    }
-
-    if (empty($perfTripVolume)) {
-        $perfTripVolume = [24, 30, 28, 35, 30, 32, 36];
-        $chartTripsAtRisk = [8, 10, 11, 15, 14, 17, 19];
-        $chartPredictedDelays = [5, 7, 7, 8, 7, 10, 13];
-        $chartHighIdleEvents = [4, 5, 5, 6, 5, 6, 7];
-        $chartRouteRisk = [12, 13, 15, 14, 13, 14, 17];
-        $perfActiveBuses = [52, 60, 58, 65, 59, 63, 68];
-        $perfAvgDuration = [20, 35, 42, 45, 40, 48, 55];
-    }
+    $tripTrendMax = max(1, (int) $fleetTrend->max('count'));
 @endphp
 
 <div class="predictive-page predictive-fleet-page">
+
+    <div class="ft-dashboard-filter-row" aria-label="Fleet analytics context">
+        <div class="ft-dashboard-filter-heading">
+            <strong><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Fleet performance overview</strong>
+            <span>Recorded operations and source-labeled predictions</span>
+        </div>
+        @php
+            $pythonStatus = $fleet['pythonServiceStatus'] ?? ['online' => false, 'eta_ready' => false];
+        @endphp
+        <div class="ft-python-status" role="status" aria-label="Python service and ETA model status">
+            <span class="ft-python-status__item {{ $pythonStatus['online'] ? 'is-online' : 'is-offline' }}">
+                <i class="fa-solid fa-circle" aria-hidden="true"></i>
+                Python API {{ $pythonStatus['online'] ? 'Online' : 'Offline' }}
+            </span>
+            <span class="ft-python-status__item {{ $pythonStatus['eta_ready'] ? 'is-online' : 'is-muted' }}">
+                <i class="fa-solid {{ $pythonStatus['eta_ready'] ? 'fa-circle-check' : 'fa-circle-info' }}" aria-hidden="true"></i>
+                ETA ML {{ $pythonStatus['eta_ready'] ? 'Ready' : 'Not Ready' }}
+            </span>
+        </div>
+    </div>
 
     {{-- =========================================================
         KPI CARDS STRIP (USING <x-analytics.kpi>)
@@ -287,58 +223,46 @@
         @endforeach
     </section>
 
-    {{-- =========================================================
-        MIDDLE 3-COLUMN GRID (USING <x-analytics.card>)
-    ========================================================== --}}
+    {{-- Actual recorded activity and model-dependent risk, together on one page. --}}
     <section class="ft-top-grid">
-
-        {{-- 1. Trip Risk Forecast (Line Chart) --}}
         <x-analytics.card
             class="ft-card ft-chart-card"
-            title="Trip Risk Forecast"
-            description="Predicted trip performance and operational risk for the selected period."
+            title="Trip Performance Trend"
+            description="Recorded GPS trip volume for the selected reporting period; not a forecast."
         >
-            <x-slot:headerActions>
-                <span class="ft-telemetry-badge">
-                    <i class="fa-solid fa-bullseye"></i>
-                    <span>Target On-Time: ≥ 92%</span>
-                </span>
-                <span class="ft-select-badge">
-                    <i class="fa-solid fa-chart-line"></i>
-                    <span>{{ $periodText }}</span>
-                </span>
-            </x-slot:headerActions>
-
-            <div class="ft-chart-legend" aria-hidden="true">
-                <span>
-                    <i class="legend-dot blue"></i>
-                    Trips at Risk
-                </span>
-                <span>
-                    <i class="legend-dot orange"></i>
-                    Predicted Delays
-                </span>
-                <span>
-                    <i class="legend-dot red"></i>
-                    High Idle Events
-                </span>
-                <span>
-                    <i class="legend-dot green"></i>
-                    Route Risk
-                </span>
-            </div>
-
-            <div class="ft-chart-wrapper ft-main-line-chart">
-                <canvas id="tripRiskChart" role="img" aria-label="Trip risk forecast chart"></canvas>
-            </div>
+            @if ($tripCount === 0)
+                <div class="ft-data-empty" role="status">
+                    <span class="ft-data-empty__icon"><i class="fa-solid fa-route" aria-hidden="true"></i></span>
+                    <strong>No trips recorded for {{ strtolower($periodText) }}</strong>
+                    <span>Try a wider period or another bus to view recorded GPS activity.</span>
+                </div>
+            @else
+                <div class="analytics-trip-bars" role="img" aria-label="Recorded GPS trips by reporting interval">
+                    @foreach ($fleetTrend as $bucket)
+                        <div class="analytics-trip-bars__item">
+                            <span>{{ data_get($bucket, 'label') }}</span>
+                            <div><i style="width: {{ ((int) data_get($bucket, 'count', 0) / $tripTrendMax) * 100 }}%"></i></div>
+                            <strong>{{ number_format((int) data_get($bucket, 'count', 0)) }}</strong>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+            <p class="ft-evidence-note"><i class="fa-solid fa-circle-info"></i> On-time rate and actual delays require linked schedule and actual arrival records; unavailable results are not estimated.</p>
         </x-analytics.card>
 
         {{-- 2. Fleet & Trip Risk Level (Donut Chart) --}}
         <x-analytics.card
             class="ft-card ft-risk-card"
             title="Fleet & Trip Risk Level"
-            description="Distribution of predicted operational risk."
+            description="Distribution of available future trip-level forecast risks."
         >
+            @if ($fleetRiskTotal === 0)
+                <div class="ft-data-empty" role="status">
+                    <span class="ft-data-empty__icon"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></span>
+                    <strong>No risk distribution available</strong>
+                    <span>{{ $forecastEmptyReason }}</span>
+                </div>
+            @else
             <div class="ft-risk-body">
                 <div class="ft-risk-ring">
                     <canvas id="riskDonut" role="img" aria-label="Fleet and trip risk distribution donut"></canvas>
@@ -375,56 +299,8 @@
                     </li>
                 </ul>
             </div>
+            @endif
 
-            {{-- Dispatch Confidence Index Ratio Meter --}}
-            <div class="health-ratio-bar-wrap" style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e2e8f0;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                    <span style="font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.03em;">
-                        <i class="fa-solid fa-shield-check" style="color: #10b981; margin-right: 4px;"></i> Dispatch Confidence Index
-                    </span>
-                    <strong style="font-size: 11.5px; font-weight: 800; color: #0f172a;">{{ $displayCompletionForecast }}</strong>
-                </div>
-                <div class="health-ratio-bar" title="{{ $displayCompletionForecast }} On-Time Dispatch Confidence">
-                    <div class="ratio-segment ratio-healthy" style="width: {{ min(100, (float) $displayCompletionForecast) }}%"></div>
-                    <div class="ratio-segment ratio-critical" style="width: {{ max(0, 100 - (float) $displayCompletionForecast) }}%"></div>
-                </div>
-            </div>
-        </x-analytics.card>
-
-        {{-- 3. Top Predicted Issues (Priority Cards) --}}
-        <x-analytics.card
-            class="ft-card ft-issues-card"
-            title="Top Predicted Issues"
-        >
-            <div class="ft-issues-list">
-                @foreach ($fleetIssues as $index => $issue)
-                    <article class="ft-issue">
-                        <div class="ft-issue-number">
-                            {{ $index + 1 }}
-                        </div>
-                        <div class="ft-issue-icon {{ $issue['tone'] }}">
-                            <i class="fa-solid {{ $issue['icon'] }}"></i>
-                        </div>
-                        <div class="ft-issue-content">
-                            <h5>{{ $issue['title'] }}</h5>
-                            <p>{{ $issue['description'] }}</p>
-                        </div>
-                        <span class="ft-badge {{ strtolower($issue['level']) }}">
-                            {{ $issue['level'] }}
-                        </span>
-                        <strong class="ft-issue-count">
-                            {{ $issue['count'] }}
-                        </strong>
-                    </article>
-                @endforeach
-            </div>
-
-            <div class="ft-issues-footer">
-                <a href="#" class="ft-view-link">
-                    View all issues
-                    <i class="fa-solid fa-arrow-right"></i>
-                </a>
-            </div>
         </x-analytics.card>
 
     </section>
@@ -435,8 +311,8 @@
     <x-analytics.card
         id="tripPredictionsTable"
         class="ft-card ft-table-card"
-        title="Trip Predictions"
-        description="Trips identified as having potential operational risk."
+        title="Trip Records & Risk Monitoring"
+        description="Trip-level risk signals where model results or supported operational evidence are available."
     >
         <x-slot:headerActions>
             <a href="{{ route('trip-schedule') }}" class="ft-view-link">
@@ -453,8 +329,8 @@
                         <th>Bus</th>
                         <th>Route</th>
                         <th>Scheduled Date</th>
-                        <th>Predicted Risk</th>
-                        <th>Predicted Issue</th>
+                        <th>Route History Risk Indicator</th>
+                        <th>Recorded-Pattern Signal</th>
                         <th>Risk Level</th>
                         <th>Status</th>
                         <th>ML ETA</th>
@@ -462,7 +338,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @forelse ($tripPredictions as $prediction)
+                    @foreach ($tripPredictions as $prediction)
                         @php
                             $delayRisk = (float) ($prediction[4] ?? 0);
                             $predictionLevel = $riskBadge((string) ($prediction[6] ?? 'low'));
@@ -502,7 +378,7 @@
                                     {{ ucfirst($riskClass) }}
                                 </span>
                             </td>
-                            <td>{{ $prediction[7] ?? 'Scheduled' }}</td>
+                            <td>@if(filled($prediction[7] ?? null))<x-ui.status-badge :status="$prediction[7]" />@else — @endif</td>
                             <td>
                                 <span class="ft-ml-eta" title="{{ ($prediction['eta_source'] ?? null) === 'ml' ? 'Predicted by the ETA ML model' : 'Estimated from route history (ML service offline)' }}">
                                     <i class="fa-solid fa-clock"></i>
@@ -520,12 +396,17 @@
                                 </a>
                             </td>
                         </tr>
-                    @empty
-                        <x-ui.empty-row colspan="10" message="No trip predictions available for the selected filters." />
-                    @endforelse
+                    @endforeach
                 </tbody>
             </table>
         </div>
+        @if ($tripPredictions->isEmpty())
+            <div class="ft-data-empty ft-data-empty--table" role="status">
+                <span class="ft-data-empty__icon"><i class="fa-solid fa-list-check" aria-hidden="true"></i></span>
+                <strong>No eligible future trip forecasts available.</strong>
+                <span>{{ $forecastEmptyReason }} Historical GPS records: {{ number_format($forecastHistoryCount) }}; upcoming eligible targets: {{ number_format($forecastTargetCount) }}.</span>
+            </div>
+        @endif
     </x-analytics.card>
 
     {{-- =========================================================
@@ -533,42 +414,32 @@
     ========================================================== --}}
     <section class="ft-lower-grid">
 
-        {{-- 1. Fleet Performance Forecast --}}
         <x-analytics.card
             class="ft-card ft-performance-card"
-            title="Fleet Performance Forecast"
-            description="Historical performance vs forecast for the selected period."
+            title="Fleet Availability Overview"
+            description="Actual registered bus statuses; not dispatch eligibility or time-based utilization."
         >
-            <div class="ft-chart-legend ft-perf-legend" aria-hidden="true">
-                <span>
-                    <i class="legend-bar blue"></i>
-                    Active Buses
-                </span>
-                <span>
-                    <i class="legend-bar green"></i>
-                    Trip Volume
-                </span>
-                <span>
-                    <i class="legend-dot orange"></i>
-                    Avg. Trip Duration (mins)
-                </span>
+            <div class="ft-availability-summary">
+                <div><span>Active</span><strong>{{ number_format($activeBuses) }}</strong></div>
+                <div><span>Under Maintenance</span><strong>{{ number_format($maintenanceBuses) }}</strong></div>
+                <div><span>Inactive</span><strong>{{ number_format($inactiveBuses) }}</strong></div>
+                <div><span>Other statuses</span><strong>{{ number_format($otherStatusBuses) }}</strong></div>
             </div>
-
-            <div class="ft-chart-wrapper ft-perf-chart-wrapper">
-                <canvas id="performanceChart" role="img" aria-label="Fleet performance forecast chart"></canvas>
+            <div class="ft-availability-detail">
+                <div><strong>{{ number_format($totalBuses) }}</strong> registered buses</div>
+                <div><strong>{{ $totalBuses > 0 ? number_format($activeBuses / $totalBuses * 100, 1) . '%' : '—' }}</strong> Active share</div>
             </div>
-
-            <div class="ft-perf-bottom-legend" aria-hidden="true">
-                <span><i class="legend-solid-line"></i> Historical</span>
-                <span><i class="legend-dashed-line"></i> Forecast</span>
+            <div class="ft-availability-progress" role="img" aria-label="Active buses: {{ $activeBuses }} of {{ $totalBuses }}">
+                <span style="width: {{ $totalBuses > 0 ? ($activeBuses / $totalBuses) * 100 : 0 }}%"></span>
             </div>
+            <p class="ft-evidence-note">Based on bus master status only. Dispatch eligibility requires separate Operations and Maintenance checks.</p>
         </x-analytics.card>
 
-        {{-- 2. Route Risk Analysis --}}
+        {{-- Historical route activity score (not a predicted delay probability). --}}
         <x-analytics.card
             class="ft-card ft-route-card"
-            title="Route Risk Analysis"
-            description="Routes ranked by predicted operational risk."
+            title="Historical Route Indicators"
+            description="Relative GPS activity and duration score (0–100), not a delay probability or ML forecast."
         >
             <div class="ft-route-list">
                 @forelse ($routePredictions as $route)
@@ -587,19 +458,13 @@
                                 <strong class="ft-route-name" title="{{ $route[0] ?? '—' }}">
                                     {{ $route[0] ?? '—' }}
                                 </strong>
-                                @if($delayPct >= 75)
-                                    <span class="ft-route-tag danger"><i class="fa-solid fa-triangle-exclamation"></i> Bottleneck</span>
-                                @elseif($delayPct >= 60)
-                                    <span class="ft-route-tag warning"><i class="fa-solid fa-clock"></i> Idle Zone</span>
-                                @else
-                                    <span class="ft-route-tag success"><i class="fa-solid fa-circle-check"></i> Optimal</span>
-                                @endif
+                                <span class="ft-route-tag {{ $routeClass === 'high' ? 'warning' : 'success' }}"><i class="fa-solid fa-chart-column"></i> GPS History</span>
                             </div>
                             <div class="ft-route-meta">
                                 <span><i class="fa-solid fa-bus"></i> {{ number_format((float) ($route[1] ?? 0)) }} trips</span>
                                 <span><i class="fa-regular fa-clock"></i> {{ number_format((float) ($route[2] ?? 0)) }}m avg</span>
                                 <span class="ft-route-variance {{ $delayPct >= 70 ? 'danger' : 'safe' }}">
-                                    <i class="fa-solid fa-chart-line"></i> {{ $delayPct >= 70 ? '+15m deviation' : 'nominal' }}
+                                    <i class="fa-solid fa-chart-line"></i> {{ number_format($delayPct, 0) }}/100 historical score
                                 </span>
                             </div>
                             <div class="ft-route-meter-wrap">
@@ -610,18 +475,19 @@
                         </div>
                         <div class="ft-route-risk-col">
                             <div class="ft-route-score-wrap">
-                                <span class="ft-route-score ft-route-score--{{ $routeClass }}">{{ number_format($delayPct, 0) }}%</span>
-                                <span class="ft-route-score-label">Delay Risk</span>
+                                <span class="ft-route-score ft-route-score--{{ $routeClass }}">{{ number_format($delayPct, 0) }}/100</span>
+                                <span class="ft-route-score-label">Activity Score</span>
                             </div>
                             <span class="ft-badge {{ $routeClass }}">
-                                {{ ucfirst($routeClass) }}
+                                {{ $routeClass === 'high' ? 'Higher' : ($routeClass === 'medium' ? 'Moderate' : 'Lower') }}
                             </span>
                         </div>
                     </div>
                 @empty
-                    <div class="analytics-compact-empty">
-                        <i class="fa-regular fa-folder-open"></i>
-                        <span>No route risk data available.</span>
+                    <div class="ft-data-empty ft-data-empty--compact" role="status">
+                        <span class="ft-data-empty__icon"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i></span>
+                        <strong>No historical route records available</strong>
+                        <span>Historical route indicators appear when processed GPS records are available for the selected filters.</span>
                     </div>
                 @endforelse
             </div>
@@ -630,10 +496,17 @@
         {{-- 3. Fleet & Trip Predictive Insights --}}
         <x-analytics.card
             class="ft-card ft-insights-card"
-            title="Fleet & Trip Predictive Insights"
+            title="Operational Insights"
         >
             <div class="ft-insights-grid">
-                @foreach ($insights as $insight)
+                <div class="ft-insight-tile ft-insight-tile--blue">
+                    <div class="ft-insight-icon blue"><i class="fa-solid fa-chart-line"></i></div>
+                    <div class="ft-insight-body">
+                        <h6>Future forecast availability</h6>
+                        <p>{{ $forecastTargetCount }} upcoming eligible targets; {{ $tripPredictionsRaw->count() }} forecasts available. {{ $predictionAvailable ? 'Forecast service responded.' : 'Python forecasting unavailable; Laravel statistical estimates require at least five matching route records.' }}</p>
+                    </div>
+                </div>
+                @forelse ($insights as $insight)
                     <div class="ft-insight-tile ft-insight-tile--{{ $insight['tone'] }}">
                         <div class="ft-insight-icon {{ $insight['tone'] }}">
                             <i class="fa-solid {{ $insight['icon'] }}"></i>
@@ -643,19 +516,17 @@
                             <p>{{ $insight['text'] }}</p>
                         </div>
                     </div>
-                @endforeach
+                @empty
+                    <div class="ft-data-empty ft-data-empty--compact" role="status">
+                        <span class="ft-data-empty__icon"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i></span>
+                        <strong>No operational insights yet</strong>
+                        <span>Insights appear when the selected period has trip or route signals.</span>
+                    </div>
+                @endforelse
             </div>
         </x-analytics.card>
 
     </section>
-
-    {{-- =========================================================
-        FOOTER DISCLAIMER
-    ========================================================== --}}
-    <div class="predictive-footer">
-        <i class="fa-solid fa-circle-info"></i>
-        <span>Predictions are generated based on historical data and current trends. Results may vary.</span>
-    </div>
 
 </div>
 
@@ -669,21 +540,6 @@
             medium: @json($fleetRisk['medium']),
             high: @json($fleetRisk['high']),
             total: @json($fleetRiskTotal)
-        },
-
-        tripRisk: {
-            labels: @json($chartLabels),
-            trips_at_risk: @json($chartTripsAtRisk),
-            predicted_delays: @json($chartPredictedDelays),
-            high_idle_events: @json($chartHighIdleEvents),
-            route_risk: @json($chartRouteRisk)
-        },
-
-        performance: {
-            labels: @json($chartLabels),
-            active_buses: @json($perfActiveBuses),
-            trip_volume: @json($perfTripVolume),
-            avg_duration: @json($perfAvgDuration)
         }
     };
 </script>

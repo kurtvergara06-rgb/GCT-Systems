@@ -4,8 +4,9 @@ Chart.defaults.font.family = 'Poppins, Inter, Arial, Helvetica, sans-serif';
 
 const data = window.predictiveChartData || {};
 
-const AXIS_GRID = '#e8edf5';
-const AXIS_TEXT = '#64748b';
+const isDarkAnalyticsTheme = document.documentElement.dataset.gctTheme === 'dark';
+const AXIS_GRID = isDarkAnalyticsTheme ? '#35465e' : '#e8edf5';
+const AXIS_TEXT = isDarkAnalyticsTheme ? '#b1bfd2' : '#64748b';
 
 const legend = (position = 'bottom') => ({
     position,
@@ -193,6 +194,33 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Inventory category status: stacked actual item counts, not ML risk.
+    const inventoryCategoryChart = document.getElementById('inventoryCategoryChart');
+    if (inventoryCategoryChart) {
+        destroyExistingChart(inventoryCategoryChart);
+        const categories = data.categories || {};
+        new Chart(inventoryCategoryChart, {
+            type: 'bar',
+            data: {
+                labels: categories.labels || [],
+                datasets: [
+                    { label: 'Well Stocked', data: categories.healthy || [], backgroundColor: '#16a34a', borderRadius: 4 },
+                    { label: 'Needs Attention', data: categories.attention || [], backgroundColor: '#f59e0b', borderRadius: 4 },
+                ],
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: legend(), tooltip: { mode: 'index', intersect: false } },
+                scales: {
+                    x: { stacked: true, beginAtZero: true, ticks: { precision: 0, color: AXIS_TEXT, font: { size: 10 } }, grid: { color: AXIS_GRID } },
+                    y: { stacked: true, grid: { display: false }, ticks: { color: AXIS_TEXT, font: { size: 11 } } },
+                },
+            },
+        });
+    }
+
     // ------------------------------------------------------------------
     // ALL / FLEET — Risk distribution (doughnut)
     // ------------------------------------------------------------------
@@ -204,7 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
         new Chart(riskDonut, {
             type: 'doughnut',
             data: {
-                labels: ['Low Risk', 'Medium Risk', 'High Risk'],
+                labels: ['Normal', 'Needs Review', 'Priority Review'],
                 datasets: [{
                     data: [risk.low || 0, risk.medium || 0, risk.high || 0],
                     backgroundColor: ['#16a34a', '#fbbf24', '#ef4444'],
@@ -357,24 +385,30 @@ document.addEventListener('DOMContentLoaded', () => {
                         {
                             label: 'Recorded',
                             data: actual,
+                            order: 1,
                             borderColor: '#2563eb',
                             backgroundColor: '#2563eb',
                             tension: 0.4,
                             pointRadius: 4,
                             borderWidth: 2.5,
                             fill: true,
+                            // Connect only observed points; missing dates remain null in the dataset.
                             spanGaps: true,
                             backgroundColor: (context) => createGradient(context.chart.ctx, context.chart.height, 'rgba(37, 99, 235, .18)'),
                         },
                         {
                             label: 'Forecast',
                             data: forecast,
+                            // Draw dashed estimate over the solid recorded line if values coincide.
+                            order: 0,
+                            hidden: !hasNumericValues(forecast),
                             borderColor: '#16a34a',
                             backgroundColor: '#16a34a',
-                            borderDash: [6, 4],
+                            borderDash: [8, 6],
                             tension: 0.4,
-                            pointRadius: 3,
-                            borderWidth: 2,
+                            pointRadius: 0,
+                            pointHoverRadius: 5,
+                            borderWidth: 2.5,
                             spanGaps: true,
                         },
                     ],
@@ -418,18 +452,19 @@ document.addEventListener('DOMContentLoaded', () => {
                             tension: 0.4,
                             pointRadius: 4,
                             borderWidth: 2.5,
-                            spanGaps: true,
+                            spanGaps: false,
                         },
                         {
                             label: 'Forecast',
                             data: forecast,
+                            hidden: !hasNumericValues(forecast),
                             borderColor: '#16a34a',
                             backgroundColor: '#16a34a',
                             borderDash: [6, 4],
                             tension: 0.4,
                             pointRadius: 3,
                             borderWidth: 2,
-                            spanGaps: true,
+                            spanGaps: false,
                         },
                     ],
                 },

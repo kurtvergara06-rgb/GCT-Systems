@@ -1,5 +1,5 @@
 <x-layout.app
-    title="FROMS - Data History"
+    title="FROMS - GPS Processing History"
     :assets="[
         'resources/css/Admin/Data_Management/data-history.css',
     ]"
@@ -9,40 +9,39 @@
 
         <main class="main data-history-page">
             <x-layout.topbar
-                title="Data History"
-                subtitle="Review batch processing, imports, exports, and their recorded results"
-                notification-count="6"
+                title="GPS Processing History"
+                subtitle="Monitor GPS batch processing and review historical data transfers"
             />
 
             <section data-ajax-region="summary" class="stats-grid history-stats-grid">
                 <x-ui.summary-card
-                    label="Total Data Activities"
+                    label="Total Processing Activities"
                     :value="$stats['total'] ?? 0"
-                    small="Recorded batch, import, and export activities"
+                    small="Recorded GPS batch activities"
                     icon="fa-database"
                     color="blue"
                 />
 
                 <x-ui.summary-card
-                    label="Successful"
+                    label="Completed Processing Activities"
                     :value="$stats['successful'] ?? 0"
-                    small="Completed operations"
+                    small="Successful logged processing events"
                     icon="fa-circle-check"
                     color="green"
                 />
 
                 <x-ui.summary-card
-                    label="Processed Files"
+                    label="Successfully Processed Files"
                     :value="$stats['processed_files'] ?? 0"
-                    small="Batch processed or imported files"
+                    small="Completed GPS batch files"
                     icon="fa-file-circle-check"
                     color="yellow"
                 />
 
                 <x-ui.summary-card
-                    label="Failed"
+                    label="Failed Processing Activities"
                     :value="$stats['failed'] ?? 0"
-                    small="Operations requiring review"
+                    small="Failed or correction-required processing events"
                     icon="fa-triangle-exclamation"
                     color="red"
                 />
@@ -51,14 +50,14 @@
             <section data-ajax-region="records" class="table-card data-history-card">
                 <div class="section-header">
                     <div>
-                        <h2>Data Activity History</h2>
-                        <p>One audit trail for Batch Processing, Import, and Export activities.</p>
+                        <h2>GPS Batch History</h2>
+                        <p>View GPS processing results, file statuses, and previous import or export activities.</p>
                     </div>
 
-                    <x-ui.id-badge :value="number_format($history->count()) . ' Records'" />
+                    <x-ui.id-badge :value="number_format($history->total()) . ' Records'" />
                 </div>
 
-                <x-ui.table-toolbar action="{{ route('admin.data-history') }}" search-label="Search Data History" search-placeholder="Search file, module, data type, or source..." :filter-count="(int) (request()->filled('type') && request('type') !== 'All Types') + (int) (request()->filled('module') && request('module') !== 'All Modules') + (int) (request()->filled('status') && request('status') !== 'All Status')" filter-title="Filter Data History" :sort-options="['created_at' => 'Date and Time', 'file_name' => 'File Name', 'activity_type' => 'Type', 'module' => 'Module', 'status' => 'Status']" default-sort="created_at" default-direction="desc">
+                <x-ui.table-toolbar class="gps-history-toolbar" action="{{ route('admin.data-history') }}" search-label="Search GPS Processing History" search-placeholder="Search file, module, data type, or source..." :filter-count="(int) (request()->filled('type') && request('type') !== 'All Types') + (int) (request()->filled('module') && request('module') !== 'All Modules') + (int) (request()->filled('status') && request('status') !== 'All Status')" filter-title="Filter GPS Processing History" :sort-options="['created_at' => 'Date and Time', 'file_name' => 'File Name', 'activity_type' => 'Type', 'module' => 'Module', 'status' => 'Status']" default-sort="created_at" default-direction="desc">
                     <x-slot:filters>
                         <x-ui.table-toolbar-field label="Type" name="type" default="All Types">@foreach(['All Types', 'Batch Processing', 'Import', 'Export'] as $type)<option value="{{ $type }}" @selected(request('type', 'All Types') === $type)>{{ $type }}</option>@endforeach</x-ui.table-toolbar-field>
                         <x-ui.table-toolbar-field label="Module" name="module" default="All Modules">@foreach(['All Modules', 'Admin', 'Operation', 'Maintenance', 'Warehouse', 'Purchase'] as $module)<option value="{{ $module }}" @selected(request('module', 'All Modules') === $module)>{{ $module }}</option>@endforeach</x-ui.table-toolbar-field>
@@ -92,19 +91,12 @@
                                     };
 
                                     $moduleClass = strtolower($item->module ?: 'admin');
-                                    $statusClass = match($item->status) {
-                                        'Completed' => 'completed',
-                                        'Failed', 'Needs Correction' => 'failed',
-                                        'Deleted' => 'deleted',
-                                        default => 'processing',
-                                    };
-
                                     $processorName = $item->processor?->name ?? 'System';
                                     $activityDate = $item->created_at;
                                 @endphp
 
                                 <tr>
-                                    <td>
+                                    <td data-label="File">
                                         <div class="history-file-cell">
                                             <div class="history-file-icon {{ $typeClass }}">
                                                 @if($item->activity_type === 'Import')
@@ -127,45 +119,45 @@
                                         </div>
                                     </td>
 
-                                    <td>
+                                    <td data-label="Type">
                                         <span class="history-type {{ $typeClass }}">
                                             {{ $item->activity_type }}
                                         </span>
                                     </td>
 
-                                    <td>
+                                    <td data-label="Module">
                                         <span class="module-badge {{ $moduleClass }}">
                                             {{ $item->module ?: '—' }}
                                         </span>
                                     </td>
 
-                                    <td>
+                                    <td data-label="Data Source">
                                         <span class="source-badge">
                                             {{ $item->source ?: '—' }}
                                         </span>
                                     </td>
 
-                                    <td>{{ number_format($item->total_records) }}</td>
+                                    <td data-label="Records">{{ number_format($item->total_records) }}</td>
 
-                                    <td>
-                                        <x-ui.status-badge :status="$item->status" class="history-status {{ $statusClass }}" />
+                                    <td data-label="Status">
+                                        <x-ui.status-badge :status="$item->status" class="history-status" />
                                     </td>
 
-                                    <td>
+                                    <td data-label="Processed By">
                                         <div class="processed-by">
                                             <i class="fa-solid fa-user"></i>
                                             <span>{{ $processorName }}</span>
                                         </div>
                                     </td>
 
-                                    <td>
+                                    <td data-label="Date & Time">
                                         <div class="date-time-cell">
                                             <span class="date-value">{{ $activityDate?->format('M d, Y') ?? '—' }}</span>
                                             <span class="time-value">{{ $activityDate?->format('g:i A') ?? '' }}</span>
                                         </div>
                                     </td>
 
-                                    <td>
+                                    <td data-label="Action">
                                         <div class="actions">
                                             <x-ui.action-button
                                                 type="view"
@@ -193,7 +185,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="9" style="text-align:center;padding:36px;color:var(--muted);">
+                                    <td colspan="9" data-label="History" style="text-align:center;padding:36px;color:var(--muted);">
                                         No Data Management activity has been recorded yet.
                                     </td>
                                 </tr>
@@ -204,8 +196,13 @@
 
                 <div class="table-footer">
                     <p>
-                        Showing {{ number_format($history->count()) }} {{ \Illuminate\Support\Str::plural('record', $history->count()) }}
+                        @if($history->total() > 0)
+                            Showing {{ number_format($history->firstItem()) }}–{{ number_format($history->lastItem()) }} of {{ number_format($history->total()) }} records
+                        @else
+                            Showing 0 records
+                        @endif
                     </p>
+                    {{ $history->links() }}
                 </div>
             </section>
         </main>
@@ -220,8 +217,8 @@
                     </div>
 
                     <div>
-                        <h2>Data History Details</h2>
-                        <p>Recorded result of the selected Data Management activity.</p>
+                        <h2>GPS Processing Details</h2>
+                        <p>File information and processing results.</p>
                     </div>
                 </div>
 
@@ -244,7 +241,7 @@
                     <div class="history-detail-item"><span>Status</span><strong id="historyModalStatus">—</strong></div>
                     <div class="history-detail-item"><span>Processed By</span><strong id="historyModalUser">—</strong></div>
                     <div class="history-detail-item"><span>Date & Time</span><strong id="historyModalDateTime">—</strong></div>
-                    <div class="history-detail-item" style="grid-column:1 / -1;"><span>Error / Notes</span><strong id="historyModalError">—</strong></div>
+                    <div class="history-detail-item history-detail-item-wide"><span>Error / Notes</span><strong id="historyModalError">—</strong></div>
                 </div>
 
                 <div id="historyModalValidationContainer" style="display:none;margin-top:14px;">

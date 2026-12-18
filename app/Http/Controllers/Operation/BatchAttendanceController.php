@@ -28,13 +28,18 @@ class BatchAttendanceController extends Controller
 
     private const GRACE_MINUTES = 10;
 
+    private const MECHANIC_SHIFT_START = '08:00:00';
+    private const MECHANIC_SHIFT_END = '17:00:00';
+
     public function roster(Request $request, string $type): JsonResponse
     {
         $this->assertType($type);
+        $this->authorizeType($request, $type, 'view');
 
         $validated = $request->validate([
             'date' => ['required', 'date'],
             'shift' => ['nullable', Rule::in(['all', 'Morning', 'Afternoon'])],
+            'mode' => ['nullable', Rule::in(['in','out'])],
         ]);
 
         if ($type === 'mechanic' && ($validated['shift'] ?? 'all') === 'Afternoon') {
@@ -50,8 +55,6 @@ class BatchAttendanceController extends Controller
 
         $people = $personModel::query()
             ->where('employment_status', 'Active')
-            ->when($type === 'mechanic', fn ($query) => $query->where('shift', 'Morning'))
-            ->when($type === 'mechanic' && $shift !== 'all', fn ($query) => $query->where('shift', $shift))
             ->orderBy($nameColumn)
             ->get();
 
@@ -59,6 +62,18 @@ class BatchAttendanceController extends Controller
             ->whereDate('attendance_date', $date)
             ->get()
             ->keyBy($idColumn);
+
+        if ($type === 'mechanic') {
+            $mode = $validated['mode'] ?? 'in';
+            $people = $people->filter(function ($person) use ($dateRecords, $idColumn, $mode) {
+                $record = $dateRecords->get((string) $person->{$idColumn});
+                if ($mode === 'in') {
+                    return ! $record || in_array($record->status, ['Unmarked', null, ''], true);
+                }
+                return $record && $record->time_in && ! $record->time_out
+                    && in_array($record->status, ['Present', 'Late', 'On Duty'], true);
+            })->values();
+        }
 
         // For drivers, show only personnel who still need attendance for
         // this date. A saved Present, Absent or On Leave record must not
@@ -89,11 +104,11 @@ class BatchAttendanceController extends Controller
                 'person_id' => $personId,
                 'recorded' => $record !== null && ! in_array($record->status, ['Unmarked', null, ''], true),
                 'name' => (string) $person->{$nameColumn},
-                'shift' => $type === 'driver' ? 'Morning' : (string) $person->shift,
+                'shift' => 'Morning', // Legacy persistence only; mechanic shift is no longer user-selected.
                 'attendance_date' => $date,
                 'time_in' => $this->timeValue($record?->time_in),
                 'time_out' => $this->timeValue($record?->time_out),
-                'status' => $status ?: ($type === 'driver' ? 'Unmarked' : 'Present'),
+                'status' => $status ?: 'Unmarked',
                 'availability' => $this->availabilityLabel($type, $record, $personId),
                 'assigned_job' => $type === 'mechanic'
                     ? (string) ($record?->assigned_job ?? '')
@@ -106,7 +121,8 @@ class BatchAttendanceController extends Controller
             'type' => $type,
             'date' => $date,
             'grace_minutes' => self::GRACE_MINUTES,
-            'shift_starts' => self::SHIFT_STARTS,
+            'shift_starts' => $type === 'mechanic' ? ['Morning' => self::MECHANIC_SHIFT_START] : self::SHIFT_STARTS,
+            'scheduled_shift_end' => $type === 'mechanic' ? self::MECHANIC_SHIFT_END : null,
             'rows' => $rows,
         ]);
     }
@@ -114,9 +130,11 @@ class BatchAttendanceController extends Controller
     public function store(Request $request, string $type): JsonResponse
     {
         $this->assertType($type);
+        $this->authorizeType($request, $type, 'edit');
 
         $validated = $request->validate([
             'attendance_date' => ['required', 'date'],
+            'mode' => ['nullable', Rule::in(['in','out'])],
             'rows' => ['required', 'array', 'min:1', 'max:300'],
             'rows.*.person_id' => ['required', 'string', 'max:100'],
             'rows.*.name' => ['required', 'string', 'max:255'],
@@ -185,6 +203,29 @@ class BatchAttendanceController extends Controller
                         ->whereDate('attendance_date', $date)
                         ->lockForUpdate()->first();
 
+                    if ($type === 'mechanic' && ($validated['mode'] ?? 'in') === 'out') {
+                        if (! $existing || ! $existing->time_in || $existing->time_out
+                            || ! in_array($existing->status, ['Present', 'Late', 'On Duty'], true)) {
+                            throw ValidationException::withMessages([
+                                "rows.{$index}.person_id" => 'Mechanic must have a recorded Time In and no Time Out.',
+                            ]);
+                        }
+                        $out = $row['time_out'] ?? null;
+                        if (! $out) {
+                            throw ValidationException::withMessages([
+                                "rows.{$index}.time_out" => 'A Time Out is required.',
+                            ]);
+                        }
+                        if (Carbon::parse($out)->lessThanOrEqualTo(Carbon::parse($existing->time_in))) {
+                            throw ValidationException::withMessages([
+                                "rows.{$index}.time_out" => 'Time Out must be later than Time In.',
+                            ]);
+                        }
+                        $existing->update(['time_out' => $out . ':00']);
+                        $saved++;
+                        continue;
+                    }
+
                     // A batch is create-only: never silently replace an existing
                     // daily record, including one linked to a trip or job order.
                     if ($existing && ! in_array($existing->status, ['Unmarked', null, ''], true)) {
@@ -200,12 +241,14 @@ class BatchAttendanceController extends Controller
                             "rows.{$index}.person_id" => 'Attendance is linked to a trip assignment and cannot be changed through batch attendance.',
                         ]);
                     }
-                    if ($type === 'mechanic' && JobOrder::query()
-                        ->where('assigned_mechanic', $person->mechanic_name)
+                    $hasOngoingJo = $type === 'mechanic' && JobOrder::query()
+                        ->assignedToMechanic($person->mechanic_name, $person->mechanic_id)
                         ->where('status', 'On Going')
-                        ->exists()) {
+                        ->where('review_status', 'Approved')
+                        ->exists();
+                    if ($hasOngoingJo && in_array($row['status'], ['Absent', 'On Leave'], true)) {
                         throw ValidationException::withMessages([
-                            "rows.{$index}.person_id" => 'This mechanic has an ongoing Job Order. Attendance must not be changed through the batch.',
+                            "rows.{$index}.status" => 'This mechanic has an approved ongoing Job Order. Resolve the assignment before marking Absent or On Leave.',
                         ]);
                     }
 
@@ -224,7 +267,7 @@ class BatchAttendanceController extends Controller
                         }
 
                         $status = $type === 'mechanic'
-                            ? $this->attendanceStatus($row['shift'], $timeIn)
+                            ? $this->attendanceStatus($row['shift'], $timeIn, true)
                             : 'Present';
                     }
 
@@ -282,9 +325,9 @@ class BatchAttendanceController extends Controller
         ]);
     }
 
-    private function attendanceStatus(string $shift, string $timeIn): string
+    private function attendanceStatus(string $shift, string $timeIn, bool $mechanic = false): string
     {
-        $start = Carbon::createFromFormat('H:i:s', self::SHIFT_STARTS[$shift]);
+        $start = Carbon::createFromFormat('H:i:s', $mechanic ? self::MECHANIC_SHIFT_START : self::SHIFT_STARTS[$shift]);
         $actual = Carbon::createFromFormat('H:i', $timeIn);
 
         return $actual->greaterThan($start->copy()->addMinutes(self::GRACE_MINUTES))
@@ -302,8 +345,19 @@ class BatchAttendanceController extends Controller
         }
 
         if ($type === 'mechanic') {
-            return trim((string) ($record?->assigned_job ?? '')) !== ''
-                ? 'On Job'
+            if (! $record || ! $record->time_in
+                || ! in_array($record->status, ['Present', 'Late', 'On Duty'], true)) {
+                return 'Not recorded';
+            }
+            $mechanic = Mechanic::query()->where('mechanic_id', $personId)->first();
+            $onApprovedJo = $mechanic && JobOrder::query()
+                ->assignedToMechanic($mechanic->mechanic_name, $mechanic->mechanic_id)
+                ->where('status', 'On Going')
+                ->where('review_status', 'Approved')
+                ->exists();
+
+            return $onApprovedJo || trim((string) ($record?->assigned_job ?? '')) !== ''
+                ? 'On Duty'
                 : 'Available';
         }
 
@@ -343,6 +397,18 @@ class BatchAttendanceController extends Controller
     private function personIdColumn(string $type): string
     {
         return $type === 'driver' ? 'driver_id' : 'mechanic_id';
+    }
+
+    private function authorizeType(Request $request, string $type, string $permission): void
+    {
+        $department = strtolower(trim((string) $request->user()?->department));
+        if ($type === 'mechanic') {
+            abort_unless(in_array($department, ['maintenance', 'admin'], true), 403);
+        } else {
+            abort_unless(in_array($department, ['operation', 'admin'], true), 403);
+        }
+        $module = $type === 'mechanic' ? 'maintenance' : 'operation';
+        abort_unless($request->user()?->hasSystemPermission($module, $permission), 403);
     }
 
     private function assertType(string $type): void

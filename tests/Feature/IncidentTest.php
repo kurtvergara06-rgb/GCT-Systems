@@ -79,7 +79,7 @@ class IncidentTest extends TestCase
             'estimated_arrival_time' => '06:00:00',
             'shift' => 'Morning',
             'assignment_status' => 'Assigned',
-            'status' => 'Ready',
+            'status' => 'Dispatched',
             'created_by' => $this->user->id,
         ]);
 
@@ -91,6 +91,93 @@ class IncidentTest extends TestCase
             'bus_id' => $this->bus->id,
             'assigned_by' => $this->user->id,
         ]);
+    }
+
+    public function test_bus_dropdown_only_offers_in_progress_trip_assignments(): void
+    {
+        $this->actingAs($this->user)
+            ->get(route('incidents'))
+            ->assertOk()
+            ->assertSee('data-bus-id="'.$this->bus->id.'"', false)
+            ->assertSee('Select a bus on an In Progress trip.');
+
+        $this->tripSchedule->update(['status' => 'Ready']);
+
+        $this->actingAs($this->user)
+            ->get(route('incidents'))
+            ->assertOk()
+            ->assertDontSee('data-bus-id="'.$this->bus->id.'"', false);
+
+        $this->actingAs($this->user)
+            ->post(route('incidents.store'), [
+                'bus_id' => $this->bus->id,
+                'incident_type' => 'Accident/Road Incident',
+                'location' => 'Test location',
+            ])
+            ->assertSessionHasErrors('bus_id');
+    }
+
+    public function test_overnight_in_progress_trip_remains_eligible_for_incident_reporting(): void
+    {
+        $yesterday = now(config('app.business_timezone', 'Asia/Manila'))
+            ->subDay()->toDateString();
+        $this->tripSchedule->update([
+            'trip_date' => $yesterday,
+            'departure_time' => '23:30:00',
+            'estimated_arrival_time' => '00:30:00',
+        ]);
+
+        $this->actingAs($this->user)
+            ->get(route('incidents'))
+            ->assertOk()
+            ->assertSee('data-bus-id="'.$this->bus->id.'"', false);
+
+        $this->actingAs($this->user)
+            ->post(route('incidents.store'), [
+                'bus_id' => $this->bus->id,
+                'trip_schedule_id' => $this->tripSchedule->id,
+                'incident_type' => 'Accident/Road Incident',
+                'location' => 'Overnight route',
+                'description' => 'Operational incident reported after midnight.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('incidents', [
+            'trip_schedule_id' => $this->tripSchedule->id,
+            'bus_id' => $this->bus->id,
+            'location' => 'Overnight route',
+        ]);
+    }
+
+    public function test_predeparture_ready_trip_accepts_breakdown_but_not_ordinary_road_incident(): void
+    {
+        $this->tripSchedule->update(['status' => 'Ready']);
+
+        $this->actingAs($this->user)
+            ->post(route('incidents.store'), [
+                'trip_schedule_id' => $this->tripSchedule->id,
+                'bus_id' => $this->bus->id,
+                'incident_type' => 'Accident/Road Incident',
+                'location' => 'Ready trip terminal',
+            ])
+            ->assertSessionHasErrors('bus_id');
+
+        $this->actingAs($this->user)
+            ->post(route('incidents.store'), [
+                'trip_schedule_id' => $this->tripSchedule->id,
+                'bus_id' => $this->bus->id,
+                'incident_type' => 'Bus Breakdown',
+                'location' => 'Ready trip terminal',
+                'description' => 'Bus cannot depart.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('incidents', [
+            'trip_schedule_id' => $this->tripSchedule->id,
+            'incident_type' => 'Bus Breakdown',
+            'bus_id' => $this->bus->id,
+        ]);
+        $this->assertSame('Under Maintenance', $this->bus->fresh()->status);
     }
 
     public function test_driver_can_submit_an_incident(): void
@@ -122,6 +209,31 @@ class IncidentTest extends TestCase
         $this->assertDatabaseHas('incident_responses', [
             'status' => 'Reported',
             'notes' => 'Incident reported by driver.',
+        ]);
+    }
+
+    public function test_ordinary_road_incident_does_not_place_bus_under_maintenance(): void
+    {
+        $assignment = $this->tripSchedule->assignments()->firstOrFail();
+
+        $this->actingAs($this->user)
+            ->post(route('incidents.store'), [
+                'trip_schedule_id' => $this->tripSchedule->id,
+                'trip_assignment_id' => $assignment->id,
+                'bus_id' => $this->bus->id,
+                'incident_type' => 'Accident/Road Incident',
+                'location' => 'Along Highway, Batangas City',
+                'description' => 'Minor road incident with no mechanical failure.',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('Active', $this->bus->fresh()->status);
+        $this->assertDatabaseHas('incidents', [
+            'trip_schedule_id' => $this->tripSchedule->id,
+            'bus_id' => $this->bus->id,
+            'incident_type' => 'Accident/Road Incident',
+            'active_breakdown_key' => null,
         ]);
     }
 
@@ -302,9 +414,9 @@ class IncidentTest extends TestCase
         ]);
 
         $this->actingAs($this->user)
-            ->get(route('incidents.show', ['incident' => $incident->incident_no]))
+            ->get(route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]))
             ->assertOk()
-            ->assertSee('Available Reserve Buses')
+            ->assertSee('Select an eligible reserve bus')
             ->assertSee('BUS-REPL-001');
 
         $this->actingAs($this->user)->post(route('incidents.response', $incident), [
@@ -344,7 +456,7 @@ class IncidentTest extends TestCase
         ]);
 
         $this->actingAs($this->user)
-            ->get(route('incidents.show', ['incident' => $incident->incident_no]))
+            ->get(route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]))
             ->assertOk()
             ->assertDontSee('BUS-REGULAR-002');
 
@@ -491,11 +603,11 @@ class IncidentTest extends TestCase
         $incident = $this->createIncident('Bus Breakdown');
 
         $this->actingAs($this->user)
-            ->get(route('incidents.show', ['incident' => $incident->incident_no]))
+            ->get(route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]))
             ->assertOk()
             ->assertSee($incident->incident_no)
             ->assertSee('Bus Breakdown')
-            ->assertSee('Operations Actions');
+            ->assertSee('Incident Workflow');
     }
 
     public function test_embedded_show_renders_the_complete_incident_workflow_workspace(): void
@@ -655,6 +767,34 @@ class IncidentTest extends TestCase
         $this->assertSame(1, Incident::where('incident_type', 'Bus Breakdown')->count());
     }
 
+    public function test_history_incidents_have_only_a_read_only_view_action(): void
+    {
+        $incident = $this->createIncident('Traffic');
+        $incident->update(['status' => 'Resolved', 'resolved_at' => now()]);
+
+        $response = $this->actingAs($this->user)
+            ->get(route('incidents', ['tab' => 'history']))
+            ->assertOk()
+            ->assertSee($incident->incident_no);
+
+        $html = $response->getContent();
+        $this->assertMatchesRegularExpression('/data-incident-no="'.preg_quote($incident->incident_no, '/').'"/', $html);
+        preg_match('/<tr\\s+data-incident-record\\b[^>]*data-incident-no="'.preg_quote($incident->incident_no, '/').'".*?<\\/tr>/s', $html, $matches);
+        $this->assertNotEmpty($matches, 'Expected the resolved incident row in History.');
+        $row = $matches[0];
+        $this->assertStringContainsString('class="inc-history-view-action"', $row);
+        $this->assertStringContainsString('data-incident-modal-action="view"', $row);
+        $this->assertStringNotContainsString('inc-edit-action', $row);
+        $this->assertStringNotContainsString('inc-delete-action', $row);
+        $this->assertStringNotContainsString('data-incident-workflow-open', $row);
+
+        $active = $this->createIncident('Traffic');
+        $activeResponse = $this->actingAs($this->user)->get(route('incidents', ['tab' => 'active']))->assertOk();
+        $this->assertStringContainsString('inc-edit-action', $activeResponse->getContent());
+        $this->assertStringContainsString('inc-delete-action', $activeResponse->getContent());
+        $this->assertStringContainsString($active->incident_no, $activeResponse->getContent());
+    }
+
     public function test_index_page_renders_kpi_summary(): void
     {
         $this->createIncident('Bus Breakdown');
@@ -666,6 +806,18 @@ class IncidentTest extends TestCase
             ->assertSee('Active Incidents')
             ->assertSee('Active Breakdowns')
             ->assertSee('Resolved Today');
+    }
+
+    public function test_dispatched_replacement_still_counts_as_active_incident_and_breakdown(): void
+    {
+        $incident = $this->createIncident('Bus Breakdown');
+        $incident->update(['status' => 'Replacement Bus Dispatched']);
+
+        $this->actingAs($this->user)
+            ->get(route('incidents'))
+            ->assertOk()
+            ->assertSee('<p>Active Incidents</p><h2>1</h2>', false)
+            ->assertSee('<p>Active Breakdowns</p><h2>1</h2>', false);
     }
 
     private function reserveDispatchHead(): User

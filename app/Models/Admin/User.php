@@ -3,6 +3,7 @@
 namespace App\Models\Admin;
 
 use Database\Factories\UserFactory;
+use App\Notifications\GctResetPasswordNotification;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Storage;
     'role',
     'status',
     'last_login_at',
+    'password_changed_at',
     'avatar_path',
 ])]
 #[Hidden([
@@ -33,6 +35,11 @@ class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new GctResetPasswordNotification($token));
+    }
 
     protected static function newFactory(): UserFactory
     {
@@ -71,11 +78,27 @@ class User extends Authenticatable implements MustVerifyEmail
             return false;
         }
 
+        if ($module === 'analytics' && $capability !== 'view'
+            && ! (bool) data_get($rolePermission->permissions, 'analytics.view', false)) {
+            return false;
+        }
+
         return (bool) data_get(
             $rolePermission->permissions,
             $module.'.'.$capability,
             false
         );
+    }
+
+    public function canApproveReadyTripChanges(): bool
+    {
+        $department = strtolower(trim((string) $this->department));
+        $role = strtolower(trim((string) $this->role));
+
+        return $role === 'head'
+            && in_array($department, ['operation', 'admin'], true)
+            && $this->hasSystemPermission('operation', 'edit')
+            && $this->hasSystemPermission('operation', 'approve');
     }
 
     public function canAssignReserveBus(): bool
@@ -103,6 +126,7 @@ class User extends Authenticatable implements MustVerifyEmail
         return [
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'password_changed_at' => 'datetime',
             'must_change_password' => 'boolean',
             'onboarding_completed' => 'boolean',
             'onboarding_completed_at' => 'datetime',

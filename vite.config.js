@@ -26,7 +26,9 @@ export default defineConfig({
                 'resources/css/Main-styles/form-components.css',
                 'resources/css/Main-styles/record-action-buttons.css',
                 'resources/css/Main-styles/gct-scrollbar.css',
+                'resources/css/Main-styles/pr-details-modal.css',
                 'resources/css/Account/account.css',
+                'resources/css/Main-styles/account-preferences.css',
 
                 'resources/js/Main-js/partial-navigation.js',
                 'resources/js/Main-js/sidebar.js',
@@ -38,12 +40,16 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Login/login.css',
+                'resources/css/Login/legal.css',
                 'resources/js/Login/login.js',
+                'resources/js/Login/legal-modal.js',
 
                 // ======================================================
                 // ADMIN — DASHBOARD
                 // ======================================================
 
+                'resources/css/Admin/administration-standards.css',
+                'resources/css/Admin/admin-dark-mode.css',
                 'resources/css/Admin/admin-dashboard.css',
                 'resources/js/Admin/admin-dashboard.js',
 
@@ -83,9 +89,7 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Admin/Settings/general-settings.css',
-                'resources/css/Admin/Settings/notification-settings.css',
                 'resources/css/Admin/Settings/security-settings.css',
-                'resources/js/Admin/Settings/notification-settings.js',
 
                 // ======================================================
                 // ADMIN — ANALYTICS
@@ -98,11 +102,18 @@ export default defineConfig({
                 'resources/css/Admin/Analytics/overview/fleet-trip-redesign.css',
                 'resources/css/Admin/Analytics/overview/fleet-trip-rankings.css',
                 'resources/css/Admin/Analytics/model-status-stage.css',
+                'resources/css/Admin/Analytics/department-stage.css',
+                'resources/js/Admin/Analytics/department-stage.js',
+                'resources/css/Admin/Analytics/maintenance.css',
+                'resources/js/Admin/Analytics/maintenance.js',
+                'resources/css/Admin/Analytics/descriptive/descriptive-rebuild.css',
                 'resources/css/Admin/Analytics/descriptive/all.css',
                 'resources/css/Admin/Analytics/descriptive/fleet-trip.css',
                 'resources/css/Admin/Analytics/descriptive/fuel.css',
                 'resources/css/Admin/Analytics/descriptive/bus-health.css',
                 'resources/css/Admin/Analytics/descriptive/inventory.css',
+                'resources/css/Admin/Analytics/diagnostic/diagnostic-rebuild.css',
+                'resources/css/Admin/Analytics/prescriptive/prescriptive-rebuild.css',
                 'resources/css/Admin/Analytics/diagnostic/all.css',
                 'resources/css/Admin/Analytics/diagnostic/fleet-trip.css',
                 'resources/css/Admin/Analytics/diagnostic/fuel.css',
@@ -122,6 +133,9 @@ export default defineConfig({
                 'resources/css/Admin/Analytics/prescriptive/inventory.css',
                 'resources/css/Admin/Analytics/design-system.css',
 
+                'resources/js/Admin/Analytics/descriptive/descriptive-analytics.js',
+                'resources/js/Admin/Analytics/diagnostic/diagnostic-analytics.js',
+                'resources/js/Admin/Analytics/prescriptive/prescriptive-analytics.js',
                 'resources/js/Admin/Analytics/predictive/charts.js',
                 'resources/js/Admin/Analytics/predictive/fleet.js',
                 'resources/js/Admin/Analytics/predictive/fuel-model.js',
@@ -132,16 +146,21 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Maintenance/maintenance-dashboard.css',
+                'resources/css/Maintenance/maintenance-dark-mode.css',
                 'resources/css/Maintenance/referrals.css',
                 'resources/css/Maintenance/fuel-reports.css',
                 'resources/css/Maintenance/job-order.css',
+                'resources/css/Maintenance/item-requests.css',
                 'resources/css/Maintenance/mechanic-list.css',
                 'resources/css/Maintenance/mechanic-availability-enhancement.css',
                 'resources/css/Maintenance/pms-scheduling.css',
                 'resources/css/Maintenance/purchase-requests.css',
+                'resources/css/Maintenance/request-modal-shared.css',
 
+                'resources/js/Maintenance/maintenance-dashboard.js',
                 'resources/js/Maintenance/fuel-reports.js',
                 'resources/js/Maintenance/job-order.js',
+                'resources/js/Maintenance/item-requests.js',
                 'resources/js/Maintenance/pms-scheduling.js',
                 'resources/js/Maintenance/purchase-requests.js',
 
@@ -150,6 +169,7 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/dashboard-operation.css',
+                'resources/css/Operation/operation-dark-mode.css',
                 'resources/css/Operation/operation-action-buttons.css',
                 'resources/js/Operation/dashboard-operation.js',
 
@@ -172,6 +192,7 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/Routes/routes-stops.css',
+                'resources/css/Operation/Routes/route-pin-enhancements.css',
                 'resources/js/Operation/Routes/routes-stops.js',
 
                 // ======================================================
@@ -187,13 +208,20 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Operation/Scheduling_And_Dispatch/auto-dispatch.css',
+                'resources/css/Operation/Scheduling_And_Dispatch/auto-calendar.css',
                 'resources/css/Operation/Scheduling_And_Dispatch/client-trip-times.css',
+                'resources/css/Operation/Clients/client-master-list.css',
                 'resources/css/Operation/Scheduling_And_Dispatch/driver-bus-assignment.css',
+                'resources/css/Operation/Scheduling_And_Dispatch/assignment-calendar.css',
                 'resources/css/Operation/Scheduling_And_Dispatch/trip-schedule.css',
+                'resources/css/Operation/Scheduling_And_Dispatch/trip-calendar-status.css',
 
                 'resources/js/Operation/Scheduling_And_Dispatch/auto-scheduling.js',
+                'resources/js/Operation/Scheduling_And_Dispatch/auto-calendar.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/client-trip-times.js',
+                'resources/js/Operation/Clients/client-master-list.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/driver-bus-assignment.js',
+                'resources/js/Operation/Scheduling_And_Dispatch/assignment-calendar.js',
                 'resources/js/Operation/Scheduling_And_Dispatch/trip-schedule.js',
 
                 // ======================================================
@@ -222,15 +250,16 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Purchase/dashboard-purchase.css',
+                'resources/js/Purchase/dashboard-purchase.js',
+                'resources/css/Purchase/purchase-history.css',
                 'resources/css/Purchase/purchase-orders.css',
-                'resources/css/Purchase/scheduled-purchase.css',
                 'resources/css/Purchase/purchase-module-ui.css',
+                'resources/css/Purchase/purchase-dark-mode.css',
 
                 'resources/css/Purchase/Requested_Purchase/maintenance-requests.css',
                 'resources/css/Purchase/Requested_Purchase/inventory-restock.css',
 
                 'resources/js/Purchase/purchase-orders.js',
-                'resources/js/Purchase/scheduled-purchase.js',
                 'resources/js/Purchase/Requested_Purchase/maintenance-requests.js',
                 'resources/js/Purchase/Requested_Purchase/inventory-restock.js',
 
@@ -239,14 +268,19 @@ export default defineConfig({
                 // ======================================================
 
                 'resources/css/Warehouse/dashboard-warehouse.css',
+                'resources/css/Warehouse/warehouse-status.css',
+                'resources/css/Warehouse/warehouse-dark-mode.css',
                 'resources/css/Warehouse/inventory.css',
                 'resources/css/Warehouse/part-requests.css',
                 'resources/css/Warehouse/part-requests-cleanup.css',
                 'resources/css/Warehouse/stock-movements.css',
                 'resources/css/Warehouse/incoming-deliveries.css',
+                'resources/css/Warehouse/item-requests.css',
 
                 'resources/js/Warehouse/dashboard-warehouse.js',
                 'resources/js/Warehouse/inventory.js',
+                'resources/js/Warehouse/incoming-deliveries.js',
+                'resources/js/Warehouse/item-requests.js',
                 'resources/js/Warehouse/part-requests.js',
                 'resources/js/Warehouse/part-requests-cleanup.js',
             ],

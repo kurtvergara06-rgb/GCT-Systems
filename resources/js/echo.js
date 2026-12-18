@@ -20,15 +20,30 @@ window.GCTRealtimeConfig = Object.freeze({
     event: 'SystemDataUpdated',
 });
 
-window.Echo = window.Echo || new Echo({
-    broadcaster: 'reverb',
-    key: import.meta.env.VITE_REVERB_APP_KEY,
-    wsHost: reverbHost,
-    wsPort: reverbPort,
-    wssPort: reverbPort,
-    forceTLS: reverbUsesTls,
-    enabledTransports: ['ws', 'wss'],
-});
+// A missing public app key is a configuration problem, not a socket outage.
+// Avoid initializing Pusher with an empty key (which otherwise produces
+// repeated connection errors and may interrupt unrelated page JavaScript).
+const reverbAppKey = String(import.meta.env.VITE_REVERB_APP_KEY || '').trim();
+window.GCTRealtimeConfigurationReady = reverbAppKey.length > 0;
+// Always expose diagnostic status, even when configuration is incomplete and
+// no Echo connection can be constructed.
+window.GCTRealtimeHealth = {
+    state: window.GCTRealtimeConfigurationReady ? 'initializing' : 'disabled',
+    changedAt: new Date().toISOString(),
+};
+if (!window.GCTRealtimeConfigurationReady) {
+    console.warn('Realtime is disabled: VITE_REVERB_APP_KEY is not configured in the built assets.');
+} else {
+    window.Echo = window.Echo || new Echo({
+        broadcaster: 'reverb',
+        key: reverbAppKey,
+        wsHost: reverbHost,
+        wsPort: reverbPort,
+        wssPort: reverbPort,
+        forceTLS: reverbUsesTls,
+        enabledTransports: ['ws', 'wss'],
+    });
+}
 
 window.realtimePageRouteMap = {
     'Warehouse:PurchaseRequest': ['/warehouse/dashboard','/inventory','/part-requests','/warehouse/stock-movements','/purchase-requests','/job-orders','/maintenance-requests','/maintenance-dashboard','/purchase-orders','/admin/dashboard'],
@@ -56,7 +71,7 @@ window.realtimePageRouteMap = {
 window.showSystemNotification = function (message) {
     try {
         if (typeof window.showSystemToast === 'function') {
-            window.showSystemToast(message, 'info', 'System Updated', { timeout: 8000, keepRealtime: true });
+            window.showSystemToast(message, 'info', 'System Updated', { timeout: 5000 });
         }
     } catch (error) {
         console.warn('Realtime notification failed:', error);
@@ -300,10 +315,31 @@ window.listenForSystemUpdates = function () {
 
     if (!window.systemUpdatesConnectionBindingsStarted) {
         window.systemUpdatesConnectionBindingsStarted = true;
-        window.Echo.connector.pusher.connection.bind('connected', () => {
-            console.log('Realtime connected to Reverb.', window.GCTRealtimeConfig);
+        const connection = window.Echo.connector?.pusher?.connection;
+        // Public diagnostics only: never include the app secret, auth headers,
+        // private channels, event payloads, or signed connection parameters.
+        window.GCTRealtimeHealth = {
+            state: connection?.state || 'unavailable',
+            changedAt: new Date().toISOString(),
+        };
+        connection?.bind('state_change', ({ current }) => {
+            window.GCTRealtimeHealth = {
+                state: current,
+                changedAt: new Date().toISOString(),
+            };
         });
-        window.Echo.connector.pusher.connection.bind('error', (error) => console.error('Realtime Reverb connection error:', error));
+        connection?.bind('connected', () => {
+            console.info('Realtime connected to Reverb.', window.GCTRealtimeConfig);
+        });
+        connection?.bind('error', (error) => {
+            // The original error remains visible for troubleshooting, while
+            // GCTRealtimeHealth provides a safe, persistent state indicator.
+            console.error('Realtime Reverb connection error:', error);
+            window.GCTRealtimeHealth = {
+                state: connection?.state || 'error',
+                changedAt: new Date().toISOString(),
+            };
+        });
     }
 
     window.Echo.channel('system-updates').listen('.SystemDataUpdated', (payload) => {
@@ -322,6 +358,15 @@ window.listenForSystemUpdates = function () {
             const routeKey = `${payload.module}:${payload.entity}`;
             const watched = (window.realtimePageRouteMap[routeKey] || []).map(normalizePath);
             const isRelevantPage = watched.includes(currentPath);
+            const shellDepartment = document.getElementById('appSidebar')?.dataset.gctShell?.toLowerCase();
+            if (payload?.entity === 'RolePermission'
+                && shellDepartment === String(payload.module || '').toLowerCase()) {
+                // Analytics is not an operational table region; reauthorize it
+                // (and its sidebar) when permissions for this department change.
+                window.location.reload();
+                return;
+            }
+
 
             // Every client may receive the shared Reverb event, but user-facing
             // feedback must only appear where that module/entity is relevant.

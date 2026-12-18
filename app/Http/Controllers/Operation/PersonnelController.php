@@ -8,6 +8,7 @@ use App\Models\Operation\Driver;
 use App\Models\Maintenance\Bus;
 use App\Models\Operation\Mechanic;
 use App\Models\Operation\TripAssignment;
+use App\Services\Operation\OperationNumberSequenceService;
 use App\Support\TableSort;
 use App\Traits\SystemDataUpdateBroadcaster;
 use Illuminate\Http\RedirectResponse;
@@ -79,12 +80,22 @@ class PersonnelController extends Controller
             ->withQueryString();
 
         $driverIds = $drivers->getCollection()->pluck('driver_id');
+        // A single batched lookup replaces one TripAssignment EXISTS query per
+        // driver in the Blade table. Identity locking includes historical trips;
+        // deactivation locking retains its separate nonterminal-trip rule.
+        $identityLockedDriverIds = $driverIds->isEmpty() ? collect() : TripAssignment::query()
+            ->whereIn('driver_id', $driverIds)
+            ->distinct()
+            ->pluck('driver_id');
         $lockedDriverIds = $driverIds->isEmpty() ? collect() : TripAssignment::query()
             ->whereIn('driver_id', $driverIds)
             ->whereHas('tripSchedule', fn ($query) => $query->whereNotIn('status', ['Cancelled', 'Completed']))
             ->pluck('driver_id');
-        $drivers->getCollection()->each(function (Driver $driver) use ($lockedDriverIds): void {
-            $driver->deactivation_locked = $lockedDriverIds->contains($driver->driver_id);
+        $identityLocked = $identityLockedDriverIds->flip();
+        $deactivationLocked = $lockedDriverIds->flip();
+        $drivers->getCollection()->each(function (Driver $driver) use ($identityLocked, $deactivationLocked): void {
+            $driver->identity_locked = (bool) $driver->attendances_exists || $identityLocked->has($driver->driver_id);
+            $driver->deactivation_locked = $deactivationLocked->has($driver->driver_id);
         });
 
         $availableBuses = Bus::query()
@@ -102,7 +113,11 @@ class PersonnelController extends Controller
     {
         $query = Mechanic::query();
         $recordedSpecializations = $this->recordedMechanicSpecializations();
-        $specializationOptions = collect(array_keys(self::MECHANIC_SPECIALIZATIONS));
+        $customSpecializationIds = DB::table('mechanic_specialization_options')->pluck('id', 'name');
+        // Picker choices are database-managed, not hardcoded.
+        $specializationOptions = DB::table('mechanic_specialization_options')
+            ->orderBy('name')
+            ->pluck('name');
 
         $stats = [
             'total' => (clone $query)->count(),
@@ -119,7 +134,6 @@ class PersonnelController extends Controller
                 $query->where(function ($nested) use ($search, $specializationTerms): void {
                     $nested->where('mechanic_id', 'like', "%{$search}%")
                         ->orWhere('mechanic_name', 'like', "%{$search}%")
-                        ->orWhere('shift', 'like', "%{$search}%")
                         ->orWhere('contact_number', 'like', "%{$search}%")
                         ->orWhere('specialization', 'like', "%{$search}%");
 
@@ -131,7 +145,6 @@ class PersonnelController extends Controller
                 });
             })
             ->where('employment_status', $request->query('tab') === 'history' ? 'Inactive' : 'Active')
-            ->when($request->filled('shift'), fn ($query) => $query->where('shift', $request->shift))
             ->when($request->filled('specialization'), function ($query) use ($request): void {
                 $terms = $this->specializationSearchTerms((string) $request->specialization);
 
@@ -141,7 +154,7 @@ class PersonnelController extends Controller
                     }
                 });
             });
-        TableSort::apply($mechanicsQuery, $request, ['mechanic_name' => 'mechanic_name', 'mechanic_id' => 'mechanic_id', 'shift' => 'shift', 'employment_status' => 'employment_status'], 'mechanic_name');
+        TableSort::apply($mechanicsQuery, $request, ['mechanic_name' => 'mechanic_name', 'mechanic_id' => 'mechanic_id', 'employment_status' => 'employment_status'], 'mechanic_name');
         $mechanics = $mechanicsQuery
             ->paginate(12)
             ->withQueryString();
@@ -157,18 +170,16 @@ class PersonnelController extends Controller
             })
         );
 
-        $mechanicNames = $mechanics->getCollection()->pluck('mechanic_name');
-        $lockedMechanicNames = $mechanicNames->isEmpty() ? collect() : JobOrder::query()
-            ->whereIn('assigned_mechanic', $mechanicNames)
-            ->where('status', 'On Going')
-            ->pluck('assigned_mechanic');
-        $mechanics->getCollection()->each(function (Mechanic $mechanic) use ($lockedMechanicNames): void {
-            $mechanic->deactivation_locked = $lockedMechanicNames->contains($mechanic->mechanic_name);
+        $mechanics->getCollection()->each(function (Mechanic $mechanic): void {
+            $mechanic->deactivation_locked = JobOrder::query()
+                ->assignedToMechanic($mechanic->mechanic_name, $mechanic->mechanic_id)
+                ->where('status', 'On Going')->where('review_status', 'Approved')->exists();
         });
 
+        $maintenanceJobCatalog = DB::table('maintenance_job_catalog')->orderBy('name')->get();
         return view(
             'Operation.Personnel Management.mechanic_master_list',
-            compact('mechanics', 'stats', 'specializationOptions')
+            compact('mechanics', 'stats', 'specializationOptions', 'customSpecializationIds', 'maintenanceJobCatalog')
         );
     }
 
@@ -179,6 +190,13 @@ class PersonnelController extends Controller
         unset($validated['bus_ids']);
         $driver = DB::transaction(function () use ($validated, $busIds): Driver {
             $this->assertBusesAvailableForDriver($busIds);
+            // Allocate the external driver identifier server-side; do not trust form input.
+            // Keep existing historical IDs unchanged and reserve new IDs atomically.
+            $existingMaximum = Driver::query()->pluck('driver_id')
+                ->map(fn ($id) => preg_match('/^DRV-(\\d+)$/', (string) $id, $matches) ? (int) $matches[1] : 0)
+                ->max() ?? 0;
+            $validated['driver_id'] = 'DRV-'.app(OperationNumberSequenceService::class)
+                ->next('driver_id', max(3120, $existingMaximum));
             $driver = Driver::create($validated);
             $driver->authorizedBuses()->sync($busIds);
             return $driver;
@@ -207,16 +225,12 @@ class PersonnelController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Driver ID and name are historical join keys in attendance and
-            // trip records. They cannot change after linked records exist.
-            $hasHistory = $lockedDriver->attendances()->exists()
-                || TripAssignment::query()->where('driver_id', $lockedDriver->driver_id)->exists();
-            if ($hasHistory && (
-                $validated['driver_id'] !== $lockedDriver->driver_id
-                || $validated['driver_name'] !== $lockedDriver->driver_name
-            )) {
+            // Driver ID is the permanent identity key. Correcting the current
+            // display name is allowed; historical attendance/assignment/DDR
+            // name snapshots are deliberately preserved for audit integrity.
+            if ($validated['driver_id'] !== $lockedDriver->driver_id) {
                 throw ValidationException::withMessages([
-                    'driver_id' => 'Driver ID and name cannot be changed after attendance or trip history exists.',
+                    'driver_id' => 'Driver ID is permanent and cannot be changed.',
                 ]);
             }
 
@@ -291,6 +305,7 @@ class PersonnelController extends Controller
 
     public function storeMechanic(Request $request): RedirectResponse
     {
+        $this->authorizeMaintenanceMechanicEdit();
         $mechanic = Mechanic::create($this->validateMechanic($request));
 
         $this->broadcastSystemDataUpdated(
@@ -306,6 +321,7 @@ class PersonnelController extends Controller
 
     public function updateMechanic(Request $request, Mechanic $mechanic): RedirectResponse
     {
+        $this->authorizeMaintenanceMechanicEdit();
         $validated = $this->validateMechanic($request, $mechanic);
 
         $mechanic = DB::transaction(function () use ($mechanic, $validated): Mechanic {
@@ -348,6 +364,7 @@ class PersonnelController extends Controller
 
     public function deactivateMechanic(Mechanic $mechanic): RedirectResponse
     {
+        $this->authorizeMaintenanceMechanicEdit();
         $mechanic = DB::transaction(function () use ($mechanic): Mechanic {
             $lockedMechanic = Mechanic::query()
                 ->whereKey($mechanic->id)
@@ -373,6 +390,7 @@ class PersonnelController extends Controller
 
     public function activateMechanic(Mechanic $mechanic): RedirectResponse
     {
+        $this->authorizeMaintenanceMechanicEdit();
         $mechanic->update(['employment_status' => 'Active']);
 
         $this->broadcastSystemDataUpdated(
@@ -386,10 +404,22 @@ class PersonnelController extends Controller
         return back()->with('success', 'Mechanic has been reactivated and is available for future attendance records.');
     }
 
+    private function authorizeMaintenanceMechanicEdit(): void
+    {
+        $user = auth()->user();
+        abort_unless(
+            in_array(strtolower(trim((string) $user?->department)), ['maintenance', 'admin'], true)
+                && ($user?->hasSystemPermission('maintenance', 'edit') ?? false),
+            403,
+            'Mechanic records belong to Maintenance.'
+        );
+    }
+
     private function validateDriver(Request $request, ?Driver $driver = null): array
     {
         $request->merge([
-            'driver_id' => trim((string) $request->input('driver_id')),
+            // Existing driver IDs are permanent history keys. New IDs are generated on store.
+            'driver_id' => $driver?->driver_id ?? '',
             'driver_name' => trim((string) $request->input('driver_name')),
             // Preserve the existing shift on edit; use legacy Morning default only
             // for newly created drivers until the scheduling/attendance phase is migrated.
@@ -399,7 +429,7 @@ class PersonnelController extends Controller
         if ($request->boolean('bus_ids_present')) $request->merge(['bus_ids' => $request->input('bus_ids', [])]);
 
         $validated = $request->validate([
-            'driver_id' => ['required', 'string', 'max:100', Rule::unique('drivers', 'driver_id')->ignore($driver?->id)],
+            'driver_id' => [$driver ? 'required' : 'nullable', 'string', 'max:100', Rule::unique('drivers', 'driver_id')->ignore($driver?->id)],
             'driver_name' => ['required', 'string', 'max:255', Rule::unique('drivers', 'driver_name')->ignore($driver?->id)],
             'shift' => ['required', Rule::in(['Morning', 'Afternoon'])],
             'contact_number' => ['nullable', 'string', 'max:50'],
@@ -432,7 +462,6 @@ class PersonnelController extends Controller
         $validated = $request->validate([
             'mechanic_id' => ['required', 'string', 'max:100', Rule::unique('mechanics', 'mechanic_id')->ignore($mechanic?->id)],
             'mechanic_name' => ['required', 'string', 'max:255', Rule::unique('mechanics', 'mechanic_name')->ignore($mechanic?->id)],
-            'shift' => ['required', Rule::in(['Morning', 'Afternoon'])],
             'specialization' => ['nullable', 'string', 'max:1000'],
             'contact_number' => ['nullable', 'string', 'max:50'],
             'employment_status' => ['required', Rule::in(['Active', 'Inactive'])],
@@ -449,6 +478,9 @@ class PersonnelController extends Controller
             ]);
         }
 
+        // Retain the legacy database-required shift without asking users for one.
+        // On updates preserve the existing value to avoid changing attendance-related data.
+        $validated['shift'] = $mechanic?->shift ?? 'Morning';
         $validated['specialization'] = $this->normalizeSpecializations($validated['specialization'] ?? null);
 
         return $validated;
@@ -509,8 +541,9 @@ class PersonnelController extends Controller
     private function assertMechanicCanBeDeactivated(Mechanic $mechanic): void
     {
         $hasOngoingJobOrder = JobOrder::query()
-            ->where('assigned_mechanic', $mechanic->mechanic_name)
+            ->assignedToMechanic($mechanic->mechanic_name, $mechanic->mechanic_id)
             ->where('status', 'On Going')
+            ->where('review_status', 'Approved')
             ->lockForUpdate()
             ->first() !== null;
 
@@ -519,6 +552,75 @@ class PersonnelController extends Controller
                 'employment_status' => 'This mechanic cannot be deactivated while assigned to an ongoing Job Order.',
             ]);
         }
+    }
+
+    public function storeMechanicSpecialization(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $this->authorizeMaintenanceMechanicEdit();
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:100', 'regex:/^[\\pL\\pN][\\pL\\pN \\&\\/\\-\\(\\)]+$/u'],
+        ]);
+        $name = preg_replace('/\\s+/u', ' ', trim($validated['name']));
+        $normalized = mb_strtolower($name);
+        // Catalog entries are the source of truth for selectable choices.
+        // Historical mechanic profile values must not block re-adding a removed option.
+        $known = DB::table('mechanic_specialization_options')
+            ->where('normalized_name', $normalized)
+            ->exists();
+        if ($known) {
+            return response()->json(['message' => 'This specialization already exists.'], 422);
+        }
+
+        try {
+            DB::table('mechanic_specialization_options')->insert([
+                'name' => $name,
+                'normalized_name' => $normalized,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $exception) {
+            return response()->json(['message' => 'This specialization already exists.'], 422);
+        }
+
+        $option = DB::table('mechanic_specialization_options')
+            ->where('normalized_name', $normalized)
+            ->first();
+
+        return response()->json([
+            'name' => $name,
+            'delete_url' => route('maintenance.personnel.mechanics.specializations.destroy', $option->id),
+        ], 201);
+    }
+
+    public function deleteMechanicSpecialization(Request $request, int $specialization): \Illuminate\Http\JsonResponse
+    {
+        $this->authorizeMaintenanceMechanicEdit();
+        $option = DB::table('mechanic_specialization_options')->where('id', $specialization)->first();
+        if (! $option) {
+            return response()->json(['message' => 'Custom specialization not found.'], 404);
+        }
+
+        $inUse = Mechanic::query()->whereNotNull('specialization')->pluck('specialization')
+            ->contains(fn ($value) => $this->canonicalizeSpecializationList($value)
+                ->contains(fn ($name) => mb_strtolower($name) === $option->normalized_name));
+        if ($inUse) {
+            return response()->json(['message' => 'This specialization is assigned to a mechanic and cannot be deleted.'], 409);
+        }
+
+        // Also protect qualifications referenced by Maintenance Job Catalog entries.
+        $usedByJobs = DB::table('maintenance_job_catalog')->pluck('specializations')
+            ->contains(function ($json) use ($option) {
+                $skills = json_decode((string) $json, true);
+                return is_array($skills) && collect($skills)->contains(
+                    fn ($skill) => mb_strtolower(trim((string) $skill)) === $option->normalized_name
+                );
+            });
+        if ($usedByJobs) {
+            return response()->json(['message' => 'This specialization is required by a Maintenance Job. Remove that mapping first.'], 409);
+        }
+
+        DB::table('mechanic_specialization_options')->where('id', $specialization)->delete();
+        return response()->json(['success' => true]);
     }
 
     private function recordedMechanicSpecializations(): Collection

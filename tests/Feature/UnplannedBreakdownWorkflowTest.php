@@ -9,6 +9,8 @@ use App\Models\Maintenance\MaintenanceReferral;
 use App\Models\Operation\Driver;
 use App\Models\Operation\DriverAttendance;
 use App\Models\Operation\Incident;
+use App\Models\Operation\Mechanic;
+use App\Models\Operation\MechanicAttendance;
 use App\Models\Operation\ShuttleRoute;
 use App\Models\Operation\TripAssignment;
 use App\Models\Operation\TripSchedule;
@@ -91,6 +93,10 @@ class UnplannedBreakdownWorkflowTest extends TestCase
             'assigned_by' => $operationHead->id,
         ]);
 
+        $this->assertSame($originalBus->id, $assignment->bus_id);
+        $this->assertSame($driver->driver_id, $assignment->driver_id);
+        $this->assertSame($driver->driver_name, $assignment->driver_name);
+
         $incident = Incident::create([
             'incident_no' => 'INC-BRK-0001',
             'trip_schedule_id' => $trip->id,
@@ -109,9 +115,19 @@ class UnplannedBreakdownWorkflowTest extends TestCase
         $this->assertTrue($incident->is_unplanned_breakdown);
         $this->assertSame('Under Maintenance', $originalBus->fresh()->status);
 
+        $this->actingAs($operationHead)
+            ->get(route('driver-bus-assignment', ['trip_date' => $trip->trip_date->toDateString()]))
+            ->assertOk()
+            ->assertSee('Incident Hold');
+
         $this->actingAs($operationHead)->post(route('incidents.response', $incident), [
             'notes' => 'OIC instructed reserve deployment.',
         ])->assertSessionHasNoErrors();
+
+        $this->actingAs($operationHead)
+            ->get(route('driver-bus-assignment', ['trip_date' => $trip->trip_date->toDateString()]))
+            ->assertOk()
+            ->assertSee('Incident Hold');
 
         $this->actingAs($operationHead)
             ->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
@@ -131,6 +147,13 @@ class UnplannedBreakdownWorkflowTest extends TestCase
         $this->assertSame($driver->driver_name, $assignment->driver_name);
         $this->assertSame($route->id, $trip->shuttle_route_id);
         $this->assertSame('Dispatched', $trip->status);
+        $this->assertSame('Under Maintenance', $originalBus->fresh()->status);
+
+        $this->actingAs($operationHead)
+            ->get(route('driver-bus-assignment', ['trip_date' => $trip->trip_date->toDateString()]))
+            ->assertOk()
+            ->assertSee('Incident Hold')
+            ->assertSee('Reserve Deployed');
 
         $this->assertDatabaseHas('incident_replacements', [
             'incident_id' => $incident->id,
@@ -187,6 +210,17 @@ class UnplannedBreakdownWorkflowTest extends TestCase
             'created_by' => $operationHead->id,
         ]);
 
+        // A real dispatched assignment must not prevent an approved breakdown
+        // referral from opening its repair Job Order.
+        TripAssignment::create([
+            'trip_schedule_id' => $trip->id,
+            'driver_id' => 'DRV-BRK-002',
+            'driver_name' => 'Breakdown Driver',
+            'bus_id' => $bus->id,
+            'assigned_by' => $operationHead->id,
+        ]);
+        $this->assertTrue($bus->hasOngoingDispatch());
+
         $incident = Incident::create([
             'incident_no' => 'INC-BRK-0002',
             'trip_schedule_id' => $trip->id,
@@ -216,7 +250,31 @@ class UnplannedBreakdownWorkflowTest extends TestCase
 
         $this->actingAs($maintenanceStaff)
             ->post(route('maintenance-referrals.job-order.store', $referral))
-            ->assertRedirect();
+            ->assertRedirect(route('job-orders', ['maintenance_referral_id' => $referral->id]));
+
+        $this->assertDatabaseMissing('job_orders', ['maintenance_referral_id' => $referral->id]);
+
+        $mechanic = Mechanic::create([
+            'mechanic_id' => 'MEC-BRK-002',
+            'mechanic_name' => 'Breakdown Electrical Specialist',
+            'specialization' => 'Electrical, Diagnostics',
+            'employment_status' => 'Active',
+        ]);
+        MechanicAttendance::create([
+            'mechanic_id' => $mechanic->mechanic_id,
+            'mechanic_name' => $mechanic->mechanic_name,
+            'attendance_date' => now(config('app.business_timezone', 'Asia/Manila'))->toDateString(),
+            'status' => 'Present',
+        ]);
+
+        $this->actingAs($maintenanceStaff)->post(route('job-orders.store'), [
+            'maintenance_referral_id' => $referral->id,
+            'bus_no' => $bus->bus_no,
+            'problem_issue' => '[Unplanned Breakdown] Trip T-BRK-002 on Malvar Shuttle Route. '.$incident->description,
+            'maintenance_type' => 'Repair',
+            'maintenance_jobs' => ['Wiring and Electrical Troubleshooting'],
+            'mechanic_ids' => [$mechanic->id],
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
         $jobOrder = JobOrder::query()->where('incident_id', $incident->id)->firstOrFail();
 
@@ -324,12 +382,22 @@ class UnplannedBreakdownWorkflowTest extends TestCase
         $this->assertSame('Under Maintenance', $originalBus->fresh()->status);
         $this->assertSame('Scheduled', $trip->fresh()->status);
 
+        $this->actingAs($operationHead)
+            ->get(route('driver-bus-assignment', ['trip_date' => $today]))
+            ->assertOk()
+            ->assertSee('Incident Hold');
+
         // 2. Record OIC response and deploy Reserve Bus
         $this->actingAs($operationHead)
             ->post(route('incidents.response', ['incident' => $incident->incident_no]), [
                 'notes' => 'OIC authorized Reserve Bus BUS-SCEN-A-RES.',
             ])
             ->assertSessionHasNoErrors();
+
+        $this->actingAs($operationHead)
+            ->get(route('driver-bus-assignment', ['trip_date' => $today]))
+            ->assertOk()
+            ->assertSee('Incident Hold');
 
         $this->actingAs($operationHead)
             ->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
@@ -353,6 +421,8 @@ class UnplannedBreakdownWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('BUS-SCEN-A-RES')
             ->assertSee('Reserve Deployed')
+            ->assertSee('Incident Hold')
+            ->assertDontSee('Ready · Reserve')
             ->assertSee('OIC Approved')
             ->assertDontSee('Approval Not Recorded');
 
@@ -536,20 +606,19 @@ class UnplannedBreakdownWorkflowTest extends TestCase
             'reported_by' => $operationHead->id,
         ]);
 
-        // Active relief drivers are eligible without DDR attendance; busy drivers and unavailable buses remain excluded.
+        // Embedded workflow is the interactive modal; driver choice is intentionally absent.
         $this->actingAs($operationHead)
-            ->get(route('incidents.show', ['incident' => $incident->incident_no]))
+            ->get(route('incidents.show', ['incident' => $incident->incident_no, 'embedded' => 1]))
             ->assertOk()
             ->assertSee('BUS-BD-RES-FREE')
             ->assertDontSee('BUS-BD-RES-BUSY')
             ->assertDontSee('BUS-BD-RES-JO')
-            ->assertSee('Eligible Relief Driver')
-            ->assertDontSee('Busy Overlapping Driver')
-            ->assertSee('Absent Replacement Driver');
+            ->assertDontSee('Driver for trip continuation')
+            ->assertDontSee('replacement_driver_attendance_id');
 
         $this->actingAs($operationHead)
             ->post(route('incidents.response', ['incident' => $incident->incident_no]), [
-                'notes' => 'OIC approved reserve bus deployment and relief driver.',
+                'notes' => 'OIC approved reserve bus deployment with the original driver.',
             ])
             ->assertSessionHasNoErrors();
 
@@ -571,25 +640,27 @@ class UnplannedBreakdownWorkflowTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas('error', 'The selected replacement bus has an unresolved Maintenance Job Order.');
 
-        // Historical Absent status does not block an Active driver under
-        // GCT's assumed-available scheduling policy. DDR verifies actual
-        // attendance after the trip, not before replacement dispatch.
-
-        // Reject Overlapping replacement driver
+        // A client cannot override the original driver's assignment.
         $this->actingAs($operationHead)
             ->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
                 'replacement_bus_id' => $freeReserveBus->id,
                 'replacement_driver_attendance_id' => $busyAttendance->id,
                 'oic_authorized' => '1',
             ])
-            ->assertRedirect()
-            ->assertSessionHas('error', 'The selected replacement driver has an overlapping trip assignment at this time.');
+            ->assertSessionHasErrors('replacement_driver_attendance_id');
 
-        // Case 2: Dispatch with eligible replacement driver
         $this->actingAs($operationHead)
             ->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
                 'replacement_bus_id' => $freeReserveBus->id,
-                'replacement_driver_attendance_id' => $eligibleReplacementAttendance->id,
+                'replacement_driver_id' => $eligibleReplacementDriver->driver_id,
+                'oic_authorized' => '1',
+            ])
+            ->assertSessionHasErrors('replacement_driver_id');
+
+        // The eligible Reserve Bus takes over without changing the driver.
+        $this->actingAs($operationHead)
+            ->post(route('incidents.dispatch', ['incident' => $incident->incident_no]), [
+                'replacement_bus_id' => $freeReserveBus->id,
                 'oic_authorized' => '1',
             ])
             ->assertRedirect()
@@ -598,11 +669,11 @@ class UnplannedBreakdownWorkflowTest extends TestCase
         $affectedAssignment->refresh();
         $incident->refresh();
 
-        // TripAssignment updated to replacement Reserve Bus and replacement driver
+        // Only the bus changes; the original driver continues.
         $this->assertSame($brokenBus->id, $affectedAssignment->original_bus_id);
         $this->assertSame($freeReserveBus->id, $affectedAssignment->bus_id);
-        $this->assertSame($eligibleReplacementDriver->driver_id, $affectedAssignment->driver_id);
-        $this->assertSame($eligibleReplacementDriver->driver_name, $affectedAssignment->driver_name);
+        $this->assertSame($originalDriver->driver_id, $affectedAssignment->driver_id);
+        $this->assertSame($originalDriver->driver_name, $affectedAssignment->driver_name);
 
         // Incident preserves original driver and original bus history
         $this->assertSame($originalDriver->driver_id, $incident->driver_id);

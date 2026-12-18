@@ -9,9 +9,9 @@
 
 @php
     $authUser = auth()->user();
+    $sidebarProfilePhotoUrl = $authUser?->profilePhotoUrl();
 
     $displayName = trim($authUser?->name ?? $userName ?? 'Guest User');
-    $profilePhotoUrl = $authUser?->profilePhotoUrl();
     $departmentRaw = trim($authUser?->department ?? $department ?? 'Department');
     $roleRaw = strtolower(trim($authUser?->role ?? ''));
 
@@ -73,52 +73,57 @@
                 ],
             ],
             [
-                'label' => 'Attendance & Availability',
-                'icon' => 'fa-calendar-check',
+                'label' => 'Mechanic Management',
+                'icon' => 'fa-users-gear',
                 'children' => [
+                    ['label' => 'Mechanic Master List', 'route' => 'maintenance.personnel.mechanics', 'icon' => 'fa-users-gear'],
                     ['label' => 'Mechanic Attendance', 'route' => 'mechanic-attendance', 'icon' => 'fa-clipboard-user'],
+                    ['label' => 'Mechanic Availability', 'route' => 'mechanic-list', 'icon' => 'fa-user-gear'],
                 ],
             ],
             [
-                'label' => 'Resources',
-                'icon' => 'fa-toolbox',
+                'label' => 'Parts & Requests',
+                'icon' => 'fa-box-open',
                 'children' => [
-                    ['label' => 'Mechanic Master List', 'route' => 'maintenance.personnel.mechanics', 'icon' => 'fa-users-gear'],
-                    ['label' => 'Mechanic Availability', 'route' => 'mechanic-list', 'icon' => 'fa-user-gear'],
-                    ['label' => 'Fuel Reports', 'route' => 'fuel-reports', 'icon' => 'fa-gas-pump'],
+                    ['label' => 'Item Requests', 'route' => 'item-requests', 'icon' => 'fa-box-open'],
+                    ['label' => 'Purchase Requisitions', 'route' => 'purchase-requests', 'icon' => 'fa-file-invoice'],
                 ],
             ],
-            ['label' => 'Purchase Requests', 'route' => 'purchase-requests', 'icon' => 'fa-file-invoice'],
+            ['label' => 'Fuel Reports', 'route' => 'fuel-reports', 'icon' => 'fa-gas-pump'],
         ];
     }
 
     if ($componentDepartment === 'purchase') {
-        $isPurchaseHistory = request()->routeIs('maintenance-requests')
-            && request()->query('view') === 'history';
+        $isPurchaseHistory = request()->routeIs('purchase-orders')
+            && request()->query('record_view') === 'history';
 
         $items = [
             ['label' => 'Dashboard', 'route' => 'dashboard-purchase', 'icon' => 'fa-table-cells-large'],
-            ['label' => 'Purchase Orders', 'route' => 'purchase-orders', 'icon' => 'fa-file-invoice'],
             [
-                'label' => 'Requested Purchase',
+                'label' => 'Purchase Requisitions',
                 'icon' => 'fa-clipboard-list',
                 'children' => [
                     [
                         'label' => 'Maintenance Requests',
                         'route' => 'maintenance-requests',
                         'icon' => 'fa-screwdriver-wrench',
-                        'active' => request()->routeIs('maintenance-requests') && ! $isPurchaseHistory,
+                        'active' => request()->routeIs('maintenance-requests'),
                     ],
                     ['label' => 'Inventory Restock', 'route' => 'inventory-restock', 'icon' => 'fa-boxes-stacked'],
                 ],
             ],
             [
+                'label' => 'Purchase Orders',
+                'route' => 'purchase-orders',
+                'icon' => 'fa-file-invoice',
+                'active' => request()->routeIs('purchase-orders') && ! $isPurchaseHistory,
+            ],
+            [
                 'label' => 'Purchase History',
-                'url' => route('maintenance-requests', [], false) . '?view=history',
+                'url' => route('purchase-orders', [], false) . '?record_view=history',
                 'icon' => 'fa-clock-rotate-left',
                 'active' => $isPurchaseHistory,
             ],
-            ['label' => 'Scheduled Purchase', 'route' => 'scheduled-purchase', 'icon' => 'fa-calendar-check'],
         ];
     }
 
@@ -126,7 +131,14 @@
         $items = [
             ['label' => 'Dashboard', 'route' => 'warehouse.dashboard', 'icon' => 'fa-table-cells-large'],
             ['label' => 'Inventory', 'route' => 'inventory', 'icon' => 'fa-boxes-stacked'],
-            ['label' => 'Part Requests', 'route' => 'part-requests', 'icon' => 'fa-clipboard-list'],
+            [
+                'label' => 'Parts & Requests',
+                'icon' => 'fa-box-open',
+                'children' => [
+                    ['label' => 'Item Requests', 'route' => 'warehouse.item-requests', 'icon' => 'fa-box'],
+                    ['label' => 'Purchase Requests', 'route' => 'part-requests', 'icon' => 'fa-file-invoice'],
+                ],
+            ],
             ['label' => 'Incoming Deliveries', 'route' => 'incoming-deliveries', 'icon' => 'fa-truck-ramp-box'],
             ['label' => 'Stock Movements', 'route' => 'stock-movements', 'icon' => 'fa-right-left'],
         ];
@@ -139,9 +151,10 @@
                 'label' => 'Master Data',
                 'icon' => 'fa-database',
                 'children' => [
+                    ['label' => 'Routes', 'route' => 'operation.routes', 'icon' => 'fa-route'],
                     ['label' => 'Driver Master List', 'route' => 'operation.personnel.drivers', 'icon' => 'fa-id-card'],
                     ['label' => 'Bus Master List', 'route' => 'bus-master-list', 'icon' => 'fa-bus'],
-                    ['label' => 'Route Management', 'route' => 'operation.routes', 'icon' => 'fa-route'],
+                    ['label' => 'Client Master List', 'route' => 'operation.clients.index', 'icon' => 'fa-building'],
                 ],
             ],
             [
@@ -149,26 +162,35 @@
                 'icon' => 'fa-calendar-check',
                 'children' => [
                     ['label' => 'Driver Attendance', 'route' => 'driver-attendance', 'icon' => 'fa-user-check'],
-                    ['label' => 'Bus Availability', 'route' => 'bus-availability', 'icon' => 'fa-bus-simple'],
                 ],
             ],
             [
                 'label' => 'Trip Planning & Scheduling',
                 'icon' => 'fa-calendar-days',
                 'children' => [
+                    ['label' => 'Client Trip Times', 'route' => 'client-trip-times', 'icon' => 'fa-clock'],
                     ['label' => 'Trip Schedule', 'route' => 'trip-schedule', 'icon' => 'fa-calendar-days'],
                     ['label' => 'Driver & Bus Assignment', 'route' => 'driver-bus-assignment', 'icon' => 'fa-user-tie'],
                     ['label' => 'Auto Scheduling', 'route' => 'auto-scheduling', 'icon' => 'fa-wand-magic-sparkles'],
-                    ['label' => 'Client Trip Times', 'route' => 'client-trip-times', 'icon' => 'fa-clock'],
                 ],
             ],
             [
                 'label' => 'Trip Operations',
-                'icon' => 'fa-clipboard-list',
+                'icon' => 'fa-bus',
                 'children' => [
-                    ['label' => 'Trip History', 'route' => 'trip-records', 'icon' => 'fa-clock-rotate-left'],
-                    ['label' => 'Daily Drivers Report', 'route' => 'daily-driver-reports', 'icon' => 'fa-file-lines', 'active_routes' => ['daily-driver-reports', 'daily-driver-reports.*']],
-                    ['label' => 'Incident Management', 'route' => 'incidents', 'icon' => 'fa-triangle-exclamation', 'active_routes' => ['incidents', 'incidents.*']],
+                    ['label' => 'Trip Records', 'route' => 'trip-records', 'icon' => 'fa-clock-rotate-left'],
+                    [
+                        'label' => 'Daily Drivers Report',
+                        'route' => 'daily-driver-reports',
+                        'icon' => 'fa-file-lines',
+                        'active_routes' => ['daily-driver-reports', 'daily-driver-reports.*'],
+                    ],
+                    [
+                        'label' => 'Incidents',
+                        'route' => 'incidents',
+                        'icon' => 'fa-triangle-exclamation',
+                        'active_routes' => ['incidents', 'incidents.*'],
+                    ],
                 ],
             ],
         ];
@@ -191,6 +213,12 @@
                         'route' => 'admin.users',
                         'icon' => 'fa-address-card',
                         'active_routes' => ['admin.users', 'admin.users.*'],
+                    ],
+                    [
+                        'label' => 'Pending Applications',
+                        'route' => 'admin.applications',
+                        'icon' => 'fa-user-clock',
+                        'active_routes' => ['admin.applications', 'admin.applications.*'],
                     ],
                     [
                         'label' => 'Roles & Permissions',
@@ -233,13 +261,7 @@
                         ],
                     ],
                     [
-                        'label' => 'Import / Export',
-                        'route' => 'admin.import-export',
-                        'icon' => 'fa-right-left',
-                        'active_routes' => ['admin.import-export', 'admin.import-export.*'],
-                    ],
-                    [
-                        'label' => 'Data History',
+                        'label' => 'GPS Processing History',
                         'route' => 'admin.data-history',
                         'icon' => 'fa-clock-rotate-left',
                         'active_routes' => ['admin.data-history', 'admin.data-history.*'],
@@ -252,31 +274,25 @@
                 'active_routes' => ['analytics', 'analytics.*'],
                 'children' => [
                     [
-                        'label' => 'Overview',
-                        'route' => 'analytics.overview',
-                        'icon' => 'fa-chart-pie',
-                        'active_routes' => ['analytics.overview', 'analytics.overview.*'],
-                    ],
-                    [
-                        'label' => 'Descriptive',
+                        'label' => 'Descriptive Analytics',
                         'route' => 'analytics.descriptive',
                         'icon' => 'fa-chart-column',
                         'active_routes' => ['analytics.descriptive'],
                     ],
                     [
-                        'label' => 'Diagnostic',
+                        'label' => 'Diagnostic Analytics',
                         'url' => route('analytics.stage', ['stage' => 'diagnostic'], false),
-                        'icon' => 'fa-magnifying-glass-chart',
+                        'icon' => 'fa-magnifying-glass',
                         'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'diagnostic',
                     ],
                     [
-                        'label' => 'Predictive',
+                        'label' => 'Predictive Analytics',
                         'url' => route('analytics.stage', ['stage' => 'predictive'], false),
-                        'icon' => 'fa-arrow-trend-up',
+                        'icon' => 'fa-chart-line',
                         'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'predictive',
                     ],
                     [
-                        'label' => 'Prescriptive',
+                        'label' => 'Prescriptive Analytics',
                         'url' => route('analytics.stage', ['stage' => 'prescriptive'], false),
                         'icon' => 'fa-lightbulb',
                         'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'prescriptive',
@@ -294,12 +310,6 @@
                         'active_routes' => ['admin.settings.general', 'admin.settings.general.*'],
                     ],
                     [
-                        'label' => 'Notification Settings',
-                        'route' => 'admin.settings.notifications',
-                        'icon' => 'fa-bell',
-                        'active_routes' => ['admin.settings.notifications', 'admin.settings.notifications.*'],
-                    ],
-                    [
                         'label' => 'Security Settings',
                         'route' => 'admin.settings.security',
                         'icon' => 'fa-shield-halved',
@@ -308,6 +318,36 @@
                 ],
             ],
         ];
+    }
+
+    // Authorized users receive the shared Analytics menu in their own department shell.
+    if ($authUser && $componentDepartment !== 'admin'
+        && $authUser->hasSystemPermission('analytics', 'view')) {
+        $analyticsChildren = [
+            ['label' => 'Descriptive Analytics',
+                'url' => route('analytics.descriptive', [], false),
+                'icon' => 'fa-chart-column',
+                'active' => request()->routeIs('analytics.descriptive') || (request()->routeIs('analytics.stage') && request()->route('stage') === 'descriptive')],
+        ];
+        if ($authUser->hasSystemPermission('analytics', 'diagnostic')) {
+            $analyticsChildren[] = ['label' => 'Diagnostic Analytics',
+                'url' => route('analytics.stage', ['stage' => 'diagnostic'], false),
+                'icon' => 'fa-magnifying-glass',
+                'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'diagnostic'];
+        }
+        if ($authUser->hasSystemPermission('analytics', 'predictive')) {
+            $analyticsChildren[] = ['label' => 'Predictive Analytics',
+                'url' => route('analytics.stage', ['stage' => 'predictive'], false),
+                'icon' => 'fa-chart-line',
+                'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'predictive'];
+        }
+        if ($authUser->hasSystemPermission('analytics', 'recommendations')) {
+            $analyticsChildren[] = ['label' => 'Prescriptive Analytics',
+                'url' => route('analytics.stage', ['stage' => 'prescriptive'], false),
+                'icon' => 'fa-lightbulb',
+                'active' => request()->routeIs('analytics.stage') && request()->route('stage') === 'prescriptive'];
+        }
+        $items[] = ['label' => $normalizedDepartment === 'maintenance' ? 'Maintenance Analytics' : 'Analytics', 'icon' => 'fa-chart-line', 'children' => $analyticsChildren];
     }
 
     if ($authUser) {
@@ -334,11 +374,7 @@
         || ($normalizedDepartment === 'admin' && $normalizedRole === 'head');
 @endphp
 
-<aside
-    class="sidebar"
-    id="appSidebar"
-    data-gct-shell="{{ $componentDepartment }}"
->
+<aside class="sidebar" id="appSidebar" data-gct-shell="{{ $componentDepartment }}" data-gct-user-id="{{ $authUser?->id }}">
     <button
         type="button"
         class="sidebar-collapse-btn"
@@ -352,7 +388,7 @@
 
     <div class="brand">
         <div class="brand-icon">
-            <i class="fa-solid {{ $icon }}"></i>
+            <img src="{{ asset('img/gct_logo.png') }}" alt="GCT logo" class="brand-logo" width="46" height="46">
         </div>
         <div class="brand-text">
             <h2>{{ $department }}</h2>
@@ -403,6 +439,7 @@
                                 <a
                                     href="{{ $child['url'] }}"
                                     class="submenu-item {{ $childActive ? 'active' : '' }}"
+                                    @if($childActive) aria-current="page" @endif
                                     title="{{ $child['label'] ?? 'Submenu' }}"
                                 >
                                     <i class="fa-solid {{ $child['icon'] ?? 'fa-circle' }}"></i>
@@ -412,6 +449,7 @@
                                 <a
                                     href="{{ route($child['route'], [], false) }}"
                                     class="submenu-item {{ $childActive ? 'active' : '' }}"
+                                    @if($childActive) aria-current="page" @endif
                                     title="{{ $child['label'] ?? 'Submenu' }}"
                                 >
                                     <i class="fa-solid {{ $child['icon'] ?? 'fa-circle' }}"></i>
@@ -450,17 +488,24 @@
         @endforeach
     </nav>
 
+    @php
+        // On Account pages the user is working inside the account section,
+        // so preserve its navigation menu as expanded after each page load.
+        $accountMenuExpanded = request()->is('account/*');
+    @endphp
     <div class="sidebar-profile-wrap">
         <button
             type="button"
-            class="user-box sidebar-profile-toggle"
+            class="user-box sidebar-profile-toggle{{ $accountMenuExpanded ? ' active' : '' }}"
             id="sidebarProfileToggle"
-            aria-expanded="false"
+            aria-expanded="{{ $accountMenuExpanded ? 'true' : 'false' }}"
+            aria-controls="sidebarProfileMenu"
+            aria-haspopup="menu"
             title="{{ $displayName }}"
         >
             <div class="avatar">
-                @if($profilePhotoUrl)
-                    <img src="{{ $profilePhotoUrl }}" alt="">
+                @if ($sidebarProfilePhotoUrl)
+                    <img src="{{ $sidebarProfilePhotoUrl }}" alt="{{ $displayName }} profile photo" class="sidebar-user-photo">
                 @else
                     <span>{{ $initials }}</span>
                 @endif
@@ -472,38 +517,64 @@
             <i class="fa-solid fa-chevron-down profile-chevron"></i>
         </button>
 
-        <div class="sidebar-profile-menu" id="sidebarProfileMenu">
+        <div class="sidebar-profile-menu{{ $accountMenuExpanded ? ' show' : '' }}" id="sidebarProfileMenu" role="menu" aria-label="Account menu" aria-hidden="{{ $accountMenuExpanded ? 'false' : 'true' }}" data-account-page="{{ $accountMenuExpanded ? '1' : '0' }}">
             <div class="profile-menu-header">
                 <div class="profile-menu-avatar">
-                    @if($profilePhotoUrl)
-                        <img src="{{ $profilePhotoUrl }}" alt="">
+                    @if ($sidebarProfilePhotoUrl)
+                        <img src="{{ $sidebarProfilePhotoUrl }}" alt="" class="sidebar-user-photo">
                     @else
                         {{ $initials }}
                     @endif
                 </div>
-                <div>
+                <div class="profile-menu-identity">
                     <h4>{{ $displayName }}</h4>
                     <p>{{ $displayRole }}</p>
+                    <span class="profile-menu-department">{{ ucfirst($normalizedDepartment) }} Department</span>
                 </div>
             </div>
 
             <div class="profile-menu-divider"></div>
 
-            <a href="{{ route('account.profile', [], false) }}" class="profile-menu-item">
-                <i class="fa-solid fa-user"></i>
-                <span>Profile</span>
-            </a>
+            @if(\Illuminate\Support\Facades\Route::has('account.profile'))
+                <a href="{{ route('account.profile', [], false) }}" class="profile-menu-item" role="menuitem">
+                    <i class="fa-regular fa-user" aria-hidden="true"></i>
+                    <span>My Profile</span>
+                </a>
+            @endif
 
-            @if($canOpenMaintenanceSettings && \Illuminate\Support\Facades\Route::has('settings'))
-                <a href="{{ route('settings', [], false) }}" class="profile-menu-item">
-                    <i class="fa-solid fa-gear"></i>
+            @if(\Illuminate\Support\Facades\Route::has('account.personalization'))
+                <a href="{{ route('account.personalization', [], false) }}" class="profile-menu-item" role="menuitem">
+                    <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                    <span>Personalization</span>
+                </a>
+            @endif
+
+            @if(\Illuminate\Support\Facades\Route::has('account.preferences'))
+                <a href="{{ route('account.preferences', [], false) }}" class="profile-menu-item" role="menuitem">
+                    <i class="fa-solid fa-gear" aria-hidden="true"></i>
                     <span>Settings</span>
                 </a>
-            @else
-                <button type="button" class="profile-menu-item" disabled>
-                    <i class="fa-solid fa-gear"></i>
-                    <span>Settings</span>
-                </button>
+            @endif
+
+            @if(\Illuminate\Support\Facades\Route::has('account.settings'))
+                <a href="{{ route('account.settings', [], false) }}" class="profile-menu-item" role="menuitem">
+                    <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+                    <span>Security &amp; Password</span>
+                </a>
+            @endif
+
+            @if(\Illuminate\Support\Facades\Route::has('onboarding.show'))
+                <a href="{{ route('onboarding.show', ['replay' => 1], false) }}" class="profile-menu-item" role="menuitem" data-system-tutorial-link>
+                    <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>
+                    <span>System Tutorial</span>
+                </a>
+            @endif
+
+            @if($canOpenMaintenanceSettings && \Illuminate\Support\Facades\Route::has('settings'))
+                <a href="{{ route('settings', [], false) }}" class="profile-menu-item" role="menuitem">
+                    <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                    <span>Department Settings</span>
+                </a>
             @endif
 
             <div class="profile-menu-divider"></div>
@@ -513,25 +584,18 @@
                     action="{{ route('logout', [], false) }}"
                     method="POST"
                     class="profile-logout-form"
-                    id="profileLogoutForm"
                     data-confirm-form
                     data-confirm-title="Log Out"
                     data-confirm-message="Are you sure you want to log out?"
                     data-confirm-button="Log Out"
                     data-confirm-type="logout"
-                    data-confirm-loading-text="Logging out..."
                 >
                     @csrf
-                    <button type="submit" class="profile-menu-item logout" id="sidebarLogoutBtn">
-                        <i class="fa-solid fa-right-from-bracket"></i>
+                    <button type="submit" class="profile-menu-item logout" role="menuitem">
+                        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
                         <span>Log out</span>
                     </button>
                 </form>
-            @else
-                <button type="button" class="profile-menu-item logout" disabled>
-                    <i class="fa-solid fa-right-from-bracket"></i>
-                    <span>Log out</span>
-                </button>
             @endif
         </div>
     </div>
